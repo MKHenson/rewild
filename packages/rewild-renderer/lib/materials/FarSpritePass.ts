@@ -57,7 +57,7 @@ export class FarSpritePass implements IMaterialPass {
   constructor() {
     this.sharedUniformsTracker = new SharedUniformsTracker(this, [
       new Lighting(lightingGroupIndex),
-      new EnvironmentUniforms(environmentGroupIndex, true, true, true),
+      new EnvironmentUniforms(environmentGroupIndex, true, true, true, true),
     ]);
     this.perMeshTracker = new PerMeshTracker(this, () => [
       new ProjModelView(0),

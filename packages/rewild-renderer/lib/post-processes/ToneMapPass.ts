@@ -1,8 +1,18 @@
 import { Renderer } from '..';
 import toneMapShader from '../shaders/frame-compositing/tonemap.wgsl';
 
-const UNIFORM_BYTES = 16; // lightningFlash + exposure + bloomScale + 1 pad
+const UNIFORM_BYTES = 16; // lightningFlash + exposure + bloomScale + curve
 const uniformData = new Float32Array(4);
+
+/** Tone curves the frame can be displayed through. `aces` writes ACES output without sRGB encoding. */
+export const TONE_MAP_CURVES = [
+  'aces',
+  'aces-srgb',
+  'agx',
+  'neutral',
+  'agx-punchy',
+] as const;
+export type ToneMapCurve = (typeof TONE_MAP_CURVES)[number];
 
 /**
  * Whole-frame tonemap — the single point where HDR scene radiance becomes
@@ -22,6 +32,7 @@ export class ToneMapPass {
   private uniformBuffer: GPUBuffer;
   private boundSceneTexture: GPUTexture | null = null;
   private boundBloomTexture: GPUTexture | null = null;
+  curve: ToneMapCurve = 'aces-srgb';
 
   init(renderer: Renderer): void {
     const { device, presentationFormat } = renderer;
@@ -112,6 +123,7 @@ export class ToneMapPass {
     // ten times BloomPass.bloomThreshold. Left on, every channel blooms into a
     // featureless wash and the view that exists to be *measured* cannot be.
     uniformData[2] = renderer.materialDebugChannel === 0 ? 1 : 0;
+    uniformData[3] = TONE_MAP_CURVES.indexOf(this.curve);
     renderer.device.queue.writeBuffer(
       this.uniformBuffer,
       0,

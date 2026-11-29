@@ -3,6 +3,7 @@ import commonShaderFns from '../../shaders/sky/skyCommon.wgsl';
 import constantsFns from '../../shaders/sky/skyConstants.wgsl';
 import fogFns from '../../shaders/sky/fog.wgsl';
 import shader from '../../shaders/sky/skyGradient.wgsl';
+import { AtmosphereLuts } from './AtmosphereLuts';
 
 export class SkyGradientRenderer {
   renderTarget: GPUTexture;
@@ -15,7 +16,8 @@ export class SkyGradientRenderer {
     renderer: Renderer,
     uniformBuffer: GPUBuffer,
     nightSkyCubemap: GPUTexture,
-    moonTexture: GPUTexture
+    moonTexture: GPUTexture,
+    atmosphereLuts: AtmosphereLuts
   ) {
     const { device } = renderer;
 
@@ -68,6 +70,7 @@ export class SkyGradientRenderer {
           resource: nightSkyCubemap.createView({ dimension: 'cube' }),
         },
         { binding: 6, resource: moonTexture.createView() },
+        ...atmosphereLuts.entries(renderer, 7),
       ],
     });
   }

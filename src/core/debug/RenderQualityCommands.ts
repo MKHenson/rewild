@@ -4,6 +4,8 @@ import {
   RENDER_QUALITIES,
   isQualityAspect,
   isRenderQuality,
+  TONE_MAP_CURVES,
+  ToneMapCurve,
 } from 'rewild-renderer';
 
 // Whole-frame image controls: the render quality tier, exposure and bloom. All
@@ -86,6 +88,19 @@ export function registerRenderQualityCommands(renderer: Renderer) {
 
     camera.exposure = exposure;
     console.log(`Exposure → ${camera.exposure}`);
+  };
+
+  // Tone curve for the whole frame. Takes effect next frame; exposure usually needs
+  // retuning after a switch, since each curve maps mid-grey differently.
+  (window as any).setToneMap = (curve?: string) => {
+    const toneMap = renderer.frameCompositor.toneMap;
+    if (!TONE_MAP_CURVES.includes(curve as ToneMapCurve)) {
+      const options = TONE_MAP_CURVES.map((c) => `'${c}'`).join(' | ');
+      console.log(`Tone map: ${toneMap.curve} — call setToneMap(${options})`);
+      return;
+    }
+    toneMap.curve = curve as ToneMapCurve;
+    console.log(`Tone map → ${toneMap.curve}`);
   };
 
   // Bloom tuning. Both of these are uniforms, so unlike setRenderQuality they

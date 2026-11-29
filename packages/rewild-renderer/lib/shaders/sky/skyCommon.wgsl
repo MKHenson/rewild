@@ -55,6 +55,11 @@ struct ObjectStruct {
     moonLod: f32,             // byte 232, mip of the moon image for its size on screen
     // Radiance of the glow at the disc's rim. 0 in the IBL capture.
     moonGlow: f32,            // byte 236
+    // The camera's position in the cirrus strand frame, metres (WindState.cirrusAnchor).
+    cirrusAnchor: vec2<f32>,  // byte 240
+    // rgb: key-light irradiance on level ground. w: 1 in the IBL capture, which
+    // draws the ground below the horizon; 0 on screen, where terrain covers it.
+    groundLight: vec4<f32>,   // byte 256
 };
 
 struct OutputStruct {

@@ -168,12 +168,12 @@ export class DirectionalShadowRenderer {
    */
   normalOffsetScale: number = 1;
   /** Shadow floors while SSAO is off. */
-  readonly baseShadowFloors: ShadowFloors = { ground: 0.25, foliage: 0.475 };
+  readonly baseShadowFloors: ShadowFloors = { ground: 0.08, foliage: 0.2 };
   /**
    * Shadow floors while SSAO is applied. Lower, because the floor is sun the
    * AO cannot darken, and at the base values it washes contact shadows out.
    */
-  readonly aoShadowFloors: ShadowFloors = { ground: 0.2, foliage: 0.6 };
+  readonly aoShadowFloors: ShadowFloors = { ground: 0.05, foliage: 0.15 };
 
   private pipeline: GPURenderPipeline;
   private builtQualityRevision: number = -1;

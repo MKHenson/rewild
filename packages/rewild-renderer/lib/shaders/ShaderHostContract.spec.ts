@@ -117,3 +117,28 @@ describe('shader identifiers', () => {
     expect(declaredNames(source).filter((n) => RESERVED.has(n))).toEqual([]);
   });
 });
+
+// fog.wgsl samples the atmosphere LUTs through globals its host declares.
+const ATMOSPHERE_USERS = /\b(getFogScatterColor|getFogColor|getAtmosphereColor)\(/;
+const ATMOSPHERE_GLOBALS = ['transmittanceLut', 'skyViewLut', 'atmosphereSampler'];
+
+describe('atmosphere host contract', () => {
+  const candidates = [
+    ...hosts,
+    ...readdirSync(join(SHADER_DIR, 'sky'))
+      .filter((name) => name.endsWith('.wgsl') && name !== 'fog.wgsl')
+      .map((name) => join('sky', name)),
+  ];
+
+  it('declares the LUT bindings in every host that fogs or draws the sky', () => {
+    const missing: string[] = [];
+    for (const host of candidates) {
+      const source = readFileSync(join(SHADER_DIR, host), 'utf8');
+      if (!ATMOSPHERE_USERS.test(source)) continue;
+      for (const name of ATMOSPHERE_GLOBALS)
+        if (!new RegExp(`var\\s+${name}\\s*:`).test(source))
+          missing.push(`${host}: ${name}`);
+    }
+    expect(missing).toEqual([]);
+  });
+});

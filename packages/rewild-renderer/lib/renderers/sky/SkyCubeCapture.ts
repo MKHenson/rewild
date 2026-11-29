@@ -1,6 +1,7 @@
 import { TimestampWritesFn } from '../../metrics/GpuPassTimer';
 import type { Renderer } from '../../Renderer';
 import { CUBE_FACE_COUNT, SkyCaptureScheduler } from './SkyCaptureScheduler';
+import type { AtmosphereLuts } from './AtmosphereLuts';
 
 /**
  * Edge length of one captured face.
@@ -86,6 +87,8 @@ export function starCaptureLod(
  * both are pinned to skyCommon.wgsl's field order.
  */
 const STAR_LOD_INDEX = 37;
+/** Float index of `ObjectStruct.groundLight.w`: draws the ground in the capture. */
+const GROUND_LIGHT_FLAG_INDEX = 67;
 
 /** Float indices of `ObjectStruct.moonNightRadiance`, `moonDayRadiance` and
  *  `moonGlow`, zeroed so the capture has no moon: it already lights the scene
@@ -176,7 +179,8 @@ export class SkyCubeCapture {
     skyUniformData: Float32Array,
     gradientPipeline: GPURenderPipeline,
     nightSkyCubemap: GPUTexture,
-    moonTexture: GPUTexture
+    moonTexture: GPUTexture,
+    atmosphereLuts: AtmosphereLuts
   ): void {
     const { device } = renderer;
 
@@ -255,6 +259,7 @@ export class SkyCubeCapture {
               resource: nightSkyCubemap.createView({ dimension: 'cube' }),
             },
             { binding: 6, resource: moonTexture.createView() },
+            ...atmosphereLuts.entries(renderer, 7),
           ],
         })
       );
@@ -343,6 +348,7 @@ export class SkyCubeCapture {
       faceData.set(skyUniformData);
       faceData.set(SKY_CUBE_FACE_MATRICES[face], 0);
       faceData[STAR_LOD_INDEX] = this.starLod;
+      faceData[GROUND_LIGHT_FLAG_INDEX] = 1;
       faceData[MOON_NIGHT_RADIANCE_INDEX] = 0;
       faceData[MOON_DAY_RADIANCE_INDEX] = 0;
       faceData[MOON_GLOW_INDEX] = 0;

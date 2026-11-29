@@ -1,4 +1,6 @@
 import {
+  ATMOSPHERE_SETTING_KEYS,
+  AtmosphereSettings,
   isWeatherClimateId,
   isWeatherStateId,
   Renderer,
@@ -99,6 +101,22 @@ export function registerAtmosphereDebugCommands(renderer: Renderer) {
         weatherPausesWithCycle: system.weatherPausesWithCycle,
       },
       '\nKeys: cycleSeconds, one day and night (weather durations scale with it); dayShare, the part of it the sun is up; paused; timeScale, scale on the sun only; weatherPausesWithCycle.'
+    );
+  };
+
+  // The physical medium the sky is rendered through. Unlike the cycle and the
+  // weather, this applies whether or not the atmosphere system is running.
+  (window as any).setAtmosphere = (settings?: Partial<AtmosphereSettings>) => {
+    const medium = renderer.sky.skyRenderer.atmosphere;
+    if (settings) medium.configure(settings);
+    const current: Record<string, number> = {};
+    for (const key of ATMOSPHERE_SETTING_KEYS) current[key] = medium[key];
+    current.currentAerosolDepth =
+      Math.round(medium.currentAerosolDepth * 1000) / 1000;
+    console.log(
+      'setAtmosphere({ ... }) — the air the sky is rendered through.',
+      current,
+      '\naerosolDepth: haze averaged over the day (0.02 clear, 0.1 typical, 0.3+ hazy); aerosolDiurnal: how far it thins at sunrise and thickens at sunset (0..1); aerosolAngstrom: how much more haze dims blue than red; aerosolAlbedo: scattered share of haze extinction; aerosolG: size of the glow around the sun (0–0.95); aerosolScaleHeight: km; rayleigh: scale on the blue sky; ozone: scale on twilight blue-violet; groundAlbedo: light from the ground.'
     );
   };
 

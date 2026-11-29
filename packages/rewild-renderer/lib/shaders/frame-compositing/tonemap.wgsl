@@ -20,7 +20,8 @@ struct OutputUniforms {
   exposure: f32,
   // 1 normally, 0 while a material debug channel is up — see ToneMapPass.
   bloomScale: f32,
-  _pad1: f32,
+  // TONE_MAP_CURVES index: 0 ACES raw, 1 ACES sRGB, 2 AgX, 3 PBR Neutral, 4 AgX Punchy.
+  curve: f32,
 };
 
 struct VSOut {
@@ -59,7 +60,7 @@ struct VSOut {
   let uv = (vec2f(in.position.xy)) / dims;
   let bloom = textureSampleLevel(bloomTexture, bloomSampler, uv, 0.0).rgb;
 
-  var color = tonemapACES(uniforms.exposure * (sceneHDR + bloom * uniforms.bloomScale));
+  var color = toneMap(uniforms.exposure * (sceneHDR + bloom * uniforms.bloomScale), u32(uniforms.curve));
 
   // Lightning glare (LightningFlash): brightest at centre, dimmed at edges.
   // The flash lights the scene itself; this is only the eye dazzled by a bolt
@@ -84,6 +85,68 @@ fn triangularDither(pixel: vec2f) -> f32 {
     let n1 = fract(sin(dot(pixel, vec2f(12.9898, 78.233))) * 43758.5453);
     let n2 = fract(sin(dot(pixel, vec2f(93.9898, 67.345))) * 24634.6345);
     return (n1 + n2 - 1.0) / 255.0;
+}
+
+// Display-encoded output for the 8-bit, non-sRGB frame target.
+fn toneMap(x: vec3f, curve: u32) -> vec3f {
+    switch curve {
+        case 1u: { return linearToSrgb(tonemapACES(x)); }
+        case 2u: { return tonemapAgX(x, false); }
+        case 3u: { return linearToSrgb(tonemapPbrNeutral(x)); }
+        case 4u: { return tonemapAgX(x, true); }
+        default: { return tonemapACES(x); }
+    }
+}
+
+fn linearToSrgb(c: vec3f) -> vec3f {
+    let x = saturate(c);
+    return select(1.055 * pow(x, vec3f(1.0 / 2.4)) - 0.055, 12.92 * x, x <= vec3f(0.0031308));
+}
+
+// AgX (Sobotka), minimal fit by Wrensch. `punchy` applies Blender's Punchy look
+// (power 1.35, saturation 1.4) over the low-contrast base. Returns display-encoded values.
+fn tonemapAgX(x: vec3f, punchy: bool) -> vec3f {
+    let inset = mat3x3f(
+        vec3f(0.842479062253094, 0.0423282422610123, 0.0423756549057051),
+        vec3f(0.0784335999999992, 0.878468636469772, 0.0784336),
+        vec3f(0.0792237451477643, 0.0791661274605434, 0.879142973793104)
+    );
+    let outset = mat3x3f(
+        vec3f(1.19687900512017, -0.0528968517574562, -0.0529716355144438),
+        vec3f(-0.0980208811401368, 1.15190312990417, -0.0980434501171241),
+        vec3f(-0.0990297440797205, -0.0989611768448433, 1.15107367264116)
+    );
+    const MIN_EV: f32 = -12.47393;
+    const MAX_EV: f32 = 4.026069;
+    var v = clamp(log2(max(inset * x, vec3f(1e-10))), vec3f(MIN_EV), vec3f(MAX_EV));
+    v = (v - MIN_EV) / (MAX_EV - MIN_EV);
+    let v2 = v * v;
+    let v4 = v2 * v2;
+    v = 15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232;
+    if (punchy) {
+        let luma = dot(v, vec3f(0.2126, 0.7152, 0.0722));
+        v = pow(max(v, vec3f(0.0)), vec3f(1.35));
+        v = luma + 1.4 * (v - luma);
+    }
+    return saturate(outset * v);
+}
+
+// Khronos PBR Neutral: hue-preserving highlight compression. Returns linear values.
+fn tonemapPbrNeutral(hdr: vec3f) -> vec3f {
+    const START_COMPRESSION: f32 = 0.8 - 0.04;
+    const DESATURATION: f32 = 0.15;
+    let lowest = min(hdr.r, min(hdr.g, hdr.b));
+    let offset = select(0.04, lowest - 6.25 * lowest * lowest, lowest < 0.08);
+    var color = hdr - offset;
+    let peak = max(color.r, max(color.g, color.b));
+    if (peak < START_COMPRESSION) {
+        return color;
+    }
+    let d = 1.0 - START_COMPRESSION;
+    let newPeak = 1.0 - d * d / (peak + d - START_COMPRESSION);
+    color *= newPeak / peak;
+    let g = 1.0 - 1.0 / (DESATURATION * (peak - newPeak) + 1.0);
+    return mix(color, vec3f(newPeak), g);
 }
 
 // https://knarkowicz.wordpress.com/2016/01/06/aces-filmic-tone-mapping-curve/

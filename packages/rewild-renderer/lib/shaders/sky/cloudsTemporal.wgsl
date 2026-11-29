@@ -4,8 +4,9 @@
 //   cloudsTemporal.wgsl + skyConstants.wgsl + fog.wgsl + skyCommon.wgsl + cloudDensity.wgsl
 //
 // skyCommon.wgsl provides: ObjectStruct, VaryingsStruct, OutputStruct, hash/noise, @vertex fn vs()
-// skyConstants.wgsl provides: EARTH_RADIUS, CLOUD_START, CLOUD_HEIGHT, SUN_POWER, FOG_*, etc.
-// fog.wgsl provides: intersectSphere, intersectSphereBoth, getFogColor, getAtmosphereColor
+// skyConstants.wgsl provides: EARTH_RADIUS, CLOUD_START, CLOUD_HEIGHT, sun disc, etc.
+// fog.wgsl provides: intersectSphere, intersectSphereBoth, getFogColor, getAtmosphereColor,
+//   and the atmosphere LUT lookups (atmosphere.wgsl)
 // cloudDensity.wgsl provides: CloudDensityResult, cloudDensity()
 
 // Supplied by the pipeline (SkyQuality.ts). Both bound loops, so they have to be
@@ -32,6 +33,13 @@ const CLOUD_BASE_SCATTER: f32 = 0.2;
 const CLOUD_BASE_AMBIENT: f32 = 0.5;
 // Ground-bounce lift on the lower half of the cloud.
 const CLOUD_BASE_BOUNCE: f32 = 0.3;
+
+// Sunlight on the deck above the atmosphere, before the LUT's transmittance.
+const CLOUD_SUN_ILLUMINANCE: f32 = 1300.0;
+// Scale on the clear-sky ambient the deck is lit by.
+const CLOUD_SKY_AMBIENT: f32 = 1.0;
+// Night skylight on the deck: airglow and starlight the clear-sky LUT has none of.
+const CLOUD_AMBIENT_NIGHT: vec3f = vec3f(0.65, 0.78, 1.1);
 
 // How far the depth gate is pulled back from terrain silhouettes, in cloud texels.
 //
@@ -104,6 +112,15 @@ var shapeVolume: texture_3d<f32>;
 
 @group(0) @binding(7)
 var detailVolume: texture_3d<f32>;
+
+@group(0) @binding(8)
+var transmittanceLut: texture_2d<f32>;
+
+@group(0) @binding(9)
+var skyViewLut: texture_2d<f32>;
+
+@group(0) @binding(10)
+var atmosphereSampler: sampler;
 
 // ──────────────────────────────────────────────
 // Group 1: temporal reprojection bindings
@@ -231,23 +248,6 @@ fn lightRay(rayStartPos: vec3f, phaseFunction: f32, dC: f32, mu: f32, sun_direct
         if (cloudHeight >= 1.0 && sun_direction.y > 0.05) { break; }
     }
     let lighRayDen = opticalDepth / LIGHT_REFERENCE_STEP;
-    let sunAngle = dot(sun_direction, vec3f(0.0, 1.0, 0.0));
-
-    // The cloud deck sits at 500-1100m, so it stays in direct sunlight for roughly a
-    // degree *after* the sun has set for an observer on the ground — that geometry is
-    // exactly why a cloud base lights up at sunrise and sunset. Gating the direct term
-    // at sunAngle > 0 switched the sun off while it was still visibly on the horizon,
-    // and only restored it at ~5.7 degrees up, so the clouds were lit by ambient alone
-    // through the entire golden hour. The cutoff belongs just below zero, not above it.
-    let horizonGate = smoothstep(-0.05, -0.005, sunAngle);
-
-    // Grazing sunlight crosses far more atmosphere, so it should arrive dimmer and
-    // warmer rather than simply stopping. Normalised so that above ~10 degrees this is
-    // 1.0 and the daytime look is unchanged.
-    let airmass = 1.0 / max(sunAngle, 0.02);
-    let extinction = saturate(exp(-0.055 * (airmass - 5.75)));
-
-    let sunIntensityModifier = horizonGate * extinction;
     let scatterAmount: f32 = mix(0.008, 1.0, smoothstep(0.96, 0.0, mu));
     // The two softer lobes approximate multiple scattering and barely attenuate, so
     // they keep a cloud's underside sunlit. Scaled back toward the base.
@@ -256,7 +256,7 @@ fn lightRay(rayStartPos: vec3f, phaseFunction: f32, dC: f32, mu: f32, sun_direct
     // Thin cloud absorption: caps forward-scattered sun brightness for low-density clouds.
     // Low lighRayDen → 0.25 floor; thick clouds → 1.0 (unchanged). Tune 1.2 and 0.25.
     let thinCloudDim = mix(0.25, 1.0, 1.0 - exp(-lighRayDen * 1.2));
-    return sunIntensityModifier * beersLaw * phaseFunction * mix(0.85 + 1.35 * pow(min(1.0, dC * 8.5), 0.3 + 5.5 * cloudHeight), 1.0, clamp(lighRayDen * 0.4, 0.0, 1.0)) * thinCloudDim;
+    return beersLaw * phaseFunction * mix(0.85 + 1.35 * pow(min(1.0, dC * 8.5), 0.3 + 5.5 * cloudHeight), 1.0, clamp(lighRayDen * 0.4, 0.0, 1.0)) * thinCloudDim;
 }
 
 fn pcgHash(v: u32) -> u32 {
@@ -294,7 +294,9 @@ struct MarchLighting {
     phaseFunction: f32,
     sunDirection: vec3f,
     ambientColor: vec3f,
-    sunTint: vec3f,
+    // Sunlight reaching the deck: reddened, dimmed and, once the deck is in the
+    // planet's shadow, gone.
+    sunLight: vec3f,
 };
 
 fn accumulateSample(
@@ -307,8 +309,8 @@ fn accumulateSample(
     let cloudHeight = cloudSample.cloudHeight;
     let intensity = lightRay(position, (*lighting).phaseFunction, density, (*lighting).mu, (*lighting).sunDirection, cloudHeight, lightDither, t * pixelCone);
     let skyAmbient = mix(CLOUD_BASE_AMBIENT, 1.1, cloudHeight);
-    let ambient = skyAmbient * (*lighting).ambientColor * 6.5 + vec3f(CLOUD_BASE_BOUNCE) * max(0.0, 1.0 - 2.0 * cloudHeight);
-    let radiance = (ambient + SUN_POWER * intensity * (*lighting).sunTint) * density;
+    let ambient = skyAmbient * (*lighting).ambientColor + vec3f(CLOUD_BASE_BOUNCE) * max(0.0, 1.0 - 2.0 * cloudHeight);
+    let radiance = (ambient + intensity * (*lighting).sunLight) * density;
     let stepTransmittance = exp(-density * stepS);
     let absorbed = (*march).transmittance * (1.0 - stepTransmittance);
 
@@ -316,6 +318,24 @@ fn accumulateSample(
     (*march).depthSum += t * absorbed;
     (*march).weightSum += absorbed;
     (*march).transmittance *= stepTransmittance;
+}
+
+// Sun disc radiance in rgb and coverage in a. Reddened and dimmed by the same
+// transmittance as the key light; the size never changes.
+fn sunDisc(dir: vec3f, sunDirection: vec3f, mu: f32) -> vec4f {
+    if (mu <= 0.0) {
+        return vec4f(0.0);
+    }
+    let angle = asin(min(length(cross(dir, sunDirection)), 1.0));
+    let edge = max(0.5 * pixelCone, 1e-4);
+    let coverage = 1.0 - smoothstep(SUN_DISC_RADIUS - edge, SUN_DISC_RADIUS + edge, angle);
+    if (coverage <= 0.0) {
+        return vec4f(0.0);
+    }
+    let r = min(angle / SUN_DISC_RADIUS, 1.0);
+    let limb = 1.0 - SUN_LIMB_DARKENING * (1.0 - sqrt(1.0 - r * r));
+    let radiance = SUN_DISC_RADIANCE * atmosphereSunTransmittance(object.cameraPosition.y, sunDotUp) * limb;
+    return vec4f(radiance * coverage, coverage);
 }
 
 fn skyRay(cameraPos: vec3f, dir: vec3f, sun_direction: vec3f) -> vec4f {
@@ -366,21 +386,14 @@ fn skyRay(cameraPos: vec3f, dir: vec3f, sun_direction: vec3f) -> vec4f {
 
     let mu = dot(sun_direction, dir);
 
-    // pow() is undefined for a negative base in WGSL (it evaluates as
-    // exp2(e2 * log2(e1))), and sunDotUp goes negative every night. Saturating first
-    // keeps a NaN from reaching the radiance accumulator, where it would survive even
-    // the multiply by a zeroed sun term.
-    let sunDotUp3 = pow(saturate(sunDotUp), 3.0);
-
     var lighting: MarchLighting;
     lighting.mu = mu;
     lighting.phaseFunction = numericalMieFit(mu);
     lighting.sunDirection = sun_direction;
-    lighting.sunTint = mix(vec3f(0.8, 0.5, 0.3), vec3f(1.0), sunDotUp3);
-    // The evening term peaks at the horizon and day takes over from ~6 to ~37
-    // degrees, so the warm ambient gets a window of its own.
-    lighting.ambientColor = mix(CLOUD_AMBIENT_NIGHT_COLOR, CLOUD_AMBIENT_EVENING_COLOR, smoothstep(-0.25, -0.02, sunDotUp));
-    lighting.ambientColor = mix(lighting.ambientColor, CLOUD_AMBIENT_DAY_COLOR, smoothstep(0.1, 0.6, sunDotUp));
+    // Taken at mid-deck, which sees the sun for a degree after the ground loses it.
+    lighting.sunLight = CLOUD_SUN_ILLUMINANCE * atmosphereSunTransmittance(CLOUD_START + 0.5 * CLOUD_HEIGHT, sunDotUp);
+    let night = 1.0 - smoothstep(NIGHT_FADE_END, NIGHT_FADE_START, sunDotUp);
+    lighting.ambientColor = CLOUD_SKY_AMBIENT * atmosphereSkyAmbient(sun_direction) + CLOUD_AMBIENT_NIGHT * night;
 
     var march: CloudMarch;
     march.transmittance = 1.0;
@@ -442,7 +455,7 @@ fn skyRay(cameraPos: vec3f, dir: vec3f, sun_direction: vec3f) -> vec4f {
         }
     }
 
-    // Everything behind the cumulus: cirrus, sky and sun disc.
+    // Everything behind the cumulus: cirrus and sky. The sun disc is added after the fog.
     var transmittance = march.transmittance;
     var backdrop = vec3f(0.0);
 
@@ -454,19 +467,11 @@ fn skyRay(cameraPos: vec3f, dir: vec3f, sun_direction: vec3f) -> vec4f {
         }
     }
 
-    let background = getAtmosphereColor(sun_direction, dir, mu, vec3f(0.0));
+    let background = getAtmosphereColor(sun_direction, dir, vec3f(0.0));
     backdrop += background * pow(transmittance, 2.0);
 
     let sunExtinction = smoothstep(-0.12, 0.0, sunDotUp);
-    let airmass = 1.0 / max(sunDotUp, 0.04);
-    let atmosphericDimming = exp(-0.08 * airmass);
-    // Sun disc grows near the horizon (lower threshold = larger angular radius).
-    let horizonFactor = 1.0 - smoothstep(0.0, 0.2, sunDotUp);
-    let discEdge  = mix(0.9998, 0.9990, horizonFactor);
-    let alphaEdge = mix(0.9995, 0.9987, horizonFactor);
-    let discBrightness = mix(1000.0, 9000.0, horizonFactor);
-    let sunDisc = discBrightness * smoothstep(discEdge, 1.0, mu) * sunExtinction * atmosphericDimming;
-    backdrop += vec3f(sunDisc) * pow(transmittance, 2.0);
+    let sun = sunDisc(dir, sun_direction, mu);
 
     // Aerial perspective. The cumulus is fogged at its own absorption-weighted
     // depth from every camera height, so the deck fades out at the same distance
@@ -480,10 +485,16 @@ fn skyRay(cameraPos: vec3f, dir: vec3f, sun_direction: vec3f) -> vec4f {
     let cloudDepth = select(0.0, march.depthSum / march.weightSum, march.weightSum > 0.0);
     let cloudFog = fogTransmittance(cameraPos, dir, cloudDepth);
     let backdropFog = fogTransmittance(cameraPos, dir, select(tEnd, tStart, camHeight < ATM_START));
-    let color = march.color * cloudFog + scatterColor * (1.0 - cloudFog) * (1.0 - march.transmittance)
+    var color = march.color * cloudFog + scatterColor * (1.0 - cloudFog) * (1.0 - march.transmittance)
         + backdrop * backdropFog + scatterColor * (1.0 - backdropFog) * march.transmittance;
 
-    let sunAlpha = smoothstep(alphaEdge, 1.0, mu) * sunExtinction;
+    // Clear-air haze is already in the disc's transmittance, so only weather fog dims it here.
+    if (sun.a > 0.0) {
+        let weatherFog = exp(-min(heightFogOpticalDepth(cameraPos, dir, select(tEnd, tStart, camHeight < ATM_START)), 50.0));
+        color += sun.rgb * sunExtinction * weatherFog * pow(transmittance, 2.0);
+    }
+
+    let sunAlpha = sun.a * sunExtinction;
 
     // Rescale against the march's cut-off so a fully-marched cloud reaches true
     // opacity. Raw 1 - transmittance tops out at 0.95, and against stars (hundreds
@@ -753,7 +764,7 @@ fn fs(
             // pixel above the horizon; filtered in as black they darken the opaque
             // horizon clouds beside them into a dark line.
             let horizonDir = normalize(vec3f(direction.x, max(0.001, direction.y), direction.z));
-            let background = getAtmosphereColor(vSunDirection, horizonDir, dot(vSunDirection, horizonDir), vec3f(0.0));
+            let background = getAtmosphereColor(vSunDirection, horizonDir, vec3f(0.0));
             output.color = vec4f(getFogColor(horizonDir, org, vSunDirection, background), 0.0);
             output.valid = 0.0;
             return output;

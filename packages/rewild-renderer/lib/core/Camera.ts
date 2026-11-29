@@ -9,7 +9,7 @@ export class Camera implements ITransformObserver {
   readonly projectionMatrixInverse: Matrix4 = new Matrix4();
 
   /**
-   * Linear scale applied to HDR radiance immediately before the ACES curve —
+   * Linear scale applied to HDR radiance immediately before the tone curve —
    * the whole frame's single exposure knob.
    *
    * This was `HDR_SCALE`, a constant duplicated inside the sky shaders back
@@ -18,16 +18,15 @@ export class Camera implements ITransformObserver {
    * together, so the value belongs to the camera looking at them rather than to
    * any one pass.
    *
-   * For scale, at 0.06: blue sky lands around 7 HDR, clouds ~40, the sun corona
-   * ~290. Deliberately a plain multiplier rather than an aperture/shutter/ISO
-   * triple — the atmosphere's radiance scale is already hand-tuned in absolute
-   * terms, and this is the number it was tuned against.
+   * Deliberately a plain multiplier rather than an aperture/shutter/ISO triple:
+   * radiance is in the engine's HDR units, where the sun delivers
+   * SKY_SUN_ILLUMINANCE, and this is the number the frame is balanced against.
    *
    * Lives on `Camera` rather than on `PerspectiveCamera` (where the other film
    * properties sit) because `Camera` is what the render passes are handed, and
    * the tonemap and the sky composite both need to read it.
    */
-  exposure: f32 = 0.06;
+  exposure: f32 = 0.02;
 
   constructor() {
     this.transform = new Transform();

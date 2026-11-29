@@ -94,6 +94,9 @@ struct VertexOutput {
 @group(3) @binding(9) var iblBrdfLut: texture_2d<f32>;
 @group(3) @binding(10) var iblSampler: sampler;
 @group(3) @binding(11) var<uniform> iblParams: IblParams;
+@group(3) @binding(17) var transmittanceLut: texture_2d<f32>;
+@group(3) @binding(18) var skyViewLut: texture_2d<f32>;
+@group(3) @binding(19) var atmosphereSampler: sampler;
 
 var<private> sunDotUp: f32;
 

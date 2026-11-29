@@ -9,12 +9,52 @@ Atmospheric rendering system for the Rewild engine supporting realistic sky/clou
 **Main Components:**
 
 - **SkyRenderer** — Orchestrator managing all passes
+- **AtmosphereLuts** — Physical atmosphere lookup tables the sky, fog and clouds sample
 - **CloudsRenderer** — Volumetric raymarched clouds
 - **AtmosphereRenderer** — Sky gradient + night sky sampling
 - **SkyCubeCapture** — Atmosphere rendered to a cubemap for image-based lighting
 - **SkyIblPrefilter** — Irradiance cube, roughness-mipped specular cube and BRDF map
 - **Post-processing** — Bloom → final composition
 - **Performance monitor** — GPU timestamp profiling (dev tool)
+
+## Atmosphere
+
+The clear sky is physically based, after Hillaire's _A Scalable and Production Ready
+Sky and Atmosphere Rendering Technique_ (2020). `Atmosphere` holds the medium:
+Rayleigh scattering, aerosol (Mie) set by optical depth and Ångström exponent,
+an ozone layer and ground albedo. `AtmosphereLuts` turns it into three tables:
+
+- **Transmittance** (256×64): sunlight surviving from any height and angle to the
+  top of the atmosphere. Rebuilt when the medium changes.
+- **Multiple scattering** (32×32): light scattered more than once, per height and
+  sun angle (Hillaire's infinite-series approximation). Rebuilt with the above.
+- **Sky-view** (192×108): single plus multiple scattering along every view
+  direction from the camera's height, by azimuth from the sun and zenith angle
+  packed toward the horizon. Rebuilt every frame.
+
+Everything lit by the sun reads the same transmittance, so their colours agree:
+the sun disc, the cumulus and cirrus sunlight (at their own altitudes, so a deck
+stays lit after the ground is in shadow), the fog's forward glow, and the key light,
+which `Atmosphere.sunLight` integrates on the CPU along the same path. Sky ambient
+on clouds and fog comes from sky-view samples. Twilight colour — blue zenith,
+orange-to-pink horizon, the pink band and the Earth's shadow opposite the sun, the
+violet from ozone — falls out of the model rather than a palette.
+
+Clear air settles distant terrain to the horizon sky at its azimuth; weather fog,
+mixed in by foginess, is lit by the sky and the sun. Overcast and night are layered
+on top: overcast greys and dims the sky and fog, and the star cubemap fades in over
+the twilight window because the physical sky goes black.
+
+Fog consumers sample the LUTs through `atmosphere.wgsl`, which `fog.wgsl` includes.
+Each host declares `transmittanceLut`, `skyViewLut` and `atmosphereSampler`; material
+passes get them from `EnvironmentUniforms` bindings 17–19. The medium is tuned at
+runtime with `setAtmosphere` ([Debugger & Console Commands](./debug-commands.md#air)).
+
+Haze follows the time of day around `aerosolDepth`: thinnest at sunrise, after the cool,
+still night has let it settle, and thickest at sunset, after a day of warm air has carried
+dust aloft (`aerosolDiurnal`, ±50% by default). Sunrises read paler and crisper, sunsets
+redder with a wider glow. It moves in 2% steps, so the transmittance and multiple-scattering
+LUTs rebuild every few seconds of a running cycle rather than every frame.
 
 ## Key Technical Decisions
 
@@ -38,6 +78,10 @@ gradient and fog shaders take it as an input directly. Updates are amortised one
 restarting whenever the sun, weather or camera altitude moves and idling at zero when they do
 not; a discontinuity (slider drag, console setter) redraws all six at once so the faces never
 straddle two different skies. Carries a full mip chain, which the prefilter builds and reads.
+Below the horizon the capture draws ground rather than haze: `GROUND_BOUNCE_ALBEDO` lit by
+the key light and the sky, fading into the horizon haze. That is the warm bounce that keeps
+shade under a canopy from reading as pure skylight blue. The screen pass leaves it out,
+since terrain covers it there.
 See [Materials & Shading (Lichen)](./milestones/lichen.md#ambient-from-the-sky).
 
 **Sky IBL prefilter**: turns that capture into the three things a PBR shader can use — a 16×16×6
