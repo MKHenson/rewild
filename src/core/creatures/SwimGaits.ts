@@ -10,6 +10,18 @@ export const BURST_GAIN = 1.3;
 export const ESCAPE_SNAP = 0.05;
 /** Seconds the body takes to spring back out of it. */
 export const ESCAPE_SPRING = 0.1;
+/** Seconds of each flailing burst, picked at random in this range. */
+export const FLAIL_BURST: [number, number] = [0.25, 0.7];
+/** Seconds of rest between flailing bursts, picked at random in this range. */
+export const FLAIL_REST: [number, number] = [0.3, 1.4];
+/** Part of the cruise amplitude a flailing burst swings, at most. */
+export const FLAIL_GAIN = 1.6;
+/** Part of the turn curve a flailing burst bends into. */
+const FLAIL_BEND = 0.6;
+/** Radians a dead body's spine relaxes into. */
+export const LIMP_CURL = 0.15;
+/** Seconds a dead body's wave takes to fade and its spine to relax. */
+const LIMP_SMOOTHING = 0.6;
 /** Seconds the amplitude takes to settle on a new gait. */
 const AMPLITUDE_SMOOTHING = 0.15;
 /** Seconds the turn curve takes to settle. */
@@ -22,15 +34,35 @@ export const GAIT_CRUISE = 1;
 export const GAIT_BURST = 2;
 export const GAIT_COAST = 3;
 export const GAIT_ESCAPE = 4;
+export const GAIT_FLAIL = 5;
+export const GAIT_LIMP = 6;
 
-export type SwimGait = 'hover' | 'cruise' | 'burst' | 'coast' | 'escape';
+export type SwimGait =
+  | 'hover'
+  | 'cruise'
+  | 'burst'
+  | 'coast'
+  | 'escape'
+  | 'flail'
+  | 'limp';
 export const GAIT_NAMES: readonly SwimGait[] = [
   'hover',
   'cruise',
   'burst',
   'coast',
   'escape',
+  'flail',
+  'limp',
 ];
+
+/** Swims by its speed and turn. */
+export const BODY_SWIM = 0;
+/** Out of the water, lying still. */
+export const BODY_STILL = 1;
+/** Out of the water, beating in fast, uneven bursts. */
+export const BODY_FLAIL = 2;
+/** Dead: the wave fades and the spine relaxes to a slight curl. */
+export const BODY_LIMP = 3;
 
 /**
  * The body waves of many fish of one kind, in flat arrays by member. Each
@@ -53,6 +85,8 @@ export class SwimGaits {
   private readonly timer: Float64Array;
   private readonly beatsLeft: Int16Array;
   private readonly escapeSign: Int8Array;
+  /** Part of the cruise amplitude the current flailing burst swings; 0 at rest. */
+  private readonly flail: Float32Array;
   private dashed = false;
 
   constructor(
@@ -69,6 +103,7 @@ export class SwimGaits {
     this.timer = new Float64Array(n);
     this.beatsLeft = new Int16Array(n);
     this.escapeSign = new Int8Array(n);
+    this.flail = new Float32Array(n);
     for (let i = 0; i < n; i++) this.phase[i] = random() * TWO_PI;
   }
 
@@ -95,8 +130,8 @@ export class SwimGaits {
 
   /**
    * Steps member `i`, `length` metres long, moving at `speed` m/s and turning
-   * at `turn` rad/s. True when a burst starts and the settings' dash
-   * chance comes up.
+   * at `turn` rad/s, with its body in state `body` (a BODY_ constant). True
+   * when a burst starts and the settings' dash chance comes up.
    */
   step(
     i: number,
@@ -104,7 +139,7 @@ export class SwimGaits {
     speed: number,
     turn: number,
     length: number,
-    stranded: boolean
+    body: number
   ): boolean {
     const { settings } = this;
     this.dashed = false;
@@ -118,8 +153,30 @@ export class SwimGaits {
       Math.min(limit, (length * turn) / Math.max(speed, HOVER_SPEED))
     );
     let snapCurve = false;
+    let smoothing = AMPLITUDE_SMOOTHING;
 
-    if (stranded) {
+    if (body === BODY_LIMP) {
+      if (this.gait[i] !== GAIT_LIMP) {
+        this.gait[i] = GAIT_LIMP;
+        this.escapeSign[i] = this.random() < 0.5 ? -1 : 1;
+      }
+      amplitude = 0;
+      frequency = this.frequency[i] * (1 - ease(dt, LIMP_SMOOTHING));
+      curve = LIMP_CURL * this.escapeSign[i];
+      smoothing = LIMP_SMOOTHING;
+    } else if (body === BODY_FLAIL) {
+      if (this.gait[i] !== GAIT_FLAIL) {
+        this.gait[i] = GAIT_FLAIL;
+        this.flail[i] = 0;
+        this.timer[i] = 0;
+      }
+      this.timer[i] -= dt;
+      if (this.timer[i] <= 0) this.nextFlail(i);
+      const bursting = this.flail[i] > 0;
+      amplitude = settings.amplitude * this.flail[i];
+      frequency = bursting ? settings.maxBeat : settings.hoverBeat;
+      curve = bursting ? limit * FLAIL_BEND * this.escapeSign[i] : 0;
+    } else if (body === BODY_STILL) {
       this.gait[i] = GAIT_HOVER;
       amplitude = 0;
       frequency = 0;
@@ -155,11 +212,12 @@ export class SwimGaits {
     }
 
     this.frequency[i] = Math.min(frequency, settings.maxBeat);
-    this.amplitude[i] +=
-      (amplitude - this.amplitude[i]) * ease(dt, AMPLITUDE_SMOOTHING);
+    this.amplitude[i] += (amplitude - this.amplitude[i]) * ease(dt, smoothing);
     this.curve[i] = snapCurve
       ? curve
-      : this.curve[i] + (curve - this.curve[i]) * ease(dt, CURVE_SMOOTHING);
+      : this.curve[i] +
+        (curve - this.curve[i]) *
+          ease(dt, body === BODY_LIMP ? LIMP_SMOOTHING : CURVE_SMOOTHING);
 
     let phase = this.phase[i] + TWO_PI * this.frequency[i] * dt;
     if (phase >= TWO_PI) {
@@ -169,6 +227,19 @@ export class SwimGaits {
     }
     this.phase[i] = phase;
     return this.dashed;
+  }
+
+  /** Starts member `i`'s next flailing burst, or the rest after one. */
+  private nextFlail(i: number): void {
+    const resting = this.flail[i] > 0;
+    const [min, max] = resting ? FLAIL_REST : FLAIL_BURST;
+    this.timer[i] = min + this.random() * (max - min);
+    if (resting) {
+      this.flail[i] = 0;
+      return;
+    }
+    this.flail[i] = FLAIL_GAIN * (0.5 + 0.5 * this.random());
+    this.escapeSign[i] = this.random() < 0.5 ? -1 : 1;
   }
 
   private startMoving(i: number, mayDash: boolean): void {

@@ -11,12 +11,14 @@ import { CreaturePreset } from '../creatures/CreaturePresets';
 import { FootPlant } from '../creatures/FootPlant';
 import { CreatureWorld, createHabitat } from '../creatures/Habitat';
 import { HeadLook } from '../creatures/HeadLook';
+import { Damageable, DamageSource } from '../creatures/Health';
 import { gameThreats } from '../creatures/Threats';
 import { IMovementMode, MovementSystem } from '../creatures/MovementSystem';
 import { Seek } from '../creatures/modes/Seek';
 import { Shoal } from '../creatures/modes/Shoal';
 import { Wander } from '../creatures/modes/Wander';
 import { SwimDriver } from '../creatures/SwimDriver';
+import { Vitals } from '../creatures/Vitals';
 import { SkinnedAsset } from './SkinnedAsset';
 import { StateMachineData } from './Types';
 
@@ -42,10 +44,10 @@ export function createCreatureWorld(data: StateMachineData): CreatureWorld {
 
 /**
  * A skinned asset that moves on its own. In game it reads the world from the
- * state machine on mount and builds its movement system. In the editor it
- * only plays idle.
+ * state machine on mount and builds its movement system and vitals. In the
+ * editor it only plays idle.
  */
-export class Creature extends SkinnedAsset {
+export class Creature extends SkinnedAsset implements Damageable {
   /** Every creature mounted in game and not yet disposed. */
   static readonly live = new Set<Creature>();
   readonly preset: CreaturePreset;
@@ -53,6 +55,7 @@ export class Creature extends SkinnedAsset {
   headLook: HeadLook | null = null;
   footPlant: FootPlant | null = null;
   swim: SwimDriver | null = null;
+  vitals: Vitals | null = null;
 
   private readonly hasLookChain: boolean;
   private readonly hasLegs: boolean;
@@ -106,6 +109,12 @@ export class Creature extends SkinnedAsset {
           this.transform,
           world
         );
+      this.vitals = new Vitals(
+        this.preset,
+        this.movement,
+        this.skinned.chainLength * this.transform.scale.x,
+        this.animator
+      );
       if (this.preset.driver === 'swim')
         this.swim = new SwimDriver(
           this.preset.swim!,
@@ -116,7 +125,18 @@ export class Creature extends SkinnedAsset {
     }
     this.movement.placeAt(this.initialPosition, this.initialRotation);
     this.swim?.reset(this.movement.heading);
+    this.vitals?.reset();
+    this.skinned.visible = true;
     Creature.live.add(this);
+  }
+
+  get dead(): boolean {
+    return this.vitals?.dead ?? false;
+  }
+
+  /** Does nothing in the editor. */
+  damage(amount: number, source: DamageSource): void {
+    this.vitals?.damage(amount, source);
   }
 
   dispose(): void {

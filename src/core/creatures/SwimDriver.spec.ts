@@ -1,5 +1,8 @@
 import { SwimSettings } from './CreaturePresets';
+import { LIMP_CURL } from './SwimGaits';
 import {
+  BODY_FLAIL,
+  BODY_LIMP,
   BURST_GAIN,
   ESCAPE_SNAP,
   ESCAPE_SPRING,
@@ -165,6 +168,41 @@ describe('SwimDriver', () => {
 
     expect(driver.amplitude).toBeLessThan(0.01);
     expect(Math.abs(driver.curve)).toBeLessThan(0.01);
+  });
+
+  it('flails in uneven bursts with rests between', () => {
+    let seed = 1;
+    const random = () => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+    const { driver, source } = setup(SWIM, random);
+    source.stranded = true;
+    let high = 0;
+    let low = Infinity;
+    for (let t = 0; t < 6; t += DT) {
+      driver.update(DT, source, BODY_FLAIL);
+      if (t > 0.5) {
+        high = Math.max(high, driver.amplitude);
+        low = Math.min(low, driver.amplitude);
+      }
+    }
+
+    expect(driver.gait).toBe('flail');
+    expect(high).toBeGreaterThan(SWIM.amplitude);
+    expect(low).toBeLessThan(0.05);
+  });
+
+  it('goes limp: the wave fades and the spine relaxes to a slight curl', () => {
+    const { driver, source, run } = setup();
+    source.speed = 1;
+    run(1);
+    for (let t = 0; t < 4; t += DT) driver.update(DT, source, BODY_LIMP);
+
+    expect(driver.gait).toBe('limp');
+    expect(driver.amplitude).toBeLessThan(0.01);
+    expect(driver.frequency).toBeLessThan(0.01);
+    expect(Math.abs(driver.curve)).toBeCloseTo(LIMP_CURL, 2);
   });
 
   it('sends its wave to the target at full weight', () => {

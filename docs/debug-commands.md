@@ -430,7 +430,7 @@ Spawning is registered in `CreatureDebugCommands.ts` and works in game only.
 ```js
 showCreatureSpawns(); // the spawner's state, land and sea biome weights at the player, and the nearest 20 planned groups
 showSeaBiomes(); // the water at the player and the sea biome weights over it
-showCreaturesNear(); // placed and spawned creatures within 30m: water depth, mode, habitat, stranded
+showCreaturesNear(); // placed and spawned creatures within 30m: water depth, mode, habitat, stranded, health, dead
 showCreatureSpawns(100); // more groups
 goToCreature(); // moves the player 4m from the nearest live creature, facing it along +Z
 goToCreature(3); // the fourth nearest
@@ -438,6 +438,16 @@ goToCreature(0, 'lioness'); // the nearest of one creature template
 showSchools(); // live schools, spawned and placed, nearest first: members, state, home, and the school budget
 goToSchool(); // moves the player 3m short of the nearest school's members, facing them along +Z, and prints their size, depth and draw count
 goToSchool(2); // the third nearest
+```
+
+Health and death, registered in the same file. Each acts on the nearest creature in game, placed or
+spawned, or the one at `index` by distance:
+
+```js
+hurtCreature(); // 25 damage from the player; a creature with an evade mode flees for a few seconds
+hurtCreature(5, 2); // 5 damage to the third nearest
+killCreature(); // a fish rolls belly up and goes limp; any body sinks, floats or stays by preset; it despawns after its death.despawn seconds or past 80m
+strandCreature(); // drops it 2m in front of you; on dry ground a fish flails on its side and dies, a crab walks back to the water
 ```
 
 The live creature table gives each creature's position against the ground under it, whether it is

@@ -82,6 +82,18 @@ export class MovementSystem {
   roll = 0;
   /** Radians nose up. */
   pitch = 0;
+  /** Radians about its forward axis on top of `roll`, as a body on its side or
+   *  belly up lies. */
+  lie = 0;
+  /** Metres its pivot sits above the ground while stranded. */
+  groundLift = 0;
+  /** It no longer moves itself. Whatever moves the body sets its place. */
+  dead = false;
+  /** Seconds left it flees from the alarm point, as a hurt creature does. */
+  alarmTime = 0;
+  alarmX = 0;
+  alarmY = 0;
+  alarmZ = 0;
   /** Where in its height range it aims, 0 lowest to 1 highest. */
   goalLevel = 0.5;
   /** It is in the wrong medium. */
@@ -149,6 +161,9 @@ export class MovementSystem {
     this.verticalSpeed = 0;
     this.roll = 0;
     this.pitch = 0;
+    this.lie = 0;
+    this.dead = false;
+    this.alarmTime = 0;
     this.blocked = false;
     this.stranded = false;
     this.active = null;
@@ -176,6 +191,24 @@ export class MovementSystem {
     this.goalSpeed = speed;
   }
 
+  /** Makes it flee from a point for `seconds`, if it has a mode that flees. */
+  alarm(x: number, y: number, z: number, seconds: number): void {
+    this.alarmX = x;
+    this.alarmY = y;
+    this.alarmZ = z;
+    this.alarmTime = Math.max(this.alarmTime, seconds);
+  }
+
+  /** Stops it for good. Lets go of its mode and its group. */
+  die(): void {
+    this.release();
+    this.dead = true;
+    this.stranded = false;
+    this.alarmTime = 0;
+    this.verticalSpeed = 0;
+    this.group?.leave(this);
+  }
+
   halt(): void {
     this.goalX = this.x;
     this.goalZ = this.z;
@@ -185,8 +218,9 @@ export class MovementSystem {
 
   /** Does nothing until the ground under the creature is loaded. */
   update(dt: number): void {
-    if (this.world.sampleHeight(this.x, this.z) === null) return;
+    if (this.dead || this.world.sampleHeight(this.x, this.z) === null) return;
     this.dt = dt;
+    this.alarmTime = Math.max(0, this.alarmTime - dt);
     this.stranded = this.habitat.stranded?.(this.x, this.z) ?? false;
     if (this.stranded) this.release();
     else {
@@ -202,7 +236,7 @@ export class MovementSystem {
     transform.rotation.set(
       -this.pitch,
       this.heading,
-      this.roll,
+      this.roll + this.lie,
       EulerRotationOrder.YXZ
     );
   }
@@ -362,7 +396,8 @@ export class MovementSystem {
 
     let min = ground;
     let max = ground;
-    if (!this.stranded && habitat.heightRange?.(this.x, this.z, _range)) {
+    if (this.stranded) min = max = ground + this.groundLift;
+    else if (habitat.heightRange?.(this.x, this.z, _range)) {
       min = _range.min;
       max = _range.max;
       const reach = this.speed * (habitat.lookAhead ?? 0);
@@ -412,6 +447,10 @@ export class MovementSystem {
         : Math.max(desired, this.verticalSpeed - change);
     this.y += this.verticalSpeed * dt;
 
+    if (this.y < min && this.stranded) {
+      this.y = min;
+      this.verticalSpeed = Math.max(this.verticalSpeed, 0);
+    }
     if (this.y < ground) {
       this.y = ground;
       this.verticalSpeed = Math.max(this.verticalSpeed, 0);

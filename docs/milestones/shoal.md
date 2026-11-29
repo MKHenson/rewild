@@ -193,7 +193,7 @@ The water habitat gets `depth` and `shore` selectors. The swim band can be measu
 
 ### Bed
 
-For crabs. The creature walks the bed, tilts with its slope, and keeps under a depth of water, from a centimetre or two down to about 8 m. Dry ground strands it. Crabs use clips only. Foot planting is kept for big or complex animals. Lakes and sea both work.
+For crabs. The creature walks the bed, tilts with its slope, and keeps under a depth of water, from a centimetre or two down to about 8 m. Dry ground strands it, unless the habitat's `land` lets it walk there too, on ground under a slope limit; the waterline's last 10 cm counts as land. Crabs walk on land and prefer the water: Wander's `prefer` makes that share of their points ones in the water, and their home in the shallows draws them back. Crabs use clips only. Foot planting is kept for big or complex animals. Lakes and sea both work.
 
 ### Surface (Stage 4)
 
@@ -210,7 +210,7 @@ stranded: { act: 'flail', damage: 10 } // health a second
 | Act     | What it does                                                                          | Used by           |
 | ------- | ------------------------------------------------------------------------------------- | ----------------- |
 | `flail` | Rolls onto its side and the swim driver bends the body in fast, uneven bursts         | Fish, sharks      |
-| `pose`  | Holds its current pose, still                                                         | Orcas, crabs      |
+| `pose`  | Holds its current pose, still                                                         | Orcas, jellyfish  |
 | `clip`  | Plays a named clip                                                                    | Any with one      |
 
 When health runs out, it dies. A fish thrown on land by the spear does the same.
@@ -298,10 +298,11 @@ No death clip. Death is procedural, so every creature gets it for free:
 
 - **Belly up.** The body rolls over across a second or two.
 - **Limp.** The swim driver's wave fades to nothing and the spine relaxes to a slight curl. School fish do the same in the shader.
-- **Drift.** The body sinks or floats, by preset, and sways a little with the water as it goes.
+- **Drift.** The body sinks, floats to the surface or stays where it died, by preset, and sways a little with the water unless it rests on the bed. A jellyfish stays.
+- **On land.** A fish lies on its side, its pivot lifted off the ground by about half its thickness, so a small one is not lost in the terrain's displacement.
 - **Caught.** It can be picked up if the preset says it can be caught.
 
-Crabs and other clip creatures hold their last pose and roll onto their back.
+Clip creatures do not roll. A preset's `death.clip` plays once and holds its last frame, as the crab's `death` does; without one the creature holds the pose it died in.
 
 ### Hurting the player
 

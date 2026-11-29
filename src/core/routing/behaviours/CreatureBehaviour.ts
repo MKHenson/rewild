@@ -4,8 +4,9 @@ import { Creature } from '../Creature';
 import { Animator } from './Animator';
 
 /**
- * Runs a creature each frame: movement first, then the animator, so the
- * ground speed it measures is this frame's step.
+ * Runs a creature each frame: movement and vitals first, then the animator,
+ * so the ground speed it measures is this frame's step. A body that is gone
+ * hides and stops, for its owner to remove.
  */
 export class CreatureBehaviour implements IBehaviour {
   name = 'creature';
@@ -25,15 +26,21 @@ export class CreatureBehaviour implements IBehaviour {
 
   onUpdate(delta: f32, total: u32, asset: IAsset): void {
     const { creature, sceneBVH } = this;
-    const movement = creature.movement;
+    const { movement, vitals } = creature;
+    if (vitals?.gone) {
+      creature.skinned.visible = false;
+      return;
+    }
     if (movement && delta > 0) {
       movement.update(delta);
+      vitals?.update(delta);
       movement.applyTo(creature.transform);
       creature.transform.updateWorldMatrix(false, false);
       creature.animator.climb = movement.climb;
-      creature.headLook?.update(delta);
+      if (!creature.dead) creature.headLook?.update(delta);
       creature.footPlant?.update(delta);
-      creature.swim?.update(delta, movement);
+      if (vitals) creature.swim?.update(delta, movement, vitals.body);
+      else creature.swim?.update(delta, movement);
 
       if (sceneBVH) {
         const meshes = creature.skinned.meshes;

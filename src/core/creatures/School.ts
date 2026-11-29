@@ -5,7 +5,7 @@ import { HerdHome } from './HerdHome';
 import { wrapAngle } from './MovementSystem';
 import { FlockPull } from './Flocking';
 import { SchoolSteering } from './SchoolFishPresets';
-import { GAIT_BURST, GAIT_COAST, SwimGaits } from './SwimGaits';
+import { BODY_SWIM, GAIT_BURST, GAIT_COAST, SwimGaits } from './SwimGaits';
 import { ThreatSample, createThreatSample } from './Threats';
 
 /** Grid cells a school's neighbour grid may use; past this its cells grow. */
@@ -516,7 +516,7 @@ export class School {
       this.lastHeading[i] = heading;
       this.heading[i] = heading;
       this.pitch[i] = Math.atan2(uy, speed);
-      gaits.step(i, dt, Math.hypot(speed, uy), turn, this.length, false);
+      gaits.step(i, dt, Math.hypot(speed, uy), turn, this.length, BODY_SWIM);
     }
   }
 

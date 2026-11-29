@@ -1,5 +1,6 @@
 import { createWaterQuerySample } from 'rewild-renderer';
 import { Creature } from '../routing/Creature';
+import { Player } from '../routing/Player';
 import {
   SCHOOL_BUDGET,
   getCreatureSpawner,
@@ -7,6 +8,29 @@ import {
 
 /** Metres from a creature `goToCreature` puts the player. */
 const VISIT_DISTANCE = 4;
+/** Metres in front of the player `strandCreature` drops a creature. */
+const DROP_DISTANCE = 2;
+
+/** Live creatures in game, alive or dead, nearest the player first. */
+function nearestCreatures(player: Player): Creature[] {
+  const p = player.asset.transform.position;
+  const distance = (c: Creature) => c.transform.position.distanceTo(p);
+  return [...Creature.live]
+    .filter((c) => c.vitals)
+    .sort((a, b) => distance(a) - distance(b));
+}
+
+/** The creature a vitals command acts on, or null after saying why not. */
+function pickCreature(command: string, index: number): Creature | null {
+  const player = Player.current;
+  if (!player?.asset) {
+    console.log(`${command} — no player in game.`);
+    return null;
+  }
+  const creature = nearestCreatures(player)[index];
+  if (!creature) console.log(`${command} — no live creature at that index.`);
+  return creature ?? null;
+}
 
 // Creature spawning. Whether a creature appears depends on the spawner being
 // mounted, the chunk under it having heights, the biome weight and the habitat
@@ -94,6 +118,10 @@ export function registerCreatureDebugCommands() {
         inHabitat: habitat.canBe(x, z),
         canPass: habitat.canPass?.(x, z) ?? '-',
         stranded: movement.stranded,
+        health: creature.vitals
+          ? +creature.vitals.health.value.toFixed(1)
+          : '-',
+        dead: creature.dead,
         blocked: movement.blocked,
         gait: creature.swim?.gait ?? '-',
       });
@@ -240,6 +268,62 @@ export function registerCreatureDebugCommands() {
     console.log(
       `goToCreature(${index}) — ${target.id} at ${x.toFixed(1)}, ` +
         `${y.toFixed(1)}, ${z.toFixed(1)}. Look along +Z.`
+    );
+  };
+
+  (window as any).hurtCreature = (amount = 25, index = 0) => {
+    const command = `hurtCreature(${amount}, ${index})`;
+    const creature = pickCreature(command, index);
+    if (!creature?.vitals || !Player.current) return;
+    creature.damage(amount, Player.current.source);
+    const { health } = creature.vitals;
+    const state = creature.dead ? ', dead' : '';
+    console.log(
+      `${command} — ${creature.id} (${creature.name}) at ` +
+        `${health.value.toFixed(1)} of ${health.max}${state}. A hurt ` +
+        `creature with an evade mode flees from you for a few seconds.`
+    );
+  };
+
+  (window as any).killCreature = (index = 0) => {
+    const command = `killCreature(${index})`;
+    const creature = pickCreature(command, index);
+    if (!creature?.vitals || !Player.current) return;
+    creature.damage(creature.vitals.health.value, Player.current.source);
+    console.log(
+      `${command} — killed ${creature.id} (${creature.name}). It rolls over, ` +
+        `goes limp and sinks or floats by preset, and despawns after its ` +
+        `death.despawn seconds or past 80m.`
+    );
+  };
+
+  (window as any).strandCreature = (index = 0) => {
+    const command = `strandCreature(${index})`;
+    const creature = pickCreature(command, index);
+    const player = Player.current;
+    const movement = creature?.movement;
+    if (!creature || !movement || !player) return;
+    const m = player.asset.transform.matrixWorld.elements;
+    const forward = Math.hypot(m[8], m[10]) || 1;
+    const { position } = player.asset.transform;
+    const x = position.x - (m[8] / forward) * DROP_DISTANCE;
+    const z = position.z - (m[10] / forward) * DROP_DISTANCE;
+    const ground = movement.world.sampleHeight(x, z);
+    if (ground === null) {
+      console.log(`${command} — the ground in front of you is not loaded.`);
+      return;
+    }
+    movement.x = x;
+    movement.y = ground;
+    movement.z = z;
+    movement.verticalSpeed = 0;
+    const stranded = movement.habitat.stranded?.(x, z) ?? false;
+    console.log(
+      `${command} — dropped ${creature.id} (${creature.name}) ${DROP_DISTANCE}m ` +
+        `in front of you. ` +
+        (stranded
+          ? `It is stranded: by its preset it flails, holds its pose or plays a clip, and loses health until it dies.`
+          : `It is not stranded there. Stand on dry ground and try again.`)
     );
   };
 }

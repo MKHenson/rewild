@@ -252,6 +252,7 @@ export class CreatureSpawner extends Container implements SpawnSite {
       this.timer -= delta;
       if (this.timer <= 0) {
         this.timer = CHECK_INTERVAL;
+        this.removeGone();
         this.refresh();
       }
       this.driftHomes(delta);
@@ -640,6 +641,23 @@ export class CreatureSpawner extends Container implements SpawnSite {
       }
     }
     group.state = 'idle';
+  }
+
+  /** Removes bodies that are gone. The group keeps their place in the
+   *  budget until it despawns. */
+  private removeGone(): void {
+    const { live } = this;
+    for (let i = 0; i < live.length; i++) {
+      const { creatures } = live[i];
+      for (let c = creatures.length - 1; c >= 0; c--) {
+        const creature = creatures[c];
+        if (!creature.vitals?.gone) continue;
+        this.parentObject3D.remove(creature);
+        this.removeAsset(creature);
+        creature.dispose();
+        creatures.splice(c, 1);
+      }
+    }
   }
 
   private driftHomes(dt: number): void {

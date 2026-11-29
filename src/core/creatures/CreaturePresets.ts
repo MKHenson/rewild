@@ -46,9 +46,18 @@ export interface WaterHabitatSettings extends SpawnRangeSettings {
   waterTypes?: WaterType['name'][];
 }
 
+/** Dry ground a bed creature may walk on too. */
+export interface BedLandSettings {
+  /** Degrees from horizontal. */
+  slope?: Selector;
+}
+
 /** Where a creature that walks the bed under the water may be. */
 export interface BedHabitatSettings extends SpawnRangeSettings {
   type: 'bed';
+  /** Lets it walk out onto dry ground, as a crab does, instead of stranding.
+   *  It prefers the water. */
+  land?: BedLandSettings;
   /** Metres of water from the bed to the surface at rest. */
   depth?: Selector;
   /** Metres to dry ground, up to SHORE_CAP. */
@@ -101,6 +110,9 @@ export interface WanderSettings {
   circle?: boolean;
   /** Holds the spot through each wait with small drifts, instead of stopping. */
   hold?: HoldSettings;
+  /** Chance, 0 to 1, each point is one its habitat prefers, such as the water
+   *  for a crab that may walk on land. Left out, any point in the habitat. */
+  prefer?: number;
 }
 
 export interface SeekSettings {
@@ -210,6 +222,32 @@ export interface DashSettings {
   chance: number;
 }
 
+/** What a creature does in the wrong medium, as a fish on land. */
+export interface StrandedSettings {
+  /** `flail` rolls onto its side and beats in bursts (swim driver only);
+   *  `pose` holds its pose; `clip` plays `clip` on a loop. */
+  act: 'flail' | 'pose' | 'clip';
+  /** The action `clip` plays. */
+  clip?: string;
+  /** Health a second it loses. */
+  damage: number;
+  /** Metres its pivot sits above the ground while it lies there. Left out, a
+   *  share of its body length for the swim driver, else 0. */
+  lift?: number;
+}
+
+/** What its body does once it dies. */
+export interface DeathSettings {
+  /** Which way a body in the water goes: down to the bed, up to the
+   *  surface, or nowhere. */
+  drift: 'sink' | 'float' | 'stay';
+  /** Seconds a body lasts before it despawns. */
+  despawn: number;
+  /** An action played once as it dies, then held on its last frame. Left
+   *  out, it holds the pose it died in. */
+  clip?: string;
+}
+
 /** A creature's settings. A template names one with `preset`. */
 export interface CreaturePreset {
   /** `swim` needs `swim` and the template's `bones.spine`. */
@@ -222,6 +260,12 @@ export interface CreaturePreset {
   footIK?: FootIKSettings;
   /** One entry in Sinew. */
   habitat: HabitatSettings[];
+  /** Health at full. Defaults to DEFAULT_HEALTH. */
+  health?: number;
+  /** Left out, it stands still in the wrong medium and comes to no harm. */
+  stranded?: StrandedSettings;
+  /** Left out, a body sinks and lasts DEFAULT_DESPAWN seconds. */
+  death?: DeathSettings;
 }
 
 export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
@@ -302,6 +346,9 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
         waterTypes: ['ocean'],
       },
     ],
+    health: 60,
+    stranded: { act: 'flail', damage: 2 },
+    death: { drift: 'sink', despawn: 90 },
   },
   trout: {
     driver: 'swim',
@@ -347,6 +394,9 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
         despawnRadius: 40,
       },
     ],
+    health: 30,
+    stranded: { act: 'flail', damage: 1.5 },
+    death: { drift: 'float', despawn: 90 },
   },
   crab: {
     driver: 'clips',
@@ -357,7 +407,7 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
       acceleration: 2,
       modes: {
         wander: {
-          radius: 3,
+          radius: 20,
           wait: [3, 8],
           actions: [
             { meaning: 'feed', weight: 3 },
@@ -374,10 +424,13 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           { from: 0, to: 0.02 },
           { from: 8, to: 6 },
         ],
+        land: { slope: { from: 35, to: 30 } },
         spawnRadius: 30,
         despawnRadius: 35,
       },
     ],
+    health: 25,
+    death: { drift: 'sink', despawn: 60, clip: 'death' },
   },
   jellyfish: {
     driver: 'clips',
@@ -406,6 +459,9 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
         waterTypes: ['ocean'],
       },
     ],
+    health: 10,
+    stranded: { act: 'pose', damage: 2 },
+    death: { drift: 'stay', despawn: 60 },
   },
   crow: {
     driver: 'clips',

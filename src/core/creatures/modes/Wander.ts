@@ -25,6 +25,7 @@ const _range: HeightRange = { min: 0, max: 0 };
 /**
  * Walks to points near home, waits at each, and plays an action while it
  * waits. With `hold`, it keeps station through the wait, drifting a little.
+ * With `prefer`, that share of its points are ones its habitat prefers.
  */
 export class Wander implements IMovementMode {
   readonly name = 'wander';
@@ -172,6 +173,13 @@ export class Wander implements IMovementMode {
     let passable = false;
     let passX = 0;
     let passZ = 0;
+    // Wanting a point it prefers, it settles for any in its habitat.
+    const { prefer } = this.settings;
+    const choosy =
+      prefer !== undefined && !!habitat.prefers && random() < prefer;
+    let fallback = false;
+    let fallbackX = 0;
+    let fallbackZ = 0;
 
     for (let i = 0; i < PICK_ATTEMPTS; i++) {
       const angle = circle
@@ -192,10 +200,26 @@ export class Wander implements IMovementMode {
         }
         continue;
       }
+      if (choosy && !habitat.prefers!(x, z)) {
+        if (!fallback) {
+          fallback = true;
+          fallbackX = x;
+          fallbackZ = z;
+        }
+        continue;
+      }
       this.setTarget(x, z, this.pickLevel(system, x, z));
       return true;
     }
 
+    if (fallback) {
+      this.setTarget(
+        fallbackX,
+        fallbackZ,
+        this.pickLevel(system, fallbackX, fallbackZ)
+      );
+      return true;
+    }
     if (!passable || habitat.canBe(system.x, system.z)) return false;
     this.setTarget(passX, passZ, this.pickLevel(system, passX, passZ));
     return true;

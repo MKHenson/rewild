@@ -1,5 +1,6 @@
 import {
   AirHabitatSettings,
+  BedLandSettings,
   LandHabitatSettings,
   WaterHabitatSettings,
 } from './CreaturePresets';
@@ -276,7 +277,7 @@ describe('createHabitat', () => {
 });
 
 describe('BedHabitat', () => {
-  function bed() {
+  function bed(land?: BedLandSettings) {
     const world = new TestWorld();
     const habitat = new BedHabitat(
       {
@@ -285,11 +286,39 @@ describe('BedHabitat', () => {
           { from: 0, to: 0.02 },
           { from: 8, to: 6 },
         ],
+        land,
       },
       world
     );
     return { world, habitat };
   }
+
+  it('walks on gentle dry ground with land, and prefers the water', () => {
+    const { world, habitat } = bed({ slope: { from: 35, to: 30 } });
+    expect(habitat.canBe(0, 0)).toBe(true);
+    expect(habitat.prefers(0, 0)).toBe(false);
+    expect(habitat.stranded(0, 0)).toBe(false);
+
+    world.depth = () => 1;
+    expect(habitat.canBe(0, 0)).toBe(true);
+    expect(habitat.prefers(0, 0)).toBe(true);
+  });
+
+  it('keeps off steep dry ground with land', () => {
+    const { world, habitat } = bed({ slope: { from: 35, to: 30 } });
+    world.height = (x) => x;
+    expect(habitat.canBe(0, 0)).toBe(false);
+    expect(habitat.canPass(0, 0)).toBe(true);
+  });
+
+  it('walks through the waterline with land', () => {
+    const { world, habitat } = bed({});
+    world.depth = () => 0.01;
+    expect(habitat.prefers(0, 0)).toBe(false);
+    expect(habitat.canBe(0, 0)).toBe(true);
+    world.depth = () => 10;
+    expect(habitat.canBe(0, 0)).toBe(false);
+  });
 
   it('accepts very shallow water and rejects deep water', () => {
     const { world, habitat } = bed();

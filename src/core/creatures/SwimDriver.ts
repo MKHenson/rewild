@@ -1,8 +1,18 @@
 import { SwimSettings } from './CreaturePresets';
 import { wrapAngle } from './MovementSystem';
-import { GAIT_NAMES, SwimGait, SwimGaits } from './SwimGaits';
+import {
+  BODY_STILL,
+  BODY_SWIM,
+  GAIT_NAMES,
+  SwimGait,
+  SwimGaits,
+} from './SwimGaits';
 
 export {
+  BODY_FLAIL,
+  BODY_LIMP,
+  BODY_STILL,
+  BODY_SWIM,
   BURST_GAIN,
   ESCAPE_SNAP,
   ESCAPE_SPRING,
@@ -93,7 +103,13 @@ export class SwimDriver {
     this.gaits.reset(0);
   }
 
-  update(dt: number, source: SwimSource): void {
+  /** `body` is a BODY_ constant; left out, it swims, or lies still while
+   *  stranded. */
+  update(
+    dt: number,
+    source: SwimSource,
+    body = source.stranded ? BODY_STILL : BODY_SWIM
+  ): void {
     if (dt <= 0) return;
     const turn = wrapAngle(source.heading - this.lastHeading) / dt;
     this.lastHeading = source.heading;
@@ -102,15 +118,13 @@ export class SwimDriver {
     if (
       mode === 'evade' &&
       this.lastMode !== 'evade' &&
-      !source.stranded &&
+      body === BODY_SWIM &&
       this.gaits.escape(0, turn)
     )
       this.dash();
     this.lastMode = mode;
 
-    if (
-      this.gaits.step(0, dt, source.speed, turn, this.length, source.stranded)
-    )
+    if (this.gaits.step(0, dt, source.speed, turn, this.length, body))
       this.dash();
 
     this.target.setChainWave(this.phase, this.amplitude, this.curve, 1);
