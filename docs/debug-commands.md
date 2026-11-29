@@ -59,7 +59,8 @@ See [Materials & Shading (Lichen)](./milestones/lichen.md).
 Registered in `RenderQualityCommands.ts`.
 
 ```js
-setExposure(0.06); // linear multiplier, not EV stops — see Camera.exposure
+setExposure(0.02); // linear multiplier, not EV stops — see Camera.exposure
+setToneMap('aces' | 'aces-srgb' | 'agx' | 'agx-punchy' | 'neutral'); // whole-frame tone curve
 setBloom(amount, threshold, maxSource); // uniforms: effective next frame, no rebuild
 setRenderQuality('low' | 'medium' | 'high' | 'ultra'); // app-wide tier
 ```
@@ -68,6 +69,14 @@ Exposure is a plain multiplier rather than an aperture/shutter/ISO triple — th
 atmosphere's radiance scale is already hand-tuned in absolute terms, and this is
 the number it was tuned against. `setRenderQuality` rebuilds the pipelines that
 scale with quality, so unlike the bloom knobs it isn't instant.
+
+The swapchain is a non-sRGB format, so the tone curve's output is what the display
+shows. `aces` writes ACES output without sRGB encoding; `aces-srgb` encodes it, `agx`
+is display-encoded by construction (`agx-punchy` adds Blender's Punchy look), and `neutral` (Khronos PBR Neutral) is encoded.
+AgX and Neutral keep the hue of bright saturated light such as a low sun, where
+per-channel ACES drifts toward yellow and white. Each maps mid-grey differently, so
+retune `setExposure` after switching. Portal bakes invert ACES and read slightly off
+under the other curves.
 
 The tier persists to `localStorage` under `rewild.render.quality` and is restored
 on the next load. Default is `high`; `ultra` renders the clouds at full canvas
@@ -122,10 +131,9 @@ a low overall tier. See `ScatterQuality.ts`.
 
 Scatter shadows do not depend on a tier. The finest mesh of a layer casts no
 shadow, and its next mesh casts in its place from the viewer out. A layer with
-one mesh casts from that mesh. From 120 m out, or from the drawn impostor
-handover when that is nearer, the impostor casts in place of the meshes. Past
-that distance the cascades are too coarse to show the difference. See
-`shadowTierBand` in `ScatterLayers.ts`.
+one mesh casts from that mesh. The impostor casts only where it is drawn: its
+card faces the sun, so over a tree still drawn as a mesh it would cut across the
+crown and shadow half of it. See `shadowTierBand` in `ScatterLayers.ts`.
 
 `setRenderQuality` — like the Render Quality dropdown in the settings menu —
 clears them all, since the app-wide tier is the coarse control. To set one
@@ -209,6 +217,23 @@ variation runs in seconds and does not.
 
 See [Weather System](./weather.md#atmosphere-system).
 
+### Air
+
+Registered in `AtmosphereDebugCommands.ts`. Works with the cycle on or off.
+
+```js
+setAtmosphere(); // Print the current medium
+setAtmosphere({ aerosolDepth: 0.2 }); // Hazier: redder low sun, wider glow, paler sky
+setAtmosphere({ aerosolG: 0.9, ozone: 1.5 }); // Tighter sun glow, bluer twilight
+```
+
+Keys: `aerosolDepth` (haze averaged over the day, 0.02 clear to 0.3+ hazy),
+`aerosolDiurnal` (how far it thins at sunrise and thickens at sunset, 0..1), `aerosolAngstrom`,
+`aerosolAlbedo`, `aerosolG`, `aerosolScaleHeight` (km), `rayleigh` and `ozone`
+(scales on the defaults) and `groundAlbedo`. Each change rebuilds the
+transmittance and multiple-scattering LUTs on the next frame. See
+[Sky Rendering](./sky-rendering.md#atmosphere).
+
 ### Moon
 
 Registered in `SkyDebugCommands.ts`. Works with the cycle on or off.
@@ -270,7 +295,7 @@ Registered in `AoDebugCommands.ts`.
 setAoEnabled(false); // A/B the frame without SSAO
 showAoBuffer('raw'); // raw | blurred | off — the half-res AO target, full screen
 tuneAo(1.25, 1, 0.3); // exponent on visibility, tier radius multiplier, share on sunlight
-setShadowFloors(0.12, 0.3); // ground, foliage: the floors in force right now
+setShadowFloors(0.05, 0.15); // ground, foliage: the floors in force right now
 ```
 
 `showAoBuffer` draws over the finished frame: white is open sky. `raw` shows the

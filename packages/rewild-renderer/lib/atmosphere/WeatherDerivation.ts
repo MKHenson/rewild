@@ -1,6 +1,17 @@
 import { smoothstep } from 'rewild-common';
-import { sunHeight } from './DayNightCycle';
+import { sunHeight, wrapDegrees } from './DayNightCycle';
 import { ClimateProfile, Drivers, WeatherKnobs } from './WeatherTypes';
+
+/** Fog a damp, still dawn adds: air cooled overnight condenses into a low
+ *  mist that lingers through sunrise and burns off as the sun climbs. */
+const DAWN_MIST = 0.35;
+
+/** 0..1, how far into the dawn mist's window the sun is: rising from 30
+ *  degrees before sunrise, full by just after it, gone by 50 degrees up. */
+export function dawnMistWeight(elevation: number): number {
+  const sinceOnset = wrapDegrees(elevation + 30);
+  return smoothstep(sinceOnset, 0, 35) * (1 - smoothstep(sinceOnset, 45, 80));
+}
 
 /** Cloudiness in steady rain, and the most a storm reaches. */
 const RAIN_CLOUDINESS = 0.85;
@@ -59,7 +70,11 @@ export function deriveKnobs(
   const snowFraction = saturate((0.5 - temperature) / 0.5);
   const calm = 1 - windiness;
   const mist =
-    smoothstep(moisture, 0.75, 0.95) * calm * calm * climate.mistFactor;
+    (smoothstep(moisture, 0.75, 0.95) +
+      DAWN_MIST * dawnMistWeight(elevation) * smoothstep(moisture, 0.3, 0.7)) *
+    calm *
+    calm *
+    climate.mistFactor;
   const precHaze = saturate(
     0.35 * Math.pow(precipitation, 1.5) * (1 + 0.3 * snowFraction)
   );

@@ -13,11 +13,23 @@ var nightSkyCubemap: texture_cube<f32>;
 @group( 0 ) @binding( 6 )
 var moonTexture: texture_2d<f32>;
 
+@group( 0 ) @binding( 7 )
+var transmittanceLut: texture_2d<f32>;
+
+@group( 0 ) @binding( 8 )
+var skyViewLut: texture_2d<f32>;
+
+@group( 0 ) @binding( 9 )
+var atmosphereSampler: sampler;
+
 var<private> varyings: VaryingsStruct;
 var<private> output: OutputStruct;
 var<private> sunDotUp: f32;
 
 const STAR_ROTATION_OFFSET: f32 = -1.8; // radians
+
+// Mean albedo of the ground the IBL capture bounces light off: dry grass and soil.
+const GROUND_BOUNCE_ALBEDO: vec3f = vec3f(0.30, 0.25, 0.16);
 
 fn sampleNightSkyLevel(direction: vec3f, lod: f32) -> vec3f {
     let rotationAngle = STAR_ROTATION_OFFSET + object.iTime * 0.00001;
@@ -201,6 +213,15 @@ fn fs(
         horizonFog = mix(horizonFog, nadirFog, nadirFade);
     }
 
+    // The IBL capture sees ground below the horizon, lit by the key light and the
+    // sky, so what it lights from below takes the warm bounce off sunlit terrain.
+    // The far ground is lost in haze, so it fades back to the horizon near it.
+    if (object.groundLight.w > 0.0) {
+        let groundIrradiance = object.groundLight.rgb + PI * atmosphereSkyAmbient(vSunDirection);
+        let ground = GROUND_BOUNCE_ALBEDO / PI * groundIrradiance;
+        horizonFog = mix(ground, horizonFog, smoothstep(-0.3, -0.02, viewVertical));
+    }
+
     // Below clouds — original hemisphere masking
 	// Smooth transition: 0 = below horizon, 1 = above horizon
 	let hemisphereMask: f32 = smoothstep( -0.3, -0.1, viewVertical );
@@ -230,8 +251,7 @@ fn fs(
 
 // `moon` is added over the sky before the fog, so haze dims it near the horizon.
 fn drawSkyAndHorizonFog(dir: vec3f, org: vec3f, vSunDirection: vec3f, nightSky: vec3f, moon: vec3f ) -> vec3f {
-    let mu = dot(vSunDirection, dir);
-    var color = getAtmosphereColor(vSunDirection, dir, mu, nightSky) + moon;
+    var color = getAtmosphereColor(vSunDirection, dir, nightSky) + moon;
     color = getFogColor( dir, org, vSunDirection, color.rgb );
     return color;
 }

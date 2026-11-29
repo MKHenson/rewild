@@ -43,6 +43,9 @@ const SURF_END : f32 = 0.35;
 @group(0) @binding(8) var irradiance : texture_cube<f32>;
 @group(0) @binding(9) var irradianceSampler : sampler;
 @group(0) @binding(10) var<uniform> object : FinalUniformStruct;
+@group(0) @binding(11) var transmittanceLut : texture_2d<f32>;
+@group(0) @binding(12) var skyViewLut : texture_2d<f32>;
+@group(0) @binding(13) var atmosphereSampler : sampler;
 
 // fog.wgsl reads the sun's elevation from here.
 var<private> sunDotUp : f32;

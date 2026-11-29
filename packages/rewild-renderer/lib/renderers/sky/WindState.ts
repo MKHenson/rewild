@@ -12,8 +12,9 @@ export interface WindOverride {
 const CLOUD_DRIFT_SPEED = 30.9;
 /** Sheet units the cirrus scrolls per second in full wind. */
 const CIRRUS_SCROLL_SPEED = 0.105;
-/** Per second: how fast the upper air turns to the surface wind. */
-const UPPER_TURN_RATE = 1 / 60;
+/** Per second: how fast the upper air turns to the surface wind. Slow enough
+ *  to ride out gusts, quick enough that the cirrus follow a change of wind. */
+const UPPER_TURN_RATE = 1 / 8;
 /** Per second: how fast cloudFront's trend follows the cloudiness. */
 const CLOUD_TREND_RATE = 0.2;
 /** Seconds of the cloudiness trend that make the full upwind lean. */
@@ -65,6 +66,13 @@ export class WindState {
   readonly upperDirection = new Float32Array([1, 0]);
   private upperAngle = 0;
   private upperStarted = false;
+  /** The camera's position in the cirrus strand frame (along, across the
+   *  upper wind), in metres. Integrated from camera moves, so turning the frame
+   *  pivots the sheet about the camera instead of the world origin. */
+  readonly cirrusAnchor = new Float32Array(2);
+  private cirrusCameraX = 0;
+  private cirrusCameraZ = 0;
+  private cirrusTracking = false;
   /** Forces the wind regardless of the weather, for tuning what it moves
    *  without waiting for a storm. Null follows the weather. */
   override: WindOverride | null = null;
@@ -130,5 +138,19 @@ export class WindState {
     }
     this.upperDirection[0] = Math.cos(this.upperAngle);
     this.upperDirection[1] = Math.sin(this.upperAngle);
+  }
+
+  /** Moves cirrusAnchor by the camera's step since the last call, in the
+   *  current strand frame. Call once per frame after update(). */
+  trackCirrus(cameraX: number, cameraZ: number): void {
+    const dx = this.cirrusTracking ? cameraX - this.cirrusCameraX : cameraX;
+    const dz = this.cirrusTracking ? cameraZ - this.cirrusCameraZ : cameraZ;
+    const alongX = this.upperDirection[0];
+    const alongZ = this.upperDirection[1];
+    this.cirrusAnchor[0] += dx * alongX + dz * alongZ;
+    this.cirrusAnchor[1] += -dx * alongZ + dz * alongX;
+    this.cirrusCameraX = cameraX;
+    this.cirrusCameraZ = cameraZ;
+    this.cirrusTracking = true;
   }
 }

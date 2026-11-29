@@ -1,3 +1,5 @@
+#include "./atmosphere.wgsl"
+
 
 
 /**
@@ -112,11 +114,6 @@ const HAZE_DENSITY: f32 = 0.00009;  // constant aerial-perspective haze
 const OVERCAST_START: f32 = 0.85;
 const OVERCAST_FULL: f32 = 0.95;
 const BROKEN_CLOUD_DIM: f32 = 0.8;   // fog brightness at OVERCAST_START
-
-// Height of the glowing limb over the horizon, as the view direction's y at
-// which it has faded to 1/e: just above the cloud top, then high up.
-const LIMB_WIDTH_LOW: f32 = 0.25;
-const LIMB_WIDTH_HIGH: f32 = 0.10;
 
 // The cloudiness the sky and fog are shaded by. Cloud cover shades the air under
 // the deck, so it applies in full below it and is gone once the camera has
@@ -256,89 +253,54 @@ fn applyClimateTint(color: vec3f, temperature: f32, neutralize: f32) -> vec3f {
     return mix(result, vec3f(luma * COLD_LIFT), cool * (1.0 - neutralize));
 }
 
+// Weather fog is Mie-dominated droplets lit by the sky around them and,
+// strongly forward, by the sun: FOG_SUN_SCATTER is that sunlight, in HDR units,
+// before the atmosphere's transmittance.
+const FOG_SKY_ALBEDO: f32 = 0.9;
+const FOG_SUN_SCATTER: f32 = 52.0;
+// Storm cast on overcast fog, at unit luminance.
+const FOG_STORM_TINT: vec3f = vec3f(0.99, 1.03, 0.81);
+
 /**
- * Fully fog-saturated colour for a given view/sun direction: what an infinitely
- * thick wall of fog looks like. Callers blend toward the background colour with
- * fogTransmittance() — or use it directly as an alpha-blended overlay.
+ * Fully fog-saturated colour for a view/sun direction: what an infinitely deep
+ * fog looks like. Callers blend toward the background with fogTransmittance().
+ *
+ * Clear air settles to the horizon sky at this azimuth, which the sky-view LUT
+ * already carries the haze for; weather fog, mixed in by foginess, to droplets
+ * lit by the sky and the sun.
  */
 fn getFogScatterColor(dir: vec3f, vSunDirection: vec3f) -> vec3f {
-    // Sun visibility: fades sun-driven scattering during dusk/dawn (sunDotUp ±0.1).
-    // 0 = sun below horizon (no direct scatter), 1 = sun above horizon (full scatter)
-    let sunVisibility = smoothstep(-0.1, 0.1, sunDotUp);
-    let mu = dot(vSunDirection, dir) * sunVisibility;
-
     let foginess = object.foginess;
     let cloudiness = shadingCloudiness();
 
-    // Cloud occlusion: clouds block sunlight from reaching the lower atmosphere.
     // Broken cloud (below OVERCAST_START) only dims gently to BROKEN_CLOUD_DIM;
-    // the heavy drop to 0.05 happens across OVERCAST_START → OVERCAST_FULL, and
-    // total cover lights the fog the same as OVERCAST_FULL so it reads flat grey
-    // rather than black.
+    // the heavy drop to 0.05 happens across OVERCAST_START → OVERCAST_FULL.
     let brokenCloudDim = mix(1.0, BROKEN_CLOUD_DIM, saturate(cloudiness / OVERCAST_START));
     let overcastDim = mix(1.0, 0.05 / BROKEN_CLOUD_DIM, smoothstep(OVERCAST_START, OVERCAST_FULL, cloudiness));
     let cloudOcclusion = brokenCloudDim * overcastDim;
 
-    // Combined sun strength: elevation + cloud cover
-    let effectiveSunStrength = sunVisibility * cloudOcclusion;
+    // Looking down, the haze in front of the ground is the horizon's.
+    let level = vec3f(dir.x, max(dir.y, 0.0), dir.z);
+    let horizonDir = select(vec3f(1.0, 0.0, 0.0), normalize(level), length(level) > 1e-4);
+    let clearAir = atmosphereSkyRadiance(horizonDir, vSunDirection);
 
-    // Henyey-Greenstein forward scattering (g=0.76 base, reduced in stormy/foggy conditions)
-    let fogPhase = mix(0.4, 0.2, foginess * cloudiness) * HenyeyGreenstein(mu, mix( 0.76, 0.68, foginess * cloudiness ) );
+    let g = mix(0.76, 0.68, foginess * cloudiness);
+    let sunLight = atmosphereSunTransmittance(object.cameraPosition.y, sunDotUp);
+    let droplets = FOG_SKY_ALBEDO * atmosphereSkyAmbient(vSunDirection)
+        + FOG_SUN_SCATTER * HenyeyGreenstein(dot(vSunDirection, dir), g) * sunLight;
+    var fogColor = mix(clearAir, droplets, foginess);
 
-    // Evening haze, split by azimuth. Uses the raw view-sun angle rather than the
-    // sunVisibility-scaled `mu` above: the gold-to-violet split across the ring is
-    // a property of where the sun is, and fades out through the evening window
-    // below rather than collapsing to the perpendicular colour as the sun sets.
-    let wedge = saturate(0.5 + 0.5 * dot(vSunDirection, dir));
-    let sunWedge = wedge * wedge;
-    let eveningColor = mix(FOG_COLOR_EVENING_AWAY, FOG_COLOR_EVENING_SUN, sunWedge);
-
-    // Fog color transitions: night → evening (at horizon) → day. The evening
-    // window reaches down to -9 degrees so the warm band outlives the sunset,
-    // roughly tracking the sky's own NIGHT_FADE ramp.
-    var fogColor = mix(FOG_COLOR_NIGHT, eveningColor, smoothstep(-0.16, 0.0, sunDotUp));
-    fogColor = mix(fogColor, FOG_COLOR_DAY, smoothstep(0.0, 0.3, sunDotUp));
-
-    let stormFactor = saturate( (cloudiness - OVERCAST_START) / (1.0 - OVERCAST_START) );
-    fogColor = mix( fogColor, FOG_COLOR_STORM, stormFactor );
-
-    // W1.3: shift horizon fog toward neutral gray under overcast (daytime only)
-    let overcastDayFactor_fog = smoothstep(-0.05, 0.15, sunDotUp);
-    let overcastFactor_fog    = smoothstep(OVERCAST_START, OVERCAST_FULL, cloudiness) * overcastDayFactor_fog;
-    fogColor = mix(fogColor, vec3f(0.73, 0.73, 0.73), overcastFactor_fog);
-
-    // Extreme overcast (0.9→1.0): desaturate toward luminance so the storm tint's
-    // khaki cast reads as neutral grey. Unlike the W1.3 blend above this isn't
-    // gated by sun elevation — a maxed-out sky is colourless at any hour — and it
-    // preserves brightness (night stays dark, day stays bright) by pulling toward
-    // the fog's own luminance rather than a fixed grey.
+    // Overcast greys the fog at its own brightness; mid-storm it takes a khaki
+    // cast, which a maxed-out sky loses again.
+    let overcastFactor = smoothstep(OVERCAST_START, OVERCAST_FULL, cloudiness);
+    let stormFactor = saturate((cloudiness - OVERCAST_START) / (1.0 - OVERCAST_START));
     let neutralSwing = smoothstep(0.9, 1.0, cloudiness);
-    let fogLuma = dot(fogColor, vec3f(0.2126, 0.7152, 0.0722));
-    fogColor = mix(fogColor, vec3f(fogLuma), neutralSwing);
+    let overcastColor = atmoLuminance(fogColor) * mix(vec3f(1.0), FOG_STORM_TINT, stormFactor * (1.0 - neutralSwing));
+    fogColor = mix(fogColor, overcastColor, overcastFactor) * cloudOcclusion;
 
-    // Fog brightness: scales with both sun elevation and cloud cover.
-    // Overcast skies produce dimmer, flatter fog even during daylight.
-    let fogBrightness = mix(0.01, 1.0, effectiveSunStrength);
-    fogColor = fogColor * fogBrightness;
-
-    // Sun scatter contribution: warm forward-scattering glow from the sun.
-    // Gated by sun elevation AND cloud cover — heavy clouds block the direct
-    // sun beam that drives forward scattering in the fog layer.
-    let sunScatter = effectiveSunStrength * fogPhase * 0.1 * LOW_SCATTER * SUN_POWER;
-
-    // Climate tint fades out under extreme overcast: a maxed-out sky is neutral
-    // grey regardless of season, so the cast is cancelled over the same 0.9→1.0
-    // bracket that desaturates fogColor above. Without that the tint re-applies
-    // the hue after the desaturation and heavy cover still looks warm.
-    // Night sky-glow. Added rather than folded into the fogBrightness floor on
-    // purpose: that floor is also what dims fog under daytime overcast (via
-    // cloudOcclusion in effectiveSunStrength), so raising it would have brightened
-    // overcast days as a side effect. Gating on nightFactor keeps the change
-    // confined to the hours that are actually broken.
-    let nightFactor = 1.0 - sunVisibility;
-    let nightAmbient = FOG_NIGHT_AMBIENT * nightFactor;
-
-    return applyClimateTint(sunScatter + 10.0 * fogColor + nightAmbient, object.temperature, neutralSwing);
+    // Airglow and starlight: night fog stays continuous with the night sky.
+    let nightFactor = 1.0 - smoothstep(-0.1, 0.1, sunDotUp);
+    return applyClimateTint(fogColor + FOG_NIGHT_AMBIENT * nightFactor, object.temperature, neutralSwing);
 }
 
 fn getFogColor(dir: vec3f, org: vec3f, vSunDirection: vec3f, originalColor: vec3f ) -> vec3f {
@@ -355,123 +317,33 @@ fn getFogColor(dir: vec3f, org: vec3f, vSunDirection: vec3f, originalColor: vec3
     return mix( scatterColor, originalColor.xyz, fogTransmittance(org, dir, fogDistance) );
 }
 
-fn getAtmosphereColor(sun_direction: vec3f, dir: vec3f, mu: f32, nightColor: vec3f ) -> vec3f {
-    // Day-night blend factor: 0 = full night, 1 = full day.
-    // Dusk/dawn transition occurs at sunDotUp ±0.1 (~6° above/below horizon).
-    // Drives the horizon haze and the twilight glow only — the night sky itself
-    // runs on the much longer NIGHT_FADE_* ramp below.
-    let dayFactor = smoothstep(-0.1, 0.1, sunDotUp);
-    let nightDayFactor = smoothstep(NIGHT_FADE_END, NIGHT_FADE_START, sunDotUp);
+// Overcast sky brightness relative to the clear zenith.
+const OVERCAST_SKY_GAIN: f32 = 1.6;
 
-    // Overcast has two independent effects, deliberately timed differently:
-    //   greyFactor — desaturates the sky toward flat overcast grey. Follows the
-    //     fog's overcast bracket, where the cumulus close up: gaps in broken
-    //     cloud show clear sky, so the sky only greys once there are few left.
-    //   darkFactor — dims the sky. Held back to the 0.9→1.0 bracket so only a
-    //     near-total overcast actually goes dark.
-    // Both gated by day so the night sky is unaffected, and both by
-    // shadingCloudiness so the sky above the deck is clear.
-    let cloudiness        = shadingCloudiness();
-    let overcastDayFactor = smoothstep(-0.05, 0.15, sunDotUp);
-    let greyFactor        = smoothstep(OVERCAST_START - 0.05, OVERCAST_FULL, cloudiness) * overcastDayFactor;
-    let darkFactor        = smoothstep(0.9, 1.0, cloudiness) * overcastDayFactor;
-    let overcastFactor    = greyFactor;
+/**
+ * The sky along `dir`: the physical clear sky, greyed and dimmed by overcast,
+ * with `nightColor` (stars, night glow) showing through once it has darkened.
+ */
+fn getAtmosphereColor(sunDir: vec3f, dir: vec3f, nightColor: vec3f) -> vec3f {
+    var sky = atmosphereSkyRadiance(dir, sunDir);
 
-    // Sun proximity gradient: bright near the sun, dark away from it.
-    // Soften the sun halo edge under cloud cover (sharp clear-sky halo → diffuse glow).
-    let sunSharpness  = mix(15.0, 3.0, overcastFactor);
-    let sunProximity = pow(max(0.0, 0.5 + 0.5 * mu), sunSharpness);
+    // greyFactor flattens the sky once few gaps are left in the cumulus;
+    // darkFactor dims only a near-total overcast. Both daytime only, and both
+    // follow shadingCloudiness so the sky above the deck stays clear.
+    let cloudiness = shadingCloudiness();
+    let overcastDay = smoothstep(-0.05, 0.15, sunDotUp);
+    let greyFactor = smoothstep(OVERCAST_START - 0.05, OVERCAST_FULL, cloudiness) * overcastDay;
+    let darkFactor = smoothstep(0.9, 1.0, cloudiness) * overcastDay;
+    if (greyFactor > 0.0) {
+        let zenith = atmosphereSkyRadiance(vec3f(0.0, 1.0, 0.0), sunDir);
+        sky = mix(sky, vec3f(atmoLuminance(zenith) * OVERCAST_SKY_GAIN), greyFactor);
+    }
+    sky *= mix(1.0, 0.3, darkFactor);
 
-    // Broad sun-facing wedge, for the twilight palette only. sunProximity is a
-    // ~30 degree halo — right for the daytime whitening around the sun, far too
-    // tight for the sunset arc, which spreads across most of a hemisphere.
-    // 1 at the sun, 0.25 at 90 degrees, 0 opposite.
-    let sunWedge = pow(max(0.0, 0.5 + 0.5 * mu), mix(2.0, 4.0, overcastFactor));
-
-    // During twilight only, sun proximity extends a subtle warm glow toward the sun.
-    // Fades to zero once the sun is fully below the horizon.
-    let twilightGlow = sunProximity * smoothstep(-0.1, 0.05, sunDotUp) * (1.0 - dayFactor);
-    let dayNightRatio = clamp(nightDayFactor + twilightGlow * 0.5, 0.0, 1.0);
-
-    // Sun elevation blend for sky color palette:
-    // 0 = sunset/sunrise warm colors, 1 = daytime cool colors
-    let sunElevationBlend = smoothstep(-0.05, 0.15, sunDotUp);
-
-    // Vertical structure of the twilight sky. Two nested weights rather than one
-    // ramp: the warm band is squeezed into the last few degrees above the horizon
-    // (wHorizon is already down to 0.11 at 10 degrees) while the violet mid-band
-    // it sits under runs up to roughly 45 degrees.
-    // Base clamped away from zero: pow() is exp2(e * log2(base)) in WGSL, which
-    // can NaN on a zero base on some drivers rather than returning 0.
-    let down = max(1.0 - saturate(dir.y), 1e-4);
-    let wHorizon = pow(down, 12.0);
-    let wLow     = pow(down, 3.0);
-
-    let duskAway = mix(mix(SKY_DUSK_ZENITH, SKY_DUSK_MID, wLow), SKY_DUSK_HORIZON, wHorizon);
-    let duskSun  = mix(mix(SKY_DUSK_SUN_ZENITH, SKY_DUSK_SUN_MID, wLow), SKY_DUSK_SUN_HORIZON, wHorizon);
-
-    // Blend sky colors by sun elevation and viewing angle relative to sun. The
-    // daytime sky gets its own vertical gradient from horizonHaze below, so it
-    // only needs the sun-proximity axis here.
-    let skyColorClear = mix(
-        mix(duskAway, duskSun, sunWedge),
-        mix(SKY_DAY_DEEP_BLUE, SKY_DAY_PALE_BLUE, sunProximity),
-        sunElevationBlend
-    );
-
-    // W1.2: shift sky toward pale overcast gray under heavy cloud cover
-    let overcastZenith = vec3f(1, 1, 1);
-    let skyColor = mix(skyColorClear, overcastZenith, overcastFactor);
-
-    // Sky brightness: dimmer at sunset, full brightness at noon.
-    // W1.4: dim the sun contribution through clouds (0.15 at full overcast).
-    //
-    // Below the horizon this used to floor at 2.0, which was fine while the night
-    // blend cut in at -0.1 but holds a bright sunset palette across the longer fade.
-    // twilightDim is exactly 1.0 at and above the horizon, so daylight is untouched.
-    let twilightDim = mix(TWILIGHT_DIM_FLOOR, 1.0, smoothstep(NIGHT_FADE_END, 0.0, sunDotUp));
-    let skyBrightness = mix(2.0, 6.0, smoothstep(0.0, 0.3, sunDotUp)) * twilightDim;
-    let sunDim = mix(1.0, 0.3, darkFactor);
-
-    // Altitude-based atmosphere thinning:
-    // As the camera rises above the cloud layer the atmosphere gradually thins toward
-    // black space. Full sky at/below cloud top (~1100 m), fades to nothing at ~15 km.
-    // This gives the "going into space" effect — blue sky → dark blue → black, with
-    // stars becoming visible through the thinning atmosphere even during daytime.
-    //
-    // Along the horizon the view still crosses a long path of air, so the limb
-    // keeps the sky's colour while the rest thins: a glow over the horizon that
-    // narrows as the camera climbs. At or below the cloud top it changes nothing.
-    let camAlt = object.cameraPosition.y;
-    let thinning = smoothstep(1100.0, 12000.0, camAlt);
-    let limbWidth = mix(LIMB_WIDTH_LOW, LIMB_WIDTH_HIGH, thinning);
-    let limb = exp(-max(dir.y, 0.0) / limbWidth);
-    let atmosphereDensity = max(1.0 - thinning, limb);
-
-    // Horizon haze: atmospheric scattering brightens the horizon.
-    // Fades with altitude (thinner air) and scales with daylight (minimal at night).
-    let horizonHaze = mix(0.3, 3.5, dayFactor) * max(0.0, 1.0 - 2.3 * dir.y) * atmosphereDensity;
-
-    // Neutral white by day, but at dusk it carries the same warm/cool split as
-    // the palette. As a plain white additive it is the single largest term in the
-    // bottom 25 degrees at sunset, so leaving it achromatic desaturates the arc
-    // back to grey no matter what the palette does. Overcast pulls it back to
-    // white, where a colourless sky is what we want anyway.
-    let hazeTint = mix(
-        mix(SKY_DUSK_HAZE_AWAY, SKY_DUSK_HAZE_SUN, sunWedge),
-        vec3f(1.0),
-        max(sunElevationBlend, overcastFactor)
-    );
-
-    // Sky colour scales with atmospheric density; at high altitude the sky dims toward black
-    var dayTimeColor = skyBrightness * skyColor * atmosphereDensity * sunDim + horizonHaze * hazeTint;
-
-    // At high altitude the daytime atmosphere fades, letting the night sky (stars/space)
-    // show through — even during the day, which is physically correct for near-space.
-    let effectiveDayNight = dayNightRatio * atmosphereDensity;
-
-    // Blend between night sky and daytime atmosphere
-    return mix( nightColor, dayTimeColor, effectiveDayNight );
+    // Stars come out through twilight, and from near space in daylight.
+    let night = 1.0 - smoothstep(NIGHT_FADE_END, NIGHT_FADE_START, sunDotUp);
+    let space = smoothstep(1100.0, 12000.0, object.cameraPosition.y);
+    return sky + nightColor * max(night, space);
 }
 
 /**

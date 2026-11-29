@@ -117,6 +117,9 @@ struct VertexOutput {
 @group(3) @binding(14) var<uniform> caustics: CausticsParams;
 @group(3) @binding(15) var waterLevelMap: texture_2d<f32>;
 @group(3) @binding(16) var waterOpticsMap: texture_2d<f32>;
+@group(3) @binding(17) var transmittanceLut: texture_2d<f32>;
+@group(3) @binding(18) var skyViewLut: texture_2d<f32>;
+@group(3) @binding(19) var atmosphereSampler: sampler;
 
 var<private> sunDotUp: f32;
 

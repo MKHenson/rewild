@@ -27,6 +27,8 @@ const RAIN_CLOCK_LOOP = 1000;
  *                rain wetness, raindrops and lightning) — opt-in
  * Bindings 12–14: caustics (texture, repeating sampler, params) — opt-in
  * Bindings 15–16: the water level field (levels, optics) — opt-in
+ * Bindings 17–19: atmosphere LUTs (transmittance, sky-view, sampler), for the
+ *                passes that fog themselves through fog.wgsl — opt-in
  *
  * All packed into a single bind group because WebGPU limits bind groups to 4 (0–3).
  *
@@ -45,6 +47,8 @@ export class EnvironmentUniforms implements ISharedUniformBuffer {
   /** Whether bindings 15–16 are populated, for the passes that read the water
    *  over what they shade (water-light.wgsl). */
   private includeWaterLevels: boolean;
+  /** Whether bindings 17–19 are populated. */
+  private includeAtmosphere: boolean;
   cloudBuffer: GPUBuffer;
   directionalBuffer: GPUBuffer;
   spotBuffer: GPUBuffer;
@@ -82,9 +86,11 @@ export class EnvironmentUniforms implements ISharedUniformBuffer {
     group: number,
     includeIbl: boolean = false,
     includeCaustics: boolean = false,
-    includeWaterLevels: boolean = false
+    includeWaterLevels: boolean = false,
+    includeAtmosphere: boolean = false
   ) {
     this.group = group;
+    this.includeAtmosphere = includeAtmosphere;
     this.includeIbl = includeIbl;
     this.includeCaustics = includeCaustics;
     this.includeWaterLevels = includeWaterLevels;
@@ -158,6 +164,11 @@ export class EnvironmentUniforms implements ISharedUniformBuffer {
       this.requiresBuild = true;
       return;
     }
+    const atmosphereLuts = renderer.sky?.skyRenderer?.atmosphereLuts;
+    if (this.includeAtmosphere && !atmosphereLuts?.transmittance) {
+      this.requiresBuild = true;
+      return;
+    }
 
     this.boundCloudShadowMap = cloudShadowMap;
     this.boundShadowAtlas = shadowAtlas;
@@ -224,6 +235,10 @@ export class EnvironmentUniforms implements ISharedUniformBuffer {
         { binding: 15, resource: levels.levelMap(device).createView() },
         { binding: 16, resource: levels.opticsMap(device).createView() }
       );
+    }
+
+    if (this.includeAtmosphere) {
+      entries.push(...atmosphereLuts!.entries(renderer, 17));
     }
 
     this.bindGroup = device.createBindGroup({

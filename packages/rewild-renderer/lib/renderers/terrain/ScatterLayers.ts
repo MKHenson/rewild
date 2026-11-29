@@ -335,14 +335,6 @@ export function lodTierFar(
  *  outline of a model, and a coarser mesh costs far less in the vertex stage. */
 const SHADOW_MESH_TIER = 1;
 
-/**
- * Metres from the viewer at which the impostor takes over the shadow from the
- * meshes, when the drawn handover is further out. Past this the cascades are
- * too coarse to show a mesh's outline over an impostor's, and an impostor
- * caster costs a fraction of a mesh.
- */
-const SHADOW_IMPOSTOR_DISTANCE = 120;
-
 /** The mesh tier that casts a shadow from the viewer outwards: the shadow tier
  *  when the layer has a mesh that coarse, else its coarsest mesh. Never the
  *  impostor. */
@@ -351,7 +343,9 @@ function shadowFloorTier(layer: ScatterLayer): number {
 }
 
 /** Metres at which the impostor starts to cast a shadow, or null when the
- *  layer draws no impostor. */
+ *  layer draws no impostor. It casts only where it is drawn: its card faces
+ *  the sun, so on a tree still drawn as a mesh it would cut across the mesh
+ *  crown and shadow half of it. */
 function shadowImpostorNear(
   layer: ScatterLayer,
   bias: number,
@@ -361,8 +355,7 @@ function shadowImpostorNear(
   const impostor = lodTierCount(layer) - 1;
   const near = lodTierNear(layer, impostor, bias, scale);
   const far = lodTierFar(layer, impostor, bias, scale);
-  if (near >= far) return null;
-  return Math.min(near, SHADOW_IMPOSTOR_DISTANCE);
+  return near < far ? near : null;
 }
 
 /**
@@ -373,8 +366,7 @@ function shadowImpostorNear(
  * tier nothing to draw, the tiers keep their drawn bands, so the shadows never
  * go missing.
  *
- * The impostor then takes the shadow over from the meshes at
- * SHADOW_IMPOSTOR_DISTANCE, or at its drawn handover when that is nearer.
+ * The impostor then takes the shadow over from the meshes at its drawn handover.
  */
 export function shadowTierBand(
   layer: ScatterLayer,
@@ -466,7 +458,11 @@ function validateWind(layer: ScatterLayer, wind: ScatterWind): void {
       `Scatter layer '${layer.name}' wind flutter must not be negative (0 disables it).`
     );
 
-  if (wind.medium !== undefined && wind.medium !== 'air' && wind.medium !== 'water')
+  if (
+    wind.medium !== undefined &&
+    wind.medium !== 'air' &&
+    wind.medium !== 'water'
+  )
     throw new Error(
       `Scatter layer '${layer.name}' wind medium must be air or water, got '${wind.medium}'.`
     );

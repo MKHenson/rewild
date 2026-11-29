@@ -115,9 +115,33 @@ describe('WindState', () => {
     wind.update(0, 1, 0.5, 0, 1);
     const turned = Math.atan2(wind.upperDirection[1], wind.upperDirection[0]);
     expect(turned).toBeGreaterThan(0);
-    expect(turned).toBeLessThan(0.1);
+    expect(turned).toBeLessThan(0.25);
 
     for (let i = 0; i < 600; i++) wind.update(0, 1, 0.5, 0, 1);
     expect(wind.upperDirection[1]).toBeCloseTo(1);
+  });
+
+  it('anchors the cirrus to the world in the strand frame', () => {
+    const wind = new WindState();
+    wind.update(0, 1, 0.5, 0, 0);
+    wind.trackCirrus(300, 100);
+    expect(wind.cirrusAnchor[0]).toBeCloseTo(100);
+    expect(wind.cirrusAnchor[1]).toBeCloseTo(-300);
+
+    wind.trackCirrus(300, 150);
+    expect(wind.cirrusAnchor[0]).toBeCloseTo(150);
+  });
+
+  it('turns the cirrus about the camera, not the world origin', () => {
+    const wind = new WindState();
+    wind.update(1, 0, 0.5, 0, 0);
+    wind.trackCirrus(50000, 0);
+    const before = Array.from(wind.cirrusAnchor);
+
+    for (let i = 0; i < 60; i++) {
+      wind.update(0, 1, 0.5, 0, 1);
+      wind.trackCirrus(50000, 0);
+    }
+    expect(Array.from(wind.cirrusAnchor)).toEqual(before);
   });
 });

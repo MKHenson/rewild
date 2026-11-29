@@ -35,7 +35,7 @@ export class HorizonOceanPass implements IMaterialPass {
     this.sharedUniformsTracker = new SharedUniformsTracker(this, [
       this.horizonUniforms,
       new Lighting(lightingGroupIndex),
-      new EnvironmentUniforms(environmentGroupIndex, true),
+      new EnvironmentUniforms(environmentGroupIndex, true, false, false, true),
     ]);
     this.perMeshTracker = new PerMeshTracker(this, () => [
       new ProjModelView(0),

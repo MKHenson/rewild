@@ -9,6 +9,7 @@ import { PostProcessManager } from '../../post-processes/PostProcessManager';
 import { Camera } from '../../core/Camera';
 import { degToRad, Matrix4, Vector3 } from 'rewild-common';
 import { CLOUD_START } from './CloudDeck';
+import { AtmosphereLuts } from './AtmosphereLuts';
 
 const finalUniformBufferSize =
   64 + // invViewProjectionMatrix
@@ -44,6 +45,8 @@ export class SkyCompositePass implements IPostProcess {
   manager: PostProcessManager;
   scaleFactor: number;
   atmosphereTexture: GPUTexture | null;
+  /** Sampled by the scene fog; set before initFinal. */
+  atmosphereLuts: AtmosphereLuts | null = null;
   cloudsTexture: GPUTexture | null;
   godRaysTexture: GPUTexture | null;
 
@@ -184,6 +187,7 @@ export class SkyCompositePass implements IPostProcess {
             buffer: renderer.terrainRenderer.underWater.buffer(device),
           },
         },
+        ...this.atmosphereLuts!.entries(renderer, 6),
       ],
     });
 

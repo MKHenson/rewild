@@ -279,7 +279,8 @@ export class SeaSpray {
   draw(renderer: Renderer, encoder: GPUCommandEncoder, target: GPUTextureView) {
     const irradiance = renderer.iblIrradianceMap;
     const atmosphere = renderer.sky?.skyRenderer?.finalPass?.uniformBuffer;
-    if (!irradiance || !atmosphere) return;
+    const atmosphereLuts = renderer.sky?.skyRenderer?.atmosphereLuts;
+    if (!irradiance || !atmosphere || !atmosphereLuts?.transmittance) return;
     if (!this.drawPipeline)
       this.drawPipeline = this.createDrawPipeline(renderer);
     if (
@@ -421,6 +422,7 @@ export class SeaSpray {
         },
         { binding: 9, resource: renderer.samplerManager.get('linear-clamped') },
         { binding: 10, resource: { buffer: atmosphere } },
+        ...renderer.sky.skyRenderer.atmosphereLuts.entries(renderer, 11),
       ],
     });
   }

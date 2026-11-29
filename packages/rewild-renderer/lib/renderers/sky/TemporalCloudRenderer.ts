@@ -11,6 +11,7 @@ import { RenderQuality } from '../../utils/RenderQuality';
 import { composeShader } from '../../utils/shaderDefines';
 import { cloudShaderDefines } from './SkyQuality';
 import { CloudNoiseVolumes } from './CloudNoiseVolumes';
+import { AtmosphereLuts } from './AtmosphereLuts';
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Temporal uniform layout (matches TemporalUniforms struct in cloudsTemporal.wgsl):
@@ -213,7 +214,8 @@ export class TemporalCloudRenderer {
   init(
     renderer: Renderer,
     uniformBuffer: GPUBuffer,
-    noiseVolumes: CloudNoiseVolumes
+    noiseVolumes: CloudNoiseVolumes,
+    atmosphereLuts: AtmosphereLuts
   ): void {
     // The history texture below is recreated empty, so anything accumulated by
     // a previous init (a resize, or a quality change) no longer corresponds to
@@ -328,6 +330,7 @@ export class TemporalCloudRenderer {
         },
         { binding: 6, resource: noiseVolumes.shape.createView() },
         { binding: 7, resource: noiseVolumes.detail.createView() },
+        ...atmosphereLuts.entries(renderer, 8),
       ],
     });
 

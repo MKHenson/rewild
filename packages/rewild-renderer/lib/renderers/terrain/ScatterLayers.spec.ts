@@ -484,10 +484,9 @@ describe('shadowTierBand', () => {
     expect(shadowTierBand(chain, 1)).toEqual([0, 90]);
   });
 
-  // The impostor draws from 150m, but casts from 120m.
-  it('hands the shadow to the impostor at 120m when it draws further out', () => {
-    expect(shadowTierBand(chain, 2)).toEqual([90, 120]);
-    expect(shadowTierBand(chain, 3)).toEqual([120, 200]);
+  it('hands the shadow to the impostor where it starts to draw', () => {
+    expect(shadowTierBand(chain, 2)).toEqual([90, 150]);
+    expect(shadowTierBand(chain, 3)).toEqual([150, 200]);
   });
 
   it('leaves the drawn bands as they are', () => {
@@ -495,18 +494,18 @@ describe('shadowTierBand', () => {
     expect(lodTierFar(chain, 2)).toBe(150);
   });
 
-  it('casts a tree from mesh tier 1 to 120m, then from the impostor', () => {
+  it('casts a tree from mesh tier 1 for as long as the mesh draws', () => {
     const tree = layer({
       lodDistances: [60],
       impostor: { fromDistance: 400, views: 8, tileSize: 128 },
       cullDistance: 3500,
     });
     expect(shadowTierBand(tree, 0)).toEqual([0, 0]);
-    expect(shadowTierBand(tree, 1)).toEqual([0, 120]);
-    expect(shadowTierBand(tree, 2)).toEqual([120, 3500]);
+    expect(shadowTierBand(tree, 1)).toEqual([0, 400]);
+    expect(shadowTierBand(tree, 2)).toEqual([400, 3500]);
   });
 
-  it('keeps an impostor handover nearer than 120m', () => {
+  it('casts a near impostor from its handover', () => {
     const rock = layer({
       lodDistances: [30],
       impostor: { fromDistance: 80, views: 8, tileSize: 128 },
@@ -516,16 +515,14 @@ describe('shadowTierBand', () => {
     expect(shadowTierBand(rock, 2)).toEqual([80, 200]);
   });
 
-  // A mesh band that lies wholly past 120m casts nothing once the impostor
-  // takes over.
-  it('takes a mesh tier past 120m off the shadow', () => {
+  it('casts a far mesh tier over its own drawn band', () => {
     const far = layer({
       lodDistances: [40, 150],
       impostor: { fromDistance: 300, views: 8, tileSize: 128 },
       cullDistance: 500,
     });
-    expect(shadowTierBand(far, 2)).toEqual([0, 0]);
-    expect(shadowTierBand(far, 3)).toEqual([120, 500]);
+    expect(shadowTierBand(far, 2)).toEqual([150, 300]);
+    expect(shadowTierBand(far, 3)).toEqual([300, 500]);
   });
 
   it('keeps a single-mesh layer on its mesh, not its impostor', () => {

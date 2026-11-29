@@ -40,6 +40,15 @@ var godRaysTexture: texture_2d<f32>;
 @group(0) @binding(5)
 var<uniform> underWater: UnderWater;
 
+@group(0) @binding(6)
+var transmittanceLut: texture_2d<f32>;
+
+@group(0) @binding(7)
+var skyViewLut: texture_2d<f32>;
+
+@group(0) @binding(8)
+var atmosphereSampler: sampler;
+
 var<private> sunDotUp: f32;
 
 

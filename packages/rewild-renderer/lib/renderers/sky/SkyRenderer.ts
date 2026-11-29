@@ -2,7 +2,6 @@ import { Renderer } from '../..';
 import { Transform } from '../../core/Transform';
 import { Camera } from '../../core/Camera';
 import {
-  Color,
   degToRad,
   Matrix4,
   smoothstep,
@@ -28,6 +27,8 @@ import { GpuPassTimer } from '../../metrics/GpuPassTimer';
 import { StarfieldRenderer } from './StarfieldRenderer';
 import { CloudShadowRenderer } from './CloudShadowRenderer';
 import { CloudNoiseVolumes } from './CloudNoiseVolumes';
+import { Atmosphere, SKY_SUN_ILLUMINANCE } from './Atmosphere';
+import { AtmosphereLuts } from './AtmosphereLuts';
 import { SkyCubeCapture } from './SkyCubeCapture';
 import { SkyCubeDebugRenderer } from './SkyCubeDebugRenderer';
 import { SkyIblPrefilter } from './SkyIblPrefilter';
@@ -122,10 +123,13 @@ export class SkyRenderer {
    *  from keyLight, which leaves the sun at night. */
   readonly sunPosition = new Vector3();
   readonly moon = new Moon();
+  /** The physical medium the sky, fog, clouds and key light are lit through. */
+  readonly atmosphere = new Atmosphere();
+  readonly atmosphereLuts = new AtmosphereLuts();
 
   /** Sun intensity at a neutral climate (temperature 0.5). The live
    *  keyLight.intensity is derived from this each frame — hot climates scale it up. */
-  baseSunIntensity: f32 = 150;
+  baseSunIntensity: f32 = SKY_SUN_ILLUMINANCE;
 
   // God rays tunables (updatable at runtime without pipeline recreation)
   /** Master on/off switch. When false the god ray pass is skipped entirely each frame. */
@@ -175,9 +179,6 @@ export class SkyRenderer {
 
   sceneSizeWatcher: SceneSizeWatcher;
 
-  _dayColor: Color;
-  _eveColor: Color;
-
   gpuTimer: GpuPassTimer;
 
   /** Where the clouds and rain are advected from: the unit vector opposite
@@ -200,9 +201,6 @@ export class SkyRenderer {
     parent.addChild(this.keyLight.transform);
     this.flash = new LightningFlash(parent);
     this.requiresRebuild = true;
-
-    this._dayColor = new Color(1, 1, 1);
-    this._eveColor = new Color(0.32, 0.12, 0.0);
 
     this.cloudsPass = new TemporalCloudRenderer();
     this.atmospherePass = new SkyGradientRenderer();
@@ -312,6 +310,9 @@ export class SkyRenderer {
         4 + // moonDayRadiance
         4 + // moonLod
         4 + // moonGlow
+        2 * 4 + // cirrusAnchor
+        2 * 4 + // padding (aligns groundLight)
+        4 * 4 + // groundLight (vec4)
         0;
 
       // Align the buffer size to the next multiple of 256
@@ -333,7 +334,13 @@ export class SkyRenderer {
       this.cloudNoiseVolumes?.dispose();
       this.cloudNoiseVolumes = new CloudNoiseVolumes(device, shapeVolumeSize);
     }
-    this.cloudsPass.init(renderer, this.uniformBuffer, this.cloudNoiseVolumes);
+    this.atmosphereLuts.init(renderer);
+    this.cloudsPass.init(
+      renderer,
+      this.uniformBuffer,
+      this.cloudNoiseVolumes,
+      this.atmosphereLuts
+    );
     this.starfieldRenderer.init(renderer);
     this.cloudShadowRenderer.init(renderer, this.cloudNoiseVolumes);
     const moonTexture = renderer.textureManager.get('moon').gpuTexture;
@@ -342,7 +349,8 @@ export class SkyRenderer {
       renderer,
       this.uniformBuffer,
       this.starfieldRenderer.cubemap,
-      moonTexture
+      moonTexture,
+      this.atmosphereLuts
     );
 
     // IBL capture reuses the atmosphere pass's pipeline, so it has to be built
@@ -353,7 +361,8 @@ export class SkyRenderer {
       this.uniformData,
       this.atmospherePass.pipeline,
       this.starfieldRenderer.cubemap,
-      moonTexture
+      moonTexture,
+      this.atmosphereLuts
     );
     this.iblPrefilter.init(renderer, this.cubeCapture.cubemap);
     this.cubeDebugRenderer.init(
@@ -379,12 +388,14 @@ export class SkyRenderer {
     this.finalPass.atmosphereTexture = this.atmospherePass.renderTarget;
     this.finalPass.cloudsTexture = this.bilateralPass.renderTarget;
     this.finalPass.godRaysTexture = this.godRaysPass.renderTarget;
+    this.finalPass.atmosphereLuts = this.atmosphereLuts;
     this.finalPass.initBlend(renderer);
     this.finalPass.initFinal(renderer);
 
     if (!this.gpuTimer)
       this.gpuTimer = new GpuPassTimer(renderer.metrics, 'gpu/sky');
     this.gpuTimer.init(device, [
+      'sky-atmosphere-luts',
       'sky-cloud-shadow',
       'sky-clouds',
       'sky-atmosphere',
@@ -421,22 +432,15 @@ export class SkyRenderer {
     const sunDotUp = sunPosition.y / sunOrbitDistance;
     this.upDot = sunDotUp;
 
-    // Directional light color:
-    //   sunDotUp < 0.0  → evening (warm orange), held while nightFade dims it out
-    //    0.0  to  0.3   → evening → day (orange fades to white sunlight)
-    //   sunDotUp > 0.3  → full daylight (white)
-    //
-    // Sunlight has no night colour: it only gets redder and dimmer as it sets.
-    // Night light comes from the moon, from where the moon is, and ambient
-    // from the sky IBL.
-    if (sunDotUp < 0.0) {
-      keyLight.color.copy(this._eveColor);
-    } else if (sunDotUp < 0.3) {
-      const t = sunDotUp / 0.3;
-      keyLight.color.lerpColors(this._eveColor, this._dayColor, t);
-    } else {
-      keyLight.color.copy(this._dayColor);
-    }
+    this.atmosphere.setTimeOfDay(this.elevation);
+
+    // Sunlight is reddened and dimmed by the same transmittance as the sun disc,
+    // so the light and its reflections match the disc's colour.
+    const sunLuminance = this.atmosphere.sunLight(
+      camera.transform.position.y,
+      sunDotUp,
+      keyLight.color
+    );
 
     // Climate tint. temperature 0.5 is neutral; 1 = hot (warmer, yellower), 0 =
     // cold, which desaturates toward white rather than tinting blue — see
@@ -468,7 +472,11 @@ export class SkyRenderer {
     const nightFade = smoothstep(sunDotUp, -0.12, 0.0);
 
     keyLight.intensity =
-      this.baseSunIntensity * (1.0 + 0.15 * warm) * overcastDim * nightFade;
+      this.baseSunIntensity *
+      (1.0 + 0.15 * warm) *
+      overcastDim *
+      nightFade *
+      sunLuminance;
     keyLight.transform.position.copy(sunPosition);
 
     // The sun's light is gone before the moon's starts, so the key light
@@ -556,6 +564,19 @@ export class SkyRenderer {
     uniformData[57] = moon.dayRadiance;
     uniformData[58] = Math.max(0, Math.log2(this.moonTextureSize / moonPixels));
     uniformData[59] = moon.glow;
+    wind.trackCirrus(camera.transform.position.x, camera.transform.position.z);
+    uniformData[60] = wind.cirrusAnchor[0];
+    uniformData[61] = wind.cirrusAnchor[1];
+
+    // Key-light irradiance on level ground, for the ground the IBL capture draws.
+    const keyPosition = keyLight.transform.position;
+    const keyUp =
+      Math.max(keyPosition.y, 0) / (keyPosition.length() || 1);
+    const groundIrradiance = keyLight.intensity * keyUp;
+    uniformData[64] = keyLight.color.r * groundIrradiance;
+    uniformData[65] = keyLight.color.g * groundIrradiance;
+    uniformData[66] = keyLight.color.b * groundIrradiance;
+    uniformData[67] = 0;
 
     // Extract XZ camera forward from the world matrix (-Z column)
     const m = camera.transform.matrixWorld.elements;
@@ -631,6 +652,18 @@ export class SkyRenderer {
     device.queue.writeBuffer(this.uniformBuffer, 0, uniformData.buffer);
 
     const commandEncoder = device.createCommandEncoder();
+
+    const sunLength = this.sunPosition.length() || 1;
+    this.atmosphereLuts.render(
+      device,
+      commandEncoder,
+      this.atmosphere,
+      this.sunPosition.x / sunLength,
+      this.sunPosition.y / sunLength,
+      this.sunPosition.z / sunLength,
+      camera.transform.position.y,
+      this.gpuTimer.writes('sky-atmosphere-luts')
+    );
 
     // Render cloud shadow map (every N frames), cast from the key light so
     // moonlight is shadowed by cloud too.
@@ -800,6 +833,7 @@ export class SkyRenderer {
   }
 
   dispose() {
+    this.atmosphereLuts.dispose();
     this.iblPrefilter.dispose();
     this.cubeCapture.dispose();
     this.starfieldRenderer.dispose();

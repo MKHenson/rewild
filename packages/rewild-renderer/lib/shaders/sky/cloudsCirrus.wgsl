@@ -42,20 +42,27 @@
 // Dependencies: fog.wgsl (intersectSphereBoth, SphereIntersect),
 //               skyCommon.wgsl (noise3, hash1, ObjectStruct: cirrusCoverage/
 //                               cirrusOpacity/windiness/windDirection/iTime),
-//               skyConstants.wgsl (EARTH _RADIUS, PI).
+//               skyConstants.wgsl (EARTH_RADIUS, PI).
 // `sunDotUp` is read from the host shader's private var.
 
-const CIRRUS_ALT:   f32 = 2000.0;
-const CIRRUS_THICK: f32 = 5000.0;
+// Midplane of the deck. Real cirrus forms at 6-12 km.
+const CIRRUS_ALTITUDE: f32 = 8000.0;
+
+// Sizes below are authored for a deck at CIR_AUTHORED_ALTITUDE and scaled to
+// CIRRUS_ALTITUDE, so the deck's height does not change how large the cirrus
+// look overhead: the sheet scale, deck depth and detail LOD distances all
+// follow this ratio.
+const CIR_AUTHORED_ALTITUDE: f32 = 31000.0;
+const CIR_ALTITUDE_SCALE: f32 = CIR_AUTHORED_ALTITUDE / CIRRUS_ALTITUDE;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Tuning. These are the knobs worth touching; everything below them is
 // structure. Distances are in "sheet space" — world metres * CIR_SCALE, so one
-// sheet unit is 5 km on the ground at the default scale.
+// sheet unit spans about 9 degrees overhead.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Base noise frequency. Larger = smaller, more numerous cirrus patches.
-const CIR_SCALE: f32 = 0.0002;
+const CIR_SCALE: f32 = 0.0002 * CIR_ALTITUDE_SCALE;
 
 // Domain squash along / across the wind axis. A small along-value stretches
 // features into long streaks; near 1.0 the streak character is gone and patches
@@ -131,17 +138,15 @@ const CIR_GAIN_THIN:      f32 = 3.0;
 const CIR_GAIN_DEEP:      f32 = 1.9;
 
 // ── Deck ─────────────────────────────────────────────────────────────────────
-// CIRRUS_THICK above is a fudged 50 km so the sphere test stays forgiving at
-// grazing angles; a real cirrus deck is 1-2 km. Rather than re-tuning that shell
-// (and invalidating existing coverage/opacity settings), the taps are spread
-// over this depth around the midplane hit.
+// The ray meets the midplane sphere once, and the taps are spread over
+// CIR_DECK around that hit.
 //
 // CIR_TAPS is supplied by the pipeline (CIRRUS_QUALITY in TemporalCloudRenderer)
 // rather than hardcoded here. It bounds a loop, so it has to be a WGSL `const`
 // and cannot come from a uniform — hence the `${ }` substitution, which means
 // changing the tier recompiles the module.
 const CIR_TAPS: i32 = ${ CIRRUS_TAPS };
-const CIR_DECK: f32 = 2400.0;
+const CIR_DECK: f32 = 2400.0 / CIR_ALTITUDE_SCALE;
 
 // Lateral drift between the top and bottom of the deck. This is the fallstreak,
 // and it is the single clearest read on windiness: calm air leaves the ice in
@@ -166,6 +171,7 @@ const CIR_EXTINCTION_DEEP: f32 = 3.6;
 //
 // Also pipeline-supplied: lower tiers pull these in so they do less work per tap
 // as well as fewer taps.
+// Authored distances: rays are compared after scaling by CIR_ALTITUDE_SCALE.
 const CIR_DETAIL_NEAR: f32 = ${ CIRRUS_DETAIL_NEAR };
 const CIR_DETAIL_FAR:  f32 = ${ CIRRUS_DETAIL_FAR };
 
@@ -186,23 +192,21 @@ const CIR_HALO: f32 = 0.35;
 //
 // Hue survives the ACES shoulder here because alpha divides the value back down
 // into the middle of the curve before it is tonemapped.
-const CIRRUS_SUN_DAY:   vec3f = vec3f(0.92, 0.95, 1.00) * 85.0;
-const CIRRUS_SUN_GOLD:  vec3f = vec3f(1.00, 0.34, 0.13) * 55.0;
-const CIRRUS_SUN_EMBER: vec3f = vec3f(1.00, 0.18, 0.22) * 40.0;
+//
+// Scaled by the atmosphere's transmittance at CIRRUS_ALTITUDE, so the ice
+// turns gold then red as the sun sets and stays lit for a while after the ground
+// is in shadow — the "last thing lit in the sky" look.
+const CIRRUS_SUN_ILLUMINANCE: f32 = 85.0;
 
 // Skylight on the deck — the unlit floor. Deliberately small: it is added to
 // every tap regardless of sun angle, so raising it to where it reads on its own
 // flattens the lit/unlit contrast that the direct term above is there to create.
-const CIRRUS_AMBIENT_DAY:   vec3f = vec3f(0.45, 0.62, 1.00) * 5.0;
-const CIRRUS_AMBIENT_DUSK:  vec3f = vec3f(0.34, 0.24, 0.40) * 5.0;
-const CIRRUS_AMBIENT_NIGHT: vec3f = vec3f(0.05, 0.06, 0.14) * 1.0;
+const CIRRUS_SKY_AMBIENT: f32 = 0.8;
+const CIRRUS_AMBIENT_NIGHT: vec3f = vec3f(0.05, 0.06, 0.14);
 
-// The cirrus deck sits at CIRRUS_ALT, so its horizon is depressed by
-// acos(R / (R + alt)) ~ 0.044 in sin(elevation) terms: the sun is still well
-// clear of the deck's horizon when it has already set for the viewer. Offsetting
-// the ramps by this is what keeps high ice gold and burning while the cumulus
-// below it has already gone red — the "last thing lit in the sky" look.
-const CIR_HORIZON_LIFT: f32 = 0.044;
+// Per-ray lighting, set by cirrusRaySample before any tap is shaded.
+var<private> cirrusSunLight: vec3f;
+var<private> cirrusSkyLight: vec3f;
 
 // Beer coefficient for the accumulated density, in place of a self-shadow march.
 // Gives a dense generating head a darker core than its wispy tail.
@@ -322,14 +326,14 @@ fn cirScroll() -> f32 {
 // z across. Unsquashed and unwarped — every warp field is built from these, and
 // only the final density lookup works in the squashed space.
 //
-// The camera's world XZ is added back so the pattern stays anchored to the world
-// rather than riding along with the camera.
+// object.cirrusAnchor is the camera's place in the strand frame (WindState
+// .trackCirrus), so the pattern stays anchored to the world as the camera moves
+// and turns about the camera, not the world origin, when the wind does.
 fn cirSheet(position: vec3f, b: CirBasis) -> vec3f {
-    let worldPos = position + vec3f(object.cameraPosition.x, 0.0, object.cameraPosition.z);
     return vec3f(
-        dot(worldPos, b.along) * CIR_SCALE + cirScroll(),
-        worldPos.y * CIR_SCALE * CIR_SQUASH_UP,
-        dot(worldPos, b.across) * CIR_SCALE
+        (dot(position, b.along) + object.cirrusAnchor.x) * CIR_SCALE + cirScroll(),
+        position.y * CIR_SCALE * CIR_SQUASH_UP,
+        (dot(position, b.across) + object.cirrusAnchor.y) * CIR_SCALE
     );
 }
 
@@ -538,35 +542,11 @@ fn cirrusPhase(mu: f32) -> f32 {
 // densest parts — cirrus is optically thin, so a full self-shadow march would
 // cost several more taps to change very little.
 //
-// Direct and ambient are separate terms rather than one blended colour. The
-// deck sits at 6 km, so it stays in sunlight for ~20 minutes after the ground is
-// in shadow, and that light has crossed a long grazing path — gold, then ember
-// red. Keeping the skylight term additive is what leaves the unlit side blue
-// while the lit side burns, which is the whole look; one lerped colour can only
-// ever be flat.
+// Direct and ambient are separate terms rather than one blended colour: the
+// skylight term is what leaves the unlit side blue while the lit side burns.
 fn cirrusLighting(sunDotDir: f32, thickness: f32) -> vec3f {
-    // Sun elevation as the deck sees it, not as the ground does.
-    let deckSunUp = sunDotUp + CIR_HORIZON_LIFT;
-
-    // warmT reaches 1 with the sun on the deck's horizon (the old ramp still
-    // held a quarter of the blue-white day colour there, which is what diluted
-    // the dusk hue); emberT only starts once the sun is below it.
-    let warmT  = 1.0 - smoothstep(0.0, 0.30, deckSunUp);
-    let emberT = 1.0 - smoothstep(-0.15, 0.0, deckSunUp);
-
-    var sunColor = mix(CIRRUS_SUN_DAY, CIRRUS_SUN_GOLD, warmT);
-    sunColor     = mix(sunColor, CIRRUS_SUN_EMBER, emberT);
-
-    // The earth's shadow climbs past the deck from below; direct light is gone
-    // by roughly -12 degrees, well after the ground has lost it.
-    let lit = smoothstep(-0.21, -0.05, deckSunUp);
-
-    var ambient = mix(CIRRUS_AMBIENT_NIGHT, CIRRUS_AMBIENT_DAY, smoothstep(-0.15, 0.15, sunDotUp));
-    ambient     = mix(ambient, CIRRUS_AMBIENT_DUSK, warmT * lit);
-
     let selfShadow = exp(-CIR_SELF_SHADOW * saturate(thickness));
-
-    return ambient + sunColor * lit * cirrusPhase(sunDotDir) * selfShadow;
+    return cirrusSkyLight + cirrusSunLight * cirrusPhase(sunDotDir) * selfShadow;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -576,12 +556,16 @@ fn cirrusLighting(sunDotDir: f32, thickness: f32) -> vec3f {
 // Returns (rgb=lit colour, a=opacity) for blending into skyRay() via remaining
 // transmittance.
 fn cirrusRaySample(cameraPos: vec3f, dir: vec3f, sunDirection: vec3f) -> vec4f {
+    cirrusSunLight = CIRRUS_SUN_ILLUMINANCE * atmosphereSunTransmittance(CIRRUS_ALTITUDE, sunDotUp);
+    let night = 1.0 - smoothstep(NIGHT_FADE_END, NIGHT_FADE_START, sunDotUp);
+    cirrusSkyLight = CIRRUS_SKY_AMBIENT * atmosphereSkyAmbient(sunDirection) + CIRRUS_AMBIENT_NIGHT * night;
+
     let earthCenter = vec3f(0.0, -EARTH_RADIUS, 0.0);
     let camHeight   = length(cameraPos - earthCenter);
     let mu          = dot(sunDirection, dir);
     let basis       = cirrusBasis();
 
-    const CIR_MID: f32 = EARTH_RADIUS + CIRRUS_ALT + CIRRUS_THICK * 0.5;
+    const CIR_MID: f32 = EARTH_RADIUS + CIRRUS_ALTITUDE;
 
     // Inside the deck the taps tie to: thin tint on the ice sheet itself. Tested
     // against CIR_DECK, not CIRRUS_THICK, which only places the midplane; the
@@ -606,7 +590,7 @@ fn cirrusRaySample(cameraPos: vec3f, dir: vec3f, sunDirection: vec3f) -> vec4f {
     let horizonFade = smoothstep(0.0, 0.07, cosAngle);
     if (horizonFade <= 0.0) { return vec4f(0.0); }
 
-    let fine = 1.0 - smoothstep(CIR_DETAIL_NEAR, CIR_DETAIL_FAR, t);
+    let fine = 1.0 - smoothstep(CIR_DETAIL_NEAR, CIR_DETAIL_FAR, t * CIR_ALTITUDE_SCALE);
 
     // Path length through the deck, in deck thicknesses.
     let slant  = clamp(1.0 / max(cosAngle, 0.07), 1.0, 6.0);
