@@ -20,6 +20,12 @@ export class CreatureGroup {
     member.group = this;
   }
 
+  leave(member: MovementSystem): void {
+    const index = this.members.indexOf(member);
+    if (index > -1) this.members.splice(index, 1);
+    if (member.group === this) member.group = null;
+  }
+
   /** Lets every member go. */
   clear(): void {
     for (let i = 0; i < this.members.length; i++)

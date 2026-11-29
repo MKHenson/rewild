@@ -58,6 +58,8 @@ class ActionSlot {
   loop = false;
   /** Started by idle variety, so moving stops it. */
   idle = false;
+  /** A one-shot that stays on its last frame instead of fading out. */
+  keep = false;
 
   clear(): void {
     this.meaning = null;
@@ -65,6 +67,7 @@ class ActionSlot {
     this.weight = 0;
     this.target = 0;
     this.idle = false;
+    this.keep = false;
   }
 
   fadeTo(target: number, seconds: number): void {
@@ -117,6 +120,7 @@ export class AnimationController implements ICreatureAnimator {
     null
   );
   private lastCount = 0;
+  private held = false;
 
   constructor(
     target: AnimationTarget,
@@ -186,6 +190,14 @@ export class AnimationController implements ICreatureAnimator {
     return this.startAction(meaning, loop, fade, false);
   }
 
+  /** Plays an action once and stays on its last frame until another action
+   *  or `stop`. False if the creature has no clip for the meaning. */
+  playToEnd(meaning: string, fade = DEFAULT_FADE): boolean {
+    if (!this.startAction(meaning, false, fade, false)) return false;
+    this.action.keep = true;
+    return true;
+  }
+
   stop(meaning: string, fade = DEFAULT_FADE): void {
     if (this.action.meaning === meaning) this.action.fadeTo(0, fade);
     if (this.fadingAction.meaning === meaning)
@@ -197,7 +209,26 @@ export class AnimationController implements ICreatureAnimator {
     return this.action.meaning === meaning && this.action.target > 0;
   }
 
+  /** Freezes every clip where it is and stops deciding, until `release`. */
+  hold(): void {
+    if (this.held) return;
+    this.held = true;
+    this.setLiveRate(0);
+  }
+
+  /** Lets the clips play again after `hold`. */
+  release(): void {
+    if (!this.held) return;
+    this.held = false;
+    this.setLiveRate(1);
+  }
+
+  get holding(): boolean {
+    return this.held;
+  }
+
   update(dt: number): void {
+    if (this.held) return;
     if (this.previous) {
       this.setBlend =
         this.setFade > 0 ? Math.min(1, this.setBlend + dt / this.setFade) : 1;
@@ -316,6 +347,19 @@ export class AnimationController implements ICreatureAnimator {
     this.lastCount = this.count;
   }
 
+  /** Sets the rate of every clip last frame played. Synced clips have their
+   *  time set each frame, so their rate goes back to 0 on the next update. */
+  private setLiveRate(rate: number): void {
+    const { target, lastNames } = this;
+    for (let i = 0; i < this.lastCount; i++) {
+      const clip = lastNames[i];
+      if (clip !== null) target.setClipRate(clip, rate);
+    }
+    if (this.action.clip) target.setClipRate(this.action.clip, rate);
+    if (this.fadingAction.clip)
+      target.setClipRate(this.fadingAction.clip, rate);
+  }
+
   /** Whether this frame's locomotion or an action still plays the clip. */
   private isLive(clip: string): boolean {
     if (clip === this.action.clip || clip === this.fadingAction.clip)
@@ -364,7 +408,7 @@ export class AnimationController implements ICreatureAnimator {
   private advanceAction(slot: ActionSlot, dt: number): void {
     if (!slot.clip) return;
 
-    if (!slot.loop && slot.target > 0) {
+    if (!slot.loop && !slot.keep && slot.target > 0) {
       const duration = this.target.clipDuration(slot.clip);
       if (this.target.clipTime(slot.clip) >= duration - slot.fade)
         slot.fadeTo(0, Math.max(duration - this.target.clipTime(slot.clip), 0));
@@ -457,6 +501,7 @@ function copySlot(from: ActionSlot, to: ActionSlot): void {
   to.fade = from.fade;
   to.loop = from.loop;
   to.idle = from.idle;
+  to.keep = from.keep;
 }
 
 /** Whether a value read from outside the code, such as a save, names a set. */

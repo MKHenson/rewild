@@ -99,6 +99,36 @@ function setup(
 }
 
 describe('AnimationController', () => {
+  it('plays to the end and stays on the last frame', () => {
+    const { controller, step, weight, time } = setup();
+    controller.start();
+    controller.playToEnd('eat');
+    for (let i = 0; i < 30; i++) step(0.1);
+
+    expect(weight('eat')).toBeCloseTo(1);
+    expect(time('eat')).toBeCloseTo(1);
+    expect(weight('idle')).toBeCloseTo(0);
+  });
+
+  it('holds every clip where it is until released', () => {
+    const { controller, step, time } = setup();
+    controller.start();
+    step(0.1);
+    controller.play('eat');
+    step(0.2);
+    const idle = time('idle');
+    const eat = time('eat');
+
+    controller.hold();
+    step(0.5);
+    expect(time('idle')).toBeCloseTo(idle);
+    expect(time('eat')).toBeCloseTo(eat);
+
+    controller.release();
+    step(0.1);
+    expect(time('eat')).toBeGreaterThan(eat);
+  });
+
   it('plays all idle at zero speed', () => {
     const { controller, step, weight } = setup();
     controller.start();

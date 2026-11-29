@@ -10,6 +10,7 @@ import type { WaterLens } from 'rewild-renderer/lib/renderers/water/WaterLens';
 import type { TerrainRenderer } from 'rewild-renderer/lib/renderers/terrain/TerrainRenderer';
 import { Level, Node } from 'rewild-routing';
 import { Threat, gameThreats } from '../creatures/Threats';
+import { DamageSource, Health, WORLD_DAMAGE } from '../creatures/Health';
 import { Asset3D } from './Asset3D';
 import { PersonalAssistant } from '../assistant/PersonalAssistant';
 import { MouseRay } from '../assistant/MouseRay';
@@ -171,7 +172,7 @@ export class Player extends Node {
   cameraController: ICameraController;
   asset: Asset3D;
   private _hunger: f32;
-  private _health: f32;
+  private readonly _health = new Health(100);
   raycaster: Raycaster;
   rapierWorld: World;
   characterController: KinematicCharacterController;
@@ -210,6 +211,11 @@ export class Player extends Node {
       return true;
     },
   };
+  /** The player as the dealer of a blow. */
+  readonly source: DamageSource = {
+    kind: 'player',
+    position: (out) => this.threat.position(out),
+  };
   /** Whether the camera's eye is below the water's surface. */
   cameraUnderWater: boolean = false;
   /** Flies where the camera looks, faster, with hunger and oxygen held. */
@@ -234,8 +240,6 @@ export class Player extends Node {
   private _stamina = new Stamina();
   private _oxygen = new Oxygen();
   private _body = new BodyTemperature();
-  // Seconds since health last fell.
-  private _sinceHurt: f32 = 0;
   /** Called once when health reaches zero. */
   onDeath: (() => void) | null = null;
   private _dead: boolean = false;
@@ -300,7 +304,6 @@ export class Player extends Node {
   constructor(name: string, autoDispose: boolean = false) {
     super(name, autoDispose);
     this._hunger = 100.0;
-    this._health = 100.0;
     this.raycaster = new Raycaster();
 
     this._onMouseMove = this._handleMouseMove.bind(this);
@@ -399,8 +402,9 @@ export class Player extends Node {
     this.cameraController.camera.transform.addChild(this._assistant.rig);
 
     this.hunger = 100.0;
-    this.health = 100.0;
-    this._sinceHurt = 0;
+    this._health.reset();
+    this._health.sinceHurt = 0;
+    this._showHealth();
     this._stamina.reset();
     this._oxygen.reset();
     this._body.reset();
@@ -534,13 +538,26 @@ export class Player extends Node {
   }
 
   get health(): f32 {
-    return this._health;
+    return this._health.value;
   }
 
+  /** Lowering it counts as damage from the world. */
   set health(value: f32) {
-    if (value < this._health) this._sinceHurt = 0;
-    this._health = clamp(value, 0.0, 100.0);
-    if (this._hud) this._hud.healthValue = this._health / 100.0;
+    const health = this._health;
+    if (value < health.value) health.damage(health.value - value, WORLD_DAMAGE);
+    else health.heal(value - health.value);
+    this._showHealth();
+  }
+
+  /** Lowers health by `amount`, dealt by `source`. */
+  damage(amount: number, source: DamageSource): void {
+    if (this._dead) return;
+    this._health.damage(amount, source);
+    this._showHealth();
+  }
+
+  private _showHealth(): void {
+    if (this._hud) this._hud.healthValue = this._health.share;
   }
 
   // Gives the HUD the stamina, oxygen and body temperature.
@@ -1032,8 +1049,8 @@ export class Player extends Node {
     if (this.spawnResolved && alive) {
       if (this._hunger > 0) this.hunger -= _HUNGER_DRAIN_PER_SEC * delta;
       else this.health -= _STARVATION_DAMAGE_PER_SEC * delta;
-      this._sinceHurt += delta;
-      if (this._sinceHurt >= _HEALTH_REGEN_AFTER && this._health > 0)
+      this._health.update(delta);
+      if (this._health.sinceHurt >= _HEALTH_REGEN_AFTER)
         this.health += _HEALTH_REGEN_PER_SEC * delta;
     }
 
@@ -1143,7 +1160,7 @@ export class Player extends Node {
       s.bodyTemperature = this._body.value;
       s.oxygen = this._oxygen.value / OXYGEN_FULL;
       s.windiness = sky?.wind.vec[2] ?? 0;
-      s.health = this._health;
+      s.health = this._health.value;
       s.hunger = this._hunger;
       s.ground = hasTerrain ? terrainRenderer! : null;
       sounds.update(delta);
@@ -1153,7 +1170,7 @@ export class Player extends Node {
 
     this._aimLook(R, camX, camY, camZ, alive);
 
-    if (alive && this._health <= 0)
+    if (alive && this._health.dead)
       this._die(hurt ? fallSpeed * _VELOCITY_TO_SPEED : 0);
   }
 

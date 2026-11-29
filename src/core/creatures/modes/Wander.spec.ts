@@ -143,6 +143,38 @@ describe('Wander', () => {
     expect(wander.phase).toBe('wait');
   });
 
+  it('picks mostly points its habitat prefers', () => {
+    let seed = 7;
+    const random = () => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+    const habitat: Habitat = {
+      canBe: () => true,
+      prefers: (x) => x < 10,
+    };
+    const wander = new Wander({ ...WANDER, prefer: 0.8 });
+    const system = new MovementSystem(
+      SETTINGS,
+      habitat,
+      new TestWorld(),
+      [wander],
+      null,
+      random
+    );
+    let preferred = 0;
+    const picks = 400;
+    for (let i = 0; i < picks; i++) {
+      system.place(10, 0, 10, 0);
+      wander.enter();
+      system.update(0.05);
+      if (wander.targetX < 10) preferred++;
+    }
+
+    expect(preferred / picks).toBeGreaterThan(0.85);
+    expect(preferred / picks).toBeLessThan(0.97);
+  });
+
   it('survives serialize then restore', () => {
     const { wander, system } = setup();
     system.update(0.05);

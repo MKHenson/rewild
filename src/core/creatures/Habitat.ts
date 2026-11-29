@@ -56,6 +56,9 @@ export interface Habitat {
   /** Where it may move while outside its habitat, finding its way back. Left
    *  out, anywhere. */
   canPass?(x: number, z: number): boolean;
+  /** Whether it would rather be at the point, as a crab in the water. Left
+   *  out, it has no preference. */
+  prefers?(x: number, z: number): boolean;
   /** Whether the point is the wrong medium, where the creature stays still. */
   stranded?(x: number, z: number): boolean;
   /** The heights over a point into `out`; false where there are none. Left
@@ -72,6 +75,8 @@ export const WATER_DESPAWN_RADIUS = 80;
 
 /** Metres between the height samples that measure slope. */
 export const SLOPE_STEP = 0.5;
+/** Metres of water a bed creature that walks on land treats as land. */
+export const WADE_DEPTH = 0.1;
 /** Selector coverage above which a point passes. */
 export const HABITAT_PASS = 0.5;
 
@@ -111,6 +116,21 @@ export function waterCoverage(
   );
 }
 
+/** Degrees from horizontal of the ground at (x, z), `height` high. */
+function slopeDegrees(
+  world: CreatureWorld,
+  x: number,
+  z: number,
+  height: number
+): number {
+  const east = world.sampleHeight(x + SLOPE_STEP, z) ?? height;
+  const west = world.sampleHeight(x - SLOPE_STEP, z) ?? height;
+  const north = world.sampleHeight(x, z + SLOPE_STEP) ?? height;
+  const south = world.sampleHeight(x, z - SLOPE_STEP) ?? height;
+  const gradient = Math.hypot(east - west, north - south) / (2 * SLOPE_STEP);
+  return Math.atan(gradient) * RAD_TO_DEG;
+}
+
 /** Metres from the player inside which a group spawns and past which it
  *  despawns. */
 export interface SpawnRange {
@@ -142,19 +162,11 @@ export class LandHabitat implements Habitat {
     if (height === null) return false;
 
     let coverage = selectorCoverage(settings.height, height);
-
-    if (settings.slope) {
-      const east = world.sampleHeight(x + SLOPE_STEP, z) ?? height;
-      const west = world.sampleHeight(x - SLOPE_STEP, z) ?? height;
-      const north = world.sampleHeight(x, z + SLOPE_STEP) ?? height;
-      const south = world.sampleHeight(x, z - SLOPE_STEP) ?? height;
-      const gradient =
-        Math.hypot(east - west, north - south) / (2 * SLOPE_STEP);
+    if (settings.slope)
       coverage *= selectorCoverage(
         settings.slope,
-        Math.atan(gradient) * RAD_TO_DEG
+        slopeDegrees(world, x, z, height)
       );
-    }
 
     if (settings.waterDepth) {
       const wet = world.sampleWater(x, z, this.water) && this.water.wet;
@@ -225,7 +237,8 @@ export class WaterHabitat implements Habitat {
   }
 }
 
-/** Walks the bed under the water, leaning to its slope. Dry ground strands it. */
+/** Walks the bed under the water, leaning to its slope. Dry ground strands
+ *  it, unless `land` lets it walk there too. */
 export class BedHabitat implements Habitat {
   readonly swims = true;
   readonly tilts = true;
@@ -237,20 +250,41 @@ export class BedHabitat implements Habitat {
   ) {}
 
   canBe(x: number, z: number): boolean {
+    if (this.prefers(x, z)) return true;
+    const { land } = this.settings;
+    if (!land || (this.water.wet && this.water.depth > WADE_DEPTH))
+      return false;
+    const height = this.world.sampleHeight(x, z);
+    if (height === null) return false;
+    return (
+      !land.slope ||
+      selectorCoverage(land.slope, slopeDegrees(this.world, x, z, height)) >
+        HABITAT_PASS
+    );
+  }
+
+  canPass(x: number, z: number): boolean {
+    if (this.settings.land) return this.world.sampleHeight(x, z) !== null;
+    return this.wet(x, z);
+  }
+
+  /** In water its depth, shore and type selectors pass. */
+  prefers(x: number, z: number): boolean {
     const { settings, water } = this;
     return (
-      this.canPass(x, z) &&
+      this.wet(x, z) &&
       waterCoverage(settings.depth, settings.shore, water) > HABITAT_PASS &&
       typeAllowed(settings.waterTypes, this.world, water)
     );
   }
 
-  canPass(x: number, z: number): boolean {
-    return this.world.sampleWater(x, z, this.water) && this.water.wet;
+  stranded(x: number, z: number): boolean {
+    return !this.settings.land && !this.wet(x, z);
   }
 
-  stranded(x: number, z: number): boolean {
-    return !this.canPass(x, z);
+  /** Samples the water at (x, z) into `water`. */
+  private wet(x: number, z: number): boolean {
+    return this.world.sampleWater(x, z, this.water) && this.water.wet;
   }
 }
 
