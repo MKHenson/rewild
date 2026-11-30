@@ -28,17 +28,20 @@ class Target implements SwimTarget {
   amplitude = 0;
   curve = 0;
   weight = 0;
+  rise = 0;
 
   setChainWave(
     phase: number,
     amplitude: number,
     curve: number,
-    weight: number
+    weight: number,
+    rise: number
   ) {
     this.phase = phase;
     this.amplitude = amplitude;
     this.curve = curve;
     this.weight = weight;
+    this.rise = rise;
   }
 }
 
@@ -48,13 +51,15 @@ function setup(settings: SwimSettings = SWIM, random = () => 0.5) {
   const source = {
     speed: 0,
     heading: 0,
+    pitch: 0,
     stranded: false,
     activeMode: 'wander' as string | null,
   };
   driver.reset(0);
-  const run = (seconds: number, yawRate = 0) => {
+  const run = (seconds: number, yawRate = 0, pitchRate = 0) => {
     for (let t = 0; t < seconds - 1e-9; t += DT) {
       source.heading += yawRate * DT;
+      source.pitch += pitchRate * DT;
       driver.update(DT, source);
     }
   };
@@ -108,6 +113,21 @@ describe('SwimDriver', () => {
 
     run(1.5);
     expect(driver.curve).toBeCloseTo(0, 2);
+  });
+
+  it('curves the spine up and down along the arc it pulls up or dives on', () => {
+    const { driver, target, source, run } = setup();
+    source.speed = 2;
+    run(1.5, 0, 0.5);
+    expect(driver.rise).toBeCloseTo((LENGTH * 0.5) / 2, 2);
+    expect(target.rise).toBe(driver.rise);
+    expect(driver.curve).toBeCloseTo(0, 4);
+
+    run(1.5, 0, -3);
+    expect(driver.rise).toBeCloseTo(-SWIM.turnCurve, 2);
+
+    run(1.5);
+    expect(driver.rise).toBeCloseTo(0, 2);
   });
 
   it('bursts then coasts with a straight body, and bursts again', () => {
@@ -235,6 +255,7 @@ describe('SwimDriver dash', () => {
     const source = {
       speed: 1,
       heading: 0,
+      pitch: 0,
       stranded: false,
       activeMode: 'wander' as string | null,
     };

@@ -19,6 +19,9 @@ export const SIM_RADIUS = 400;
 export const REFILL_DELAY: [number, number] = [120, 300];
 /** Places tried in its chunk each time a slot refills. */
 export const REFILL_ATTEMPTS = 8;
+/** Seconds a school that has lost members takes to grow back from one to its
+ *  planned size, while the player is past its despawn radius. */
+export const SCHOOL_REGROW_TIME = 600;
 /** Chunk coordinates are packed into one number in this range either side of 0. */
 const CHUNK_KEY_RANGE = 32768;
 const HOME_SALT = 0x484f4d45;
@@ -93,6 +96,8 @@ export class GroupRecord {
   readonly members: PlannedCreature[];
   /** School members alive. */
   size: number;
+  /** Part of a member a school has grown back toward its next. */
+  regrown = 0;
   /** Its actors move the home, so the population leaves it be. */
   shown = false;
 
@@ -153,14 +158,20 @@ export class Population {
       for (let cy = z0; cy <= z1; cy++) this.planChunk(cx, cy);
   }
 
-  /** Moves the homes no actors move, and refills empty slots, near (x, z). */
+  /** Moves the homes no actors move, grows back schools that have lost
+   *  members, and refills empty slots, near (x, z). */
   update(dt: number, x: number, z: number): void {
     const { records, slots, world } = this;
     for (let i = 0; i < records.length; i++) {
-      const { home, shown } = records[i];
-      if (shown || Math.hypot(home.x - x, home.z - z) > SIM_RADIUS) continue;
+      const record = records[i];
+      const { home, shown } = record;
+      if (shown) continue;
+      const away = Math.hypot(home.x - x, home.z - z);
+      if (away > SIM_RADIUS) continue;
       if (world.sampleHeight(home.x, home.z) === null) continue;
       home.update(dt);
+      if (away > this.site.spawnRange(record.creature).despawn)
+        this.regrow(record, dt);
     }
 
     const { span } = this;
@@ -186,6 +197,20 @@ export class Population {
   setSize(record: GroupRecord, size: number): void {
     record.size = Math.max(0, size);
     if (!record.size) this.remove(record);
+  }
+
+  /** Adds back a school's lost members, a little at a time. */
+  private regrow(record: GroupRecord, dt: number): void {
+    const full = record.plan.school?.size ?? 0;
+    if (record.size >= full) {
+      record.regrown = 0;
+      return;
+    }
+    record.regrown += (dt * full) / SCHOOL_REGROW_TIME;
+    const grown = Math.floor(record.regrown);
+    if (grown <= 0) return;
+    record.regrown -= grown;
+    record.size = Math.min(full, record.size + grown);
   }
 
   /** Removes the group for good. Its slot refills after a delay. */

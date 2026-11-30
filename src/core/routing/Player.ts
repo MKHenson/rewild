@@ -11,6 +11,7 @@ import type { TerrainRenderer } from 'rewild-renderer/lib/renderers/terrain/Terr
 import { Level, Node } from 'rewild-routing';
 import { Threat, gameThreats } from '../creatures/Threats';
 import { DamageSource, Health, WORLD_DAMAGE } from '../creatures/Health';
+import { PLAYER_PREY, Prey, gamePrey } from '../creatures/Prey';
 import { Asset3D } from './Asset3D';
 import { PersonalAssistant } from '../assistant/PersonalAssistant';
 import { MouseRay } from '../assistant/MouseRay';
@@ -37,6 +38,7 @@ import {
   Color,
   Euler,
   EulerRotationOrder,
+  Vector3,
 } from 'node_modules/rewild-common';
 import {
   BED_CLEARANCE,
@@ -165,6 +167,40 @@ const _resizeTranslation = { x: 0, y: 0, z: 0 };
 const _lookOrigin = { x: 0, y: 0, z: 0 };
 const _lookDirection = { x: 0, y: 0, z: -1 };
 
+/** The player as prey: its body runs from the feet up to the eye. */
+class PlayerPrey implements Prey {
+  readonly kind = PLAYER_PREY;
+
+  constructor(private readonly player: Player) {}
+
+  get count(): number {
+    return this.player.asset && !this.player.dead ? 1 : 0;
+  }
+
+  position(_i: number, out: Vector3): boolean {
+    if (!this.count) return false;
+    out.copy(this.player.asset.transform.position);
+    return true;
+  }
+
+  distance(_i: number, x: number, y: number, z: number): number {
+    const { player } = this;
+    const eye = player.asset.transform.position;
+    const bottom = Math.min(player.feetY + _CAPSULE_RADIUS, eye.y);
+    const dy = y < bottom ? bottom - y : y > eye.y ? y - eye.y : 0;
+    return Math.max(0, Math.hypot(eye.x - x, dy, eye.z - z) - _CAPSULE_RADIUS);
+  }
+
+  centre(out: Vector3): boolean {
+    return this.position(0, out);
+  }
+
+  damage(_i: number, amount: number, source: DamageSource): boolean {
+    this.player.damage(amount, source);
+    return this.player.dead || this.player.health <= 0;
+  }
+}
+
 export class Player extends Node {
   /** The player in the running game, for the console. */
   static current: Player | null = null;
@@ -216,6 +252,8 @@ export class Player extends Node {
     kind: 'player',
     position: (out) => this.threat.position(out),
   };
+  /** The player as something predators hunt and jellyfish sting. */
+  readonly prey: Prey = new PlayerPrey(this);
   /** Whether the camera's eye is below the water's surface. */
   cameraUnderWater: boolean = false;
   /** Flies where the camera looks, faster, with hunger and oxygen held. */
@@ -377,6 +415,7 @@ export class Player extends Node {
     super.mount();
     Player.current = this;
     gameThreats.add(this.threat);
+    gamePrey.add(this.prey);
 
     const stateData = this.stateMachine?.data as StateMachineData;
 
@@ -573,6 +612,7 @@ export class Player extends Node {
     super.unMount();
     if (Player.current === this) Player.current = null;
     gameThreats.remove(this.threat);
+    gamePrey.remove(this.prey);
 
     document.removeEventListener('mousemove', this._onMouseMove);
     document.removeEventListener('mousedown', this._onMouseDown);

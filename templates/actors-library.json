@@ -117,6 +117,10 @@
           "templateId": "jellyfish"
         },
         {
+          "name": "Great White Shark",
+          "templateId": "great-white-shark"
+        },
+        {
           "name": "Sardine School",
           "templateId": "sardine-school",
           "properties": [

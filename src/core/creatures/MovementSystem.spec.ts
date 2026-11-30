@@ -88,6 +88,20 @@ describe('MovementSystem', () => {
     expect(system.speed).toBe(0);
   });
 
+  it('keeps its speed through a goal it steers to without braking', () => {
+    const { system, modes, run } = setup();
+    const mode = modes[0];
+    mode.speed = 3;
+    mode.goalZ = 6;
+    mode.update = (_dt, s) => s.steerTo(mode.goalX, mode.goalZ, 3, false);
+    run(1.8);
+    expect(system.z).toBeGreaterThan(4);
+    expect(system.speed).toBe(3);
+    run(0.5);
+    expect(system.z).toBeGreaterThan(6);
+    expect(system.speed).toBe(3);
+  });
+
   it('follows the ground height', () => {
     const { world, system, modes, run } = setup();
     world.height = (x) => x * 0.5;

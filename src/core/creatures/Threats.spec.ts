@@ -28,6 +28,15 @@ describe('ThreatField', () => {
     expect(out.distance).toBe(3);
   });
 
+  it('skips a threat that does not frighten the kind asking', () => {
+    const field = new ThreatField();
+    field.add({ ...threat(3), frightens: (kind) => kind === 'sardine' });
+    const out = createThreatSample();
+    expect(field.nearest(0, 0, 0, 10, out, null, 'tuna')).toBe(false);
+    expect(field.nearest(0, 0, 0, 10, out, null, 'sardine')).toBe(true);
+    expect(field.nearest(0, 0, 0, 10, out)).toBe(true);
+  });
+
   it('scales the reach by fright', () => {
     const field = new ThreatField();
     field.add(threat(12, 2));

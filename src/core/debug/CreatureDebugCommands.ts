@@ -6,6 +6,7 @@ import {
   getCreatureSpawner,
 } from '../routing/CreatureSpawner';
 import { SIM_RADIUS } from '../creatures/Population';
+import { Hunt } from '../creatures/modes/Hunt';
 
 /** Metres from a creature `goToCreature` puts the player. */
 const VISIT_DISTANCE = 4;
@@ -19,6 +20,22 @@ function nearestCreatures(player: Player): Creature[] {
   return [...Creature.live]
     .filter((c) => c.vitals)
     .sort((a, b) => distance(a) - distance(b));
+}
+
+/** Live predators in game, nearest the player first. */
+function predators(player: Player) {
+  const p = player.asset.transform.position;
+  const found: { creature: Creature; hunt: Hunt; distance: number }[] = [];
+  for (const creature of Creature.live) {
+    const hunt = creature.movement?.modes.find((m) => m instanceof Hunt);
+    if (hunt instanceof Hunt)
+      found.push({
+        creature,
+        hunt,
+        distance: creature.transform.position.distanceTo(p),
+      });
+  }
+  return found.sort((a, b) => a.distance - b.distance);
 }
 
 /** The creature a vitals command acts on, or null after saying why not. */
@@ -37,11 +54,11 @@ function pickCreature(command: string, index: number): Creature | null {
 // mounted, the chunk under it having heights, the biome weight and the habitat
 // at its home, and its distance; these print them apart.
 export function registerCreatureDebugCommands() {
-  (window as any).showCreatureSpawns = (limit = 20) => {
+  (window as any).showCreatureSpawns = (limit = 20, creature?: string) => {
     const spawner = getCreatureSpawner();
     if (!spawner) {
       console.log(
-        'showCreatureSpawns(limit = 20) — no spawner is mounted. Creatures ' +
+        'showCreatureSpawns(limit = 20, creature?) — no spawner is mounted. Creatures ' +
           'spawn only in game, on a level with terrain.'
       );
       return;
@@ -64,12 +81,20 @@ export function registerCreatureDebugCommands() {
     console.log('Biome weights at the player:', report.biomes);
     if (report.water)
       console.log('Sea biome weights at the player:', report.seaBiomes);
-    console.log('Planned groups, nearest first:');
-    console.table(report.groups.slice(0, limit));
+    const groups = creature
+      ? report.groups.filter((g) => g.creature === creature)
+      : report.groups;
+    const creatures = creature
+      ? report.creatures.filter((c) => c.name === creature)
+      : report.creatures;
+    console.log(
+      `Planned ${creature ? `'${creature}' ` : ''}groups, nearest first:`
+    );
+    console.table(groups.slice(0, limit));
     console.log(
       'Live creatures, nearest first. y should match ground for land creatures:'
     );
-    console.table(report.creatures.slice(0, limit));
+    console.table(creatures.slice(0, limit));
   };
 
   (window as any).showSeaBiomes = () => {
@@ -292,9 +317,14 @@ export function registerCreatureDebugCommands() {
       .filter((r) => r.creature === creature)
       .sort((a, b) => away(a) - away(b))[index];
     if (!target) {
+      const counts: Record<string, number> = {};
+      for (const r of population.records)
+        counts[r.creature] = (counts[r.creature] ?? 0) + 1;
       console.log(
         `goToGroup('${creature}', ${index}) — no group of it is planned. ` +
-          `Chunks plan within ${SIM_RADIUS}m of the player.`
+          `Chunks plan within ${SIM_RADIUS}m of the player, ` +
+          `${population.chunks} so far. Planned groups by creature:`,
+        counts
       );
       return;
     }
@@ -351,6 +381,77 @@ export function registerCreatureDebugCommands() {
       `${command} — killed ${creature.id} (${creature.name}). It rolls over, ` +
         `goes limp and sinks or floats by preset, and despawns after its ` +
         `death.despawn seconds or past 80m.`
+    );
+  };
+
+  (window as any).showHunts = () => {
+    const player = Player.current;
+    if (!player?.asset) {
+      console.log('showHunts() — no player in game.');
+      return;
+    }
+    const rows = predators(player).map(({ creature, hunt, distance }) => ({
+      id: creature.id,
+      name: creature.name,
+      distance: +distance.toFixed(1),
+      mode: creature.movement?.activeMode ?? null,
+      phase: hunt.phase,
+      prey: hunt.prey?.kind ?? '-',
+      kills: hunt.kills,
+      pack: hunt.pack ? hunt.pack.size : '-',
+      fullness: Number.isNaN(hunt.fullness) ? '-' : +hunt.fullness.toFixed(2),
+      timer: Number.isNaN(hunt.timer) ? '-' : +hunt.timer.toFixed(1),
+      dead: creature.dead,
+    }));
+    console.log(
+      `showHunts() — ${rows.length} predators. timer is the seconds left of ` +
+        `the phase; in rest it looks for prey once it runs out, and starts a ` +
+        `hunt by a chance that grows as fullness falls (0 empty, 1 full).`
+    );
+    console.table(rows);
+  };
+
+  (window as any).startHunt = (index = 0) => {
+    const command = `startHunt(${index})`;
+    const player = Player.current;
+    if (!player?.asset) {
+      console.log(`${command} — no player in game.`);
+      return;
+    }
+    const found = predators(player)[index];
+    if (!found) {
+      console.log(`${command} — no live predator at that index.`);
+      return;
+    }
+    const { creature, hunt } = found;
+    hunt.hurry();
+    const { radius, starvingRadius, prey } = hunt.settings;
+    const reach = radius + hunt.hunger * ((starvingRadius ?? radius) - radius);
+    console.log(
+      `${command} — ${creature.id} (${creature.name}) looks for prey now, ` +
+        `whatever its hunger, within ${reach.toFixed(0)}m × appetite: ` +
+        `${JSON.stringify(prey)}. It hunts none outside its habitat.`
+    );
+  };
+
+  (window as any).setFullness = (fullness: number, index = 0) => {
+    const command = `setFullness(${fullness}, ${index})`;
+    const player = Player.current;
+    if (!player?.asset) {
+      console.log(`${command} — no player in game.`);
+      return;
+    }
+    const found = predators(player)[index];
+    if (!found) {
+      console.log(`${command} — no live predator at that index.`);
+      return;
+    }
+    const { creature, hunt } = found;
+    hunt.fullness = Math.max(0, Math.min(1, fullness));
+    console.log(
+      `${command} — ${creature.id} (${creature.name}) is now ` +
+        `${Math.round(hunt.fullness * 100)}% full. 0 hunts most eagerly and ` +
+        `furthest; 1 does not hunt.`
     );
   };
 

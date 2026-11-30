@@ -5,6 +5,7 @@ import {
   Population,
   PopulationSite,
   REFILL_DELAY,
+  SCHOOL_REGROW_TIME,
   SIM_RADIUS,
 } from './Population';
 import { SpawnBiome } from './SpawnPlanner';
@@ -199,5 +200,42 @@ describe('Population', () => {
     expect(school.alive).toBe(40);
     population.setSize(school, 0);
     expect(population.has(school)).toBe(false);
+  });
+
+  describe('a school that lost members', () => {
+    function hunted() {
+      const { site, world, population } = setup({
+        creature: 'sardine',
+        density: 0.5,
+        school: [100, 100],
+      });
+      site.habitats.sardine = new LandHabitat({ type: 'land' }, world);
+      population.planAround(0, 0);
+      const record = population.records.find(
+        (r) => Math.hypot(r.home.x, r.home.z) < SIM_RADIUS - 100
+      )!;
+      population.setSize(record, 50);
+      return { population, record };
+    }
+
+    it('grows back slowly while the player is past its despawn radius', () => {
+      const { population, record } = hunted();
+      const { x, z } = record.home;
+      run(population, SCHOOL_REGROW_TIME / 10, x + 90, z);
+      expect(record.alive).toBeGreaterThanOrEqual(59);
+      expect(record.alive).toBeLessThanOrEqual(61);
+      run(population, SCHOOL_REGROW_TIME, x + 90, z);
+      expect(record.alive).toBe(100);
+    });
+
+    it('does not grow back while the player is near or it is shown', () => {
+      const { population, record } = hunted();
+      const { x, z } = record.home;
+      run(population, 60, x + 20, z);
+      expect(record.alive).toBe(50);
+      record.shown = true;
+      run(population, 60, x + 90, z);
+      expect(record.alive).toBe(50);
+    });
   });
 });

@@ -3,6 +3,7 @@ import { MovementSettings, SeekSettings } from '../CreaturePresets';
 import { WaterHabitat } from '../Habitat';
 import { MovementSystem, PLAYER_ID } from '../MovementSystem';
 import { TestAnimator, TestWorld } from '../testWorld';
+import { Threat, ThreatField } from '../Threats';
 import { Seek } from './Seek';
 import { Wander } from './Wander';
 
@@ -154,6 +155,62 @@ describe('Seek as evade for a swimmer', () => {
     world.player = new Vector3(0, 2, 1);
     system.update(0.05);
     expect(system.goalLevel).toBe(1);
+  });
+});
+
+describe('Seek as evade from predators', () => {
+  function threat(x: number, fright: number): Threat {
+    return {
+      fright,
+      position: (out) => {
+        out.set(x, 0, 0);
+        return true;
+      },
+    };
+  }
+
+  function hunted() {
+    const world = new TestWorld();
+    world.threats = new ThreatField();
+    const seek = new Seek('evade', EVADE, true);
+    const system = new MovementSystem(SETTINGS, { canBe: () => true }, world, [
+      seek,
+    ]);
+    system.place(0, 0, 0, 0);
+    return { world, system };
+  }
+
+  it('flees a predator from further off by its fright', () => {
+    const { world, system } = hunted();
+    world.threats!.add(threat(8, 1));
+    system.update(0.05);
+    expect(system.activeMode).toBeNull();
+    world.threats!.add(threat(-8, 2));
+    system.update(0.05);
+    expect(system.activeMode).toBe('evade');
+  });
+
+  it('does not flee a predator that does not hunt its kind', () => {
+    const { world, system } = hunted();
+    world.threats!.add({
+      ...threat(3, 1),
+      frightens: (kind) => kind === 'sardine',
+    });
+    system.kind = 'tuna';
+    system.update(0.05);
+    expect(system.activeMode).toBeNull();
+    system.kind = 'sardine';
+    system.update(0.05);
+    expect(system.activeMode).toBe('evade');
+  });
+
+  it('does not flee itself', () => {
+    const { world, system } = hunted();
+    const self = threat(0, 2);
+    world.threats!.add(self);
+    system.threat = self;
+    system.update(0.05);
+    expect(system.activeMode).toBeNull();
   });
 });
 

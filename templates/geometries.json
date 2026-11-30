@@ -222,6 +222,10 @@
     "type": "gltf",
     "url": "models/jellyfish.glb"
   },
+  "great-white": {
+    "type": "gltf",
+    "url": "models/great-white.glb"
+  },
   "sardine": {
     "type": "gltf",
     "url": "models/sardine.glb"

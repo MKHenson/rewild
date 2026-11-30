@@ -6,6 +6,8 @@ export interface Threat {
   position(out: Vector3): boolean;
   /** Scales the distance creatures fear it from. 1 for the player. */
   readonly fright: number;
+  /** Whether creatures of `kind` fear it. Left out, every kind does. */
+  frightens?(kind: string): boolean;
 }
 
 /** The threat a query found. */
@@ -16,10 +18,11 @@ export interface ThreatSample {
   /** Metres from the point asked about. */
   distance: number;
   fright: number;
+  threat: Threat | null;
 }
 
 export function createThreatSample(): ThreatSample {
-  return { x: 0, y: 0, z: 0, distance: 0, fright: 1 };
+  return { x: 0, y: 0, z: 0, distance: 0, fright: 1, threat: null };
 }
 
 const _position = new Vector3();
@@ -40,17 +43,24 @@ export class ThreatField {
   /**
    * The threat at (x, y, z) that frightens most, into `out`: the nearest for
    * its fright, within `reach` × its fright. False when none is that near.
+   * `ignore` is left out, so a predator does not fear itself, and so is any
+   * threat that does not frighten `kind`.
    */
   nearest(
     x: number,
     y: number,
     z: number,
     reach: number,
-    out: ThreatSample
+    out: ThreatSample,
+    ignore: Threat | null = null,
+    kind: string | null = null
   ): boolean {
     let best = Infinity;
     for (let i = 0; i < this.threats.length; i++) {
       const threat = this.threats[i];
+      if (threat === ignore) continue;
+      if (kind !== null && threat.frightens && !threat.frightens(kind))
+        continue;
       if (threat.fright <= 0 || !threat.position(_position)) continue;
       const distance = Math.hypot(
         _position.x - x,
@@ -65,6 +75,7 @@ export class ThreatField {
       out.z = _position.z;
       out.distance = distance;
       out.fright = threat.fright;
+      out.threat = threat;
     }
     return best < Infinity;
   }
