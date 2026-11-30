@@ -172,15 +172,16 @@ export const DESERT: BiomeParams = {
       slope: { from: 40, to: 15 },
     },
   ],
-  // A pride that wanders the palms together.
+  // A pride that rests a while, then walks a few hundred metres on together.
   creatures: [
     {
       creature: 'lioness',
       density: 0.03,
       group: [3, 5],
       spread: 8,
-      drift: 0.4,
-      roam: 60,
+      drift: 0.7,
+      settle: [60, 240],
+      travel: [180, 420],
     },
   ],
 };

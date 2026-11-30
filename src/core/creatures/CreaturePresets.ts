@@ -375,7 +375,7 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
       pitch: 0.35,
       modes: {
         wander: {
-          radius: 6,
+          radius: 10,
           wait: [4, 12],
           actions: [],
           hold: { drift: 0.6, every: [1.5, 4], speed: 0.15 },
@@ -402,8 +402,8 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
     driver: 'clips',
     movement: {
       walkSpeed: 0.2,
-      runSpeed: 1.0,
-      turnRate: 1,
+      runSpeed: 1.5,
+      turnRate: 2,
       acceleration: 2,
       modes: {
         wander: {
@@ -489,6 +489,16 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
       modes: {
         wander: { radius: 15, wait: [4, 10], actions: [] },
         evade: { radius: 10, release: 18 },
+        shoal: {
+          cruiseSpeed: 0.78,
+          neighbourRadius: 12,
+          spacing: 3,
+          separation: 2.5,
+          alignment: 1.2,
+          cohesion: 0.8,
+          home: 0.6,
+          homeRadius: 12,
+        },
       },
     },
     lookAt: { radius: 18, yawLimit: 1.4, pitchLimit: 0.6, smoothing: 0.25 },

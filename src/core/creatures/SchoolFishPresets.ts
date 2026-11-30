@@ -32,9 +32,8 @@ export interface SchoolFishPreset {
   fin?: FinFlutter;
   steering: SchoolSteering;
   habitat: WaterHabitatSettings;
-  /** m/s the home drifts, and metres from where it started it may go. */
+  /** m/s the home drifts. */
   drift: number;
-  roam: number;
   /** Rests and travels by turns. Left out, it drifts without rest. */
   cycle?: HomeCycle;
 }
@@ -56,19 +55,19 @@ export const SCHOOL_FISH_PRESETS: Record<string, SchoolFishPreset> = {
     },
     fin: { amplitude: 0.35, rate: 2 },
     steering: {
-      cruiseSpeed: 0.9,
-      fleeSpeed: 2.6,
+      cruiseSpeed: 1.4,
+      fleeSpeed: 3.2,
       acceleration: 3,
       pitch: 0.35,
-      neighbourRadius: 1.2,
-      spacing: 0.4,
+      neighbourRadius: 2,
+      spacing: 0.7,
       separation: 2.5,
-      alignment: 1.2,
-      cohesion: 0.8,
+      alignment: 2.5,
+      cohesion: 0.5,
       home: 0.6,
       habitat: 3,
       threat: 5,
-      homeRadius: 8,
+      homeRadius: 16,
       threatRadius: 4,
       lookAhead: 1.5,
     },
@@ -76,11 +75,11 @@ export const SCHOOL_FISH_PRESETS: Record<string, SchoolFishPreset> = {
       type: 'water',
       bedMargin: 0.5,
       surfaceMargin: 0.5,
+      swim: { from: 'surface', band: [2, 10] },
       depth: { from: 1, to: 1.5 },
       waterTypes: ['ocean'],
     },
-    drift: 0.7,
-    roam: 120,
+    drift: 1.2,
     cycle: { settle: [10, 30], travel: [30, 60] },
   },
   minnow: {
@@ -103,15 +102,15 @@ export const SCHOOL_FISH_PRESETS: Record<string, SchoolFishPreset> = {
       fleeSpeed: 2.6,
       acceleration: 3,
       pitch: 0.35,
-      neighbourRadius: 1.2,
-      spacing: 0.4,
+      neighbourRadius: 1.6,
+      spacing: 0.5,
       separation: 2.5,
-      alignment: 1.2,
-      cohesion: 0.8,
+      alignment: 1.6,
+      cohesion: 0.5,
       home: 0.6,
       habitat: 3,
       threat: 5,
-      homeRadius: 8,
+      homeRadius: 10,
       threatRadius: 4,
       lookAhead: 1.5,
     },
@@ -125,7 +124,6 @@ export const SCHOOL_FISH_PRESETS: Record<string, SchoolFishPreset> = {
       despawnRadius: 40,
     },
     drift: 0.25,
-    roam: 30,
     cycle: { settle: [10, 30], travel: [15, 40] },
   },
 };

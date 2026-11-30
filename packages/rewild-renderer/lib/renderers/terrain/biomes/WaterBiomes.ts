@@ -16,33 +16,36 @@ export const TUNA: BiomeCreatures = {
   group: [8, 16],
   spread: 10,
   drift: 1,
-  roam: 80,
   settle: [20, 60],
   travel: [30, 90],
 };
 
-// Lake fish, alone or in twos and threes.
+// Lake fish, alone or in twos and threes. They hold a spot for a few
+// minutes, then move on.
 export const TROUT: BiomeCreatures = {
   creature: 'trout',
   density: 25,
   group: [1, 3],
   spread: 3,
+  drift: 0.2,
+  settle: [30, 40],
+  travel: [20, 60],
 };
 
 // Sardines in schools, from the reef out to open water.
 export const SARDINES: BiomeCreatures = {
   creature: 'sardine-school',
-  density: 1,
+  density: 5,
   school: [100, 250],
-  spread: 4,
+  spread: 8,
 };
 
 // Minnows in small schools in the lake shallows.
 export const MINNOWS: BiomeCreatures = {
   creature: 'minnow-school',
-  density: 3,
+  density: 8,
   school: [20, 50],
-  spread: 1.5,
+  spread: 3,
 };
 
 // Crabs on the bed of the shallows and of lakes, alone or in twos and threes.
@@ -57,7 +60,7 @@ export const CRABS: BiomeCreatures = {
 export const JELLYFISH: BiomeCreatures = {
   creature: 'jellyfish',
   density: 3,
-  group: [1, 100],
+  group: [1, 50],
   spread: 10,
   drift: 0.2,
 };

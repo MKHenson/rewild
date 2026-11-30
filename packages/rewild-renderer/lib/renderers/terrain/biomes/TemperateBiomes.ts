@@ -1,5 +1,5 @@
 import type { BiomeParams } from './BiomeTypes';
-import { REEDS } from './SharedRules';
+import { CROWS, REEDS } from './SharedRules';
 
 // Biome parameter table. Rows are data — adding a biome is a table edit.
 //
@@ -151,7 +151,7 @@ export const FOREST: BiomeParams = {
     },
     REEDS,
   ],
-  creatures: [{ creature: 'crow', density: 0.1, group: [1, 3] }],
+  creatures: [{ ...CROWS, density: 0.1, group: [1, 3] }],
 };
 
 export const MOUNTAIN: BiomeParams = {
@@ -321,5 +321,5 @@ export const MOUNTAIN: BiomeParams = {
       slope: { from: 42, to: 20 },
     },
   ],
-  creatures: [{ creature: 'crow', density: 0.05, group: [1, 2] }],
+  creatures: [{ ...CROWS, density: 0.05, group: [1, 2] }],
 };

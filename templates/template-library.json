@@ -192,7 +192,7 @@
       "type": "asset",
       "preset": "crab",
       "clips": { "idle": "pose" },
-      "clipSpeeds": { "walk": 0.4, "run": 1.1 },
+      "clipSpeeds": { "walk": 0.2, "run": 0.5 },
       "resource": {
         "geometryId": "crab"
       }

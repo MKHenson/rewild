@@ -5,6 +5,7 @@ import {
   SCHOOL_BUDGET,
   getCreatureSpawner,
 } from '../routing/CreatureSpawner';
+import { SIM_RADIUS } from '../creatures/Population';
 
 /** Metres from a creature `goToCreature` puts the player. */
 const VISIT_DISTANCE = 4;
@@ -53,10 +54,12 @@ export function registerCreatureDebugCommands() {
         `in chunk ${report.playerChunk ?? '-'}, heights ` +
         `${report.heightsLoaded ? 'loaded' : 'not loaded'}. ` +
         `${report.live} creatures live or loading, ${report.chunks} chunks ` +
-        `planned, ${report.groups.length} groups. A chunk is planned once its ` +
-        `heights load. A group spawns when its home is within its habitat's ` +
-        `spawnRadius and despawns past its despawnRadius, so idle groups ` +
-        `further than spawnRadius are out of range.`
+        `planned, ${report.groups.length} groups, ${report.emptySlots} empty ` +
+        `slots waiting to refill. A chunk is planned once its heights load ` +
+        `within ${SIM_RADIUS}m. A group's creatures spawn when its home is ` +
+        `within its habitat's spawnRadius and despawn past its despawnRadius; ` +
+        `the group stays, its home moving while within ${SIM_RADIUS}m, until ` +
+        `its last member dies.`
     );
     console.log('Biome weights at the player:', report.biomes);
     if (report.water)
@@ -268,6 +271,60 @@ export function registerCreatureDebugCommands() {
     console.log(
       `goToCreature(${index}) — ${target.id} at ${x.toFixed(1)}, ` +
         `${y.toFixed(1)}, ${z.toFixed(1)}. Look along +Z.`
+    );
+  };
+
+  (window as any).goToGroup = (creature: string, index = 0) => {
+    const spawner = getCreatureSpawner();
+    const player = spawner?.gameData?.player;
+    const population = spawner?.groups;
+    if (!spawner || !player?.capsuleBody || !population) {
+      console.log(
+        'goToGroup(creature, index = 0) — no spawner is mounted. Groups live ' +
+          'only in game, on a level with terrain.'
+      );
+      return;
+    }
+    const p = player.asset.transform.position;
+    const away = (r: { home: { x: number; z: number } }) =>
+      Math.hypot(r.home.x - p.x, r.home.z - p.z);
+    const target = population.records
+      .filter((r) => r.creature === creature)
+      .sort((a, b) => away(a) - away(b))[index];
+    if (!target) {
+      console.log(
+        `goToGroup('${creature}', ${index}) — no group of it is planned. ` +
+          `Chunks plan within ${SIM_RADIUS}m of the player.`
+      );
+      return;
+    }
+
+    const { x, z } = target.home;
+    const ground =
+      spawner.gameData!.renderer.terrainRenderer.sampleHeight(x, z) ?? p.y;
+    player.grounded = false;
+    player.verticalVelocity = 0;
+    player.stopMotion();
+    player.capsuleBody.setTranslation({ x, y: ground + 2, z }, true);
+    console.log(
+      `goToGroup('${creature}', ${index}) — ${target.id}, ${target.alive} ` +
+        `alive, ${Math.round(away(target))}m away, home at ${x.toFixed(1)}, ` +
+        `${z.toFixed(1)}, ${target.home.resting ? 'resting' : 'travelling'}.`
+    );
+  };
+
+  (window as any).refillCreatures = () => {
+    const population = getCreatureSpawner()?.groups;
+    if (!population) {
+      console.log(
+        'refillCreatures() — no spawner is mounted. Groups live only in game.'
+      );
+      return;
+    }
+    population.hurryRefills();
+    console.log(
+      `refillCreatures() — empty slots within ${SIM_RADIUS}m refill at the ` +
+        `next spawn check, out of each creature's spawnRadius.`
     );
   };
 
