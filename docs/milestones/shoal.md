@@ -548,7 +548,7 @@ Each TODO is one GitHub ticket in the Shoal milestone. The order follows the dep
   - Scope: health and damage with a source, shared with the player. Procedural death: belly up, limp, sink or float, despawn. The `stranded` preset rule: flail, pose or clip.
   - Expect: a fish dropped on the shore flails on its side and dies. A stranded crab stays still. A body rolls belly up, sinks or floats, and goes after a time.
 
-- [ ] **11. Threats and sharks**
+- [x] **11. Threats and sharks**
 
   - Scope: the shared threat query. The hunt mode. Attacks as action clips with `hitAt`. The shark. Jellyfish stings. Schools lose members and refill.
   - Expect: a shark circles a school and kills members. A shark can bite the player. A jellyfish stings on contact.
