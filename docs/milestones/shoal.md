@@ -309,7 +309,7 @@ Clip creatures do not roll. A preset's `death.clip` plays once and holds its las
 The player already has health, and low health already dazes the audio.
 
 - **Jellyfish** sting on contact. A small hit, with a short cooldown.
-- **Sharks** bite. A Seek that reaches the player starts an attack: a run, a bite, a turn away, and a circle back.
+- **Sharks** bite. They hunt in runs: swim out to a spot, sweep round to face the prey, charge and bite, then pick a new spot.
 
 ### Attacks
 
@@ -330,7 +330,7 @@ Creature damage lowers the player's health. At zero the player dies and the game
 A small food chain, not a full ecology.
 
 - **Threats.** Every creature can ask "what threats are near me?". The player and predators answer. Prey reacts to both the same way. The query is shared, so lions and gazelles in the land doc use it too.
-- **Hunt.** A new mode for predators. It picks a near school, circles it and makes runs. A run that reaches a member kills it.
+- **Hunt.** A new mode for predators. It picks a near school and makes runs at it from fresh spots around it. A run that reaches a member kills it.
 - **Sharks** hunt sardines and tuna, and may hunt the player.
 - **Orcas** hunt tuna and sharks.
 
@@ -536,7 +536,7 @@ Each TODO is one GitHub ticket in the Shoal milestone. The order follows the dep
   - Scope: the `bed` habitat. Crabs with clips. Jellyfish with a pulse clip and slow drift. Placing both in the editor.
   - Expect: crabs walk the bed of the sea and of a lake. Jellyfish drift and pulse.
 
-- [ ] **9. Spawning round the player, and homes that travel**
+- [x] **9. Spawning round the player, and homes that travel**
 
   - Scope: the population of group records, owned apart from chunks. Chunks plan records from the seed within the sim radius. Actors spawn and despawn as a view of a record. Homes keep moving with no actors, and go anywhere the habitat allows. Dead members stay dead, and a group with none left is removed. Slots refill after a delay, out of the player's spawn radius. A nearest group query for predators. Minnow density tuned for the lake. Console commands to find groups and hurry refills. See Spawning.
   - Expect: fish can be found in any large lake or along any coast within a minute or so of looking. A group of tuna lingers, then sets off and travels as one, and is still there when the player follows it. A group killed off is gone, and its slot refills later while the player is away.

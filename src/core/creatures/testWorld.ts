@@ -2,7 +2,9 @@ import { LocomotionSetName } from 'models';
 import { Vector3 } from 'rewild-common';
 import { WaterQuerySample } from 'rewild-renderer';
 import { CreatureWorld } from './Habitat';
-import { ThreatField, ThreatSample } from './Threats';
+import { DamageSource } from './Health';
+import { Appetite, Prey, PreyField, PreyRange, PreySample } from './Prey';
+import { Threat, ThreatField, ThreatSample } from './Threats';
 import { ICreatureAnimator } from './MovementSystem';
 
 /** A stub world for specs: heights, water depth and shore distance as
@@ -15,6 +17,7 @@ export class TestWorld implements CreatureWorld {
   palette: string[] = ['lake'];
   player: Vector3 | null = null;
   threats: ThreatField | null = null;
+  prey = new PreyField();
 
   sampleHeight(x: number, z: number): number | null {
     return this.height(x, z);
@@ -50,9 +53,12 @@ export class TestWorld implements CreatureWorld {
     y: number,
     z: number,
     reach: number,
-    out: ThreatSample
+    out: ThreatSample,
+    ignore: Threat | null = null,
+    kind: string | null = null
   ): boolean {
-    if (this.threats) return this.threats.nearest(x, y, z, reach, out);
+    if (this.threats)
+      return this.threats.nearest(x, y, z, reach, out, ignore, kind);
     if (!this.player) return false;
     const distance = Math.hypot(
       this.player.x - x,
@@ -65,6 +71,63 @@ export class TestWorld implements CreatureWorld {
     out.z = this.player.z;
     out.distance = distance;
     out.fright = 1;
+    out.threat = null;
+    return true;
+  }
+
+  nearestPrey(
+    x: number,
+    y: number,
+    z: number,
+    appetite: Appetite,
+    reach: number,
+    out: PreySample,
+    range: PreyRange | null = null
+  ): boolean {
+    return this.prey.nearest(x, y, z, appetite, reach, out, range);
+  }
+}
+
+/** Prey for specs: members at points, each killed once its health runs out. */
+export class TestPrey implements Prey {
+  readonly members: Vector3[];
+  readonly health: number[];
+  /** Blows dealt, as their amounts. */
+  readonly blows: number[] = [];
+
+  constructor(readonly kind: string, points: number[][], health = 1) {
+    this.members = points.map(([x, y, z]) => new Vector3(x, y, z));
+    this.health = points.map(() => health);
+  }
+
+  get count(): number {
+    return this.members.length;
+  }
+
+  position(i: number, out: Vector3): boolean {
+    out.copy(this.members[i]);
+    return true;
+  }
+
+  distance(i: number, x: number, y: number, z: number): number {
+    const m = this.members[i];
+    return Math.hypot(m.x - x, m.y - y, m.z - z);
+  }
+
+  centre(out: Vector3): boolean {
+    if (!this.count) return false;
+    out.set(0, 0, 0);
+    for (const m of this.members) out.add(m);
+    out.multiplyScalar(1 / this.count);
+    return true;
+  }
+
+  damage(i: number, amount: number, _source: DamageSource): boolean {
+    this.blows.push(amount);
+    this.health[i] -= amount;
+    if (this.health[i] > 0) return false;
+    this.members.splice(i, 1);
+    this.health.splice(i, 1);
     return true;
   }
 }

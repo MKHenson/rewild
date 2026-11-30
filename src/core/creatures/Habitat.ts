@@ -13,7 +13,8 @@ import {
   LandHabitatSettings,
   WaterHabitatSettings,
 } from './CreaturePresets';
-import { ThreatSample } from './Threats';
+import { Appetite, PreyRange, PreySample } from './Prey';
+import { Threat, ThreatSample } from './Threats';
 
 /** What creatures read the world through. */
 export interface CreatureWorld {
@@ -26,13 +27,26 @@ export interface CreatureWorld {
   /** The player's position into `out`; false when there is no player. */
   playerPosition(out: Vector3): boolean;
   /** The threat that frightens most at (x, y, z) within `reach` metres for
-   *  its fright, into `out`. False when none is that near. */
+   *  its fright, into `out`, other than `ignore` and among those that
+   *  frighten `kind`. False when none is that near. */
   nearestThreat(
     x: number,
     y: number,
     z: number,
     reach: number,
-    out: ThreatSample
+    out: ThreatSample,
+    ignore?: Threat | null,
+    kind?: string | null
+  ): boolean;
+  /** The prey a predator at (x, y, z) wants most, as `PreyField.nearest`. */
+  nearestPrey(
+    x: number,
+    y: number,
+    z: number,
+    appetite: Appetite,
+    reach: number,
+    out: PreySample,
+    range?: PreyRange | null
   ): boolean;
 }
 

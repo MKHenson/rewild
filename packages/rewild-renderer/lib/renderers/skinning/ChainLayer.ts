@@ -13,25 +13,28 @@ export interface ChainShape {
   head?: number;
 }
 
-/** Floats a slot takes: phase, amplitude, curve, weight. */
-const VALUES = 4;
+/** Floats a slot takes: phase, amplitude, curve, weight, rise. */
+const VALUES = 5;
 const TWO_PI = Math.PI * 2;
 
 const _world = new Float32Array(4);
 const _local = new Float32Array(4);
 const _turn = new Float32Array(4);
+const _bend = new Float32Array(4);
+const _done = new Float32Array(4);
 const _a = new Float32Array(4);
 const _b = new Float32Array(4);
 
 /**
- * Bends a bone chain of every instance of one skinned model from side to side
- * about model up, on top of the clips: a wave that travels from the first bone
- * to the last, plus a curve along the whole chain. The first bone is the front.
+ * Bends a bone chain of every instance of one skinned model on top of the
+ * clips: a side to side wave that travels from the first bone to the last,
+ * plus a curve along the whole chain to the side and up or down. The first
+ * bone is the front.
  *
  * Each bone sets the direction of the chain behind it. At a point `s` along
- * the chain, 0 at the first bone and 1 at the last, that direction is
+ * the chain, 0 at the first bone and 1 at the last, that direction turns
  * `amplitude × envelope(s) × sin(2πs / wavelength − phase) − curve × (s − pivot)`
- * radians about model +Y. The envelope is `head` over the stiff front, rising as the
+ * radians about model +Y, after `rise × (s − pivot)` about model +X. The envelope is `head` over the stiff front, rising as the
  * square of the way through the rest to 1 at the last bone. It runs after ClipPlayer.update, on the slots it rewrote,
  * and turns the player's `alwaysPose` on so a slot with no clip still poses.
  */
@@ -107,20 +110,24 @@ export class ChainLayer implements PoseSlotData {
    * Sets a slot's wave: `phase` in radians, `amplitude` in radians at the last
    * bone, and `curve` in radians from the first bone to the last, positive
    * turning the front toward +X and the back away, as a body turning toward
-   * +X. Weight scales all of it, and 0 skips the slot.
+   * +X. `rise` curves it up and down the same way, positive turning the
+   * front up and the back up behind it, as a body pulling up. Weight scales
+   * all of it, and 0 skips the slot.
    */
   set(
     slot: number,
     phase: number,
     amplitude: number,
     curve: number,
-    weight: number
+    weight: number,
+    rise = 0
   ): void {
     const v = slot * VALUES;
     this.values[v] = phase;
     this.values[v + 1] = amplitude;
     this.values[v + 2] = curve;
     this.values[v + 3] = weight;
+    this.values[v + 4] = rise;
   }
 
   /** Writes every slot's bend into the working pose. */
@@ -137,7 +144,8 @@ export class ChainLayer implements PoseSlotData {
         slot * poseSize,
         values[v],
         values[v + 1] * weight,
-        values[v + 2] * weight
+        values[v + 2] * weight,
+        values[v + 4] * weight
       );
     }
   }
@@ -157,20 +165,24 @@ export class ChainLayer implements PoseSlotData {
   }
 
   /**
-   * With D the turn about +Y a bone's chain direction takes, and W its
-   * parent's clip rotation in model space, the bone's local rotation becomes
+   * With D the turn a bone's chain direction takes, and W its parent's clip
+   * rotation in model space, the bone's local rotation becomes
    * W⁻¹ E W × local, where E = D(parent)⁻¹ D(bone).
    */
   private applySlot(
     offset: number,
     phase: number,
     amplitude: number,
-    curve: number
+    curve: number,
+    rise: number
   ): void {
-    const { path, along, envelope } = this;
+    const { path, along, envelope, pivot } = this;
     const { pose } = this.poses;
     const k = TWO_PI / this.wavelength;
-    let done = 0;
+    _done[0] = 0;
+    _done[1] = 0;
+    _done[2] = 0;
+    _done[3] = 1;
 
     _world.set(this.rootRotation);
     for (let i = 0; i < path.length; i++) {
@@ -182,10 +194,15 @@ export class ChainLayer implements PoseSlotData {
 
       const s = along[i];
       if (s >= 0) {
-        const angle =
+        const yaw =
           amplitude * envelope[i] * Math.sin(k * s - phase) -
-          curve * (s - this.pivot);
-        Quaternion.setFromAxisAngleFlat(_turn, 0, 0, 1, 0, angle - done);
+          curve * (s - pivot);
+        Quaternion.setFromAxisAngleFlat(_turn, 0, 0, 1, 0, yaw);
+        Quaternion.setFromAxisAngleFlat(_bend, 0, 1, 0, 0, rise * (s - pivot));
+        Quaternion.multiplyQuaternionsFlat(_bend, 0, _turn, 0, _bend, 0);
+        Quaternion.conjugateFlat(_a, 0, _done, 0);
+        Quaternion.multiplyQuaternionsFlat(_turn, 0, _a, 0, _bend, 0);
+        _done.set(_bend);
         Quaternion.multiplyQuaternionsFlat(_turn, 0, _turn, 0, _world, 0);
         Quaternion.conjugateFlat(_a, 0, _world, 0);
         Quaternion.multiplyQuaternionsFlat(_turn, 0, _a, 0, _turn, 0);
@@ -195,7 +212,6 @@ export class ChainLayer implements PoseSlotData {
         pose[p + 1] = _b[1];
         pose[p + 2] = _b[2];
         pose[p + 3] = _b[3];
-        done = angle;
       }
 
       Quaternion.multiplyQuaternionsFlat(_world, 0, _world, 0, _local, 0);

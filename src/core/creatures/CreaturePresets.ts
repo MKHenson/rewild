@@ -1,6 +1,7 @@
 import { LocomotionSetName } from 'models';
 import { ChainShape, Selector, WaterType } from 'rewild-renderer';
 import { FlockSettings } from './Flocking';
+import { Appetite } from './Prey';
 
 /** How near the player a habitat's creatures spawn. */
 export interface SpawnRangeSettings {
@@ -113,6 +114,9 @@ export interface WanderSettings {
   /** Chance, 0 to 1, each point is one its habitat prefers, such as the water
    *  for a crab that may walk on land. Left out, any point in the habitat. */
   prefer?: number;
+  /** Chance, 0 to 1, each point is at the top of its height range, however
+   *  far below it swims, as a shark that shows its fin. */
+  rise?: number;
 }
 
 export interface SeekSettings {
@@ -125,10 +129,79 @@ export interface SeekSettings {
   /** m/s the player must move at before it notices them, so a still player
    *  can come close. Left out, it notices a still player too. */
   startle?: number;
+  /** Evade only: as one member starts to evade, its group's home moves on
+   *  away from the threat and the rest follow. Left out, true. */
+  spookGroup?: boolean;
 }
 
 /** How a creature travels with its group while their home is on the move. */
 export type ShoalSettings = FlockSettings;
+
+/**
+ * How a predator hunts: it picks prey near it and makes runs at it. Before
+ * each run it moves to a spot `standoff` metres off and sweeps round to face
+ * it, then charges the nearest member, attacking as it comes within reach. A
+ * kill ends the hunt and fills it by its meal. It digests over time, and the
+ * hungrier it is, the likelier it hunts and the further it looks. On land and
+ * in water alike; a swimmer or flier also follows its prey up and down.
+ */
+export interface HuntSettings {
+  /** Kinds it hunts, by template name or 'player', each with its appetite: it
+   *  notices prey of that kind within `radius` × appetite. */
+  prey: Appetite;
+  /** Metres it notices prey of appetite 1 within, all but full. */
+  radius: number;
+  /** Metres it notices prey of appetite 1 within, empty. Left out, `radius`. */
+  starvingRadius?: number;
+  /** Share of a full belly a kill of each kind gives. Kinds left out give
+   *  nothing. */
+  meals: Record<string, number>;
+  /** Seconds it takes to go from full to empty. */
+  digest: number;
+  /** Chance a second, empty, that it starts a hunt once rested, with prey in
+   *  reach. It scales with hunger, so a full one never hunts. */
+  eagerness: number;
+  /** Metres from its prey past which it gives up. Larger than `radius`. */
+  release: number;
+  /** Metres from the prey's middle it moves out to before each run. */
+  standoff: number;
+  /** m/s it moves at between runs. */
+  speed: number;
+  /** Seconds a run lasts at most. */
+  runTime: number;
+  /** Runs one hunt makes at most. */
+  runs: number;
+  /** Seconds after a hunt before it looks again, picked at random in this range. */
+  rest: [number, number];
+  /** Locomotion set used during runs. */
+  locomotion?: LocomotionSetName;
+  /** Metres within which a member that starts a hunt calls the rest of its
+   *  group to join it. Each comes by a chance of its own hunger, and the pack
+   *  spreads round the prey. Left out, it hunts alone. */
+  pack?: number;
+}
+
+/** A blow a creature deals by playing an action clip, such as a bite. */
+export interface AttackSettings {
+  /** The action it plays. */
+  meaning: string;
+  /** Metres from its pivot to its target's body within which the blow lands. */
+  reach: number;
+  damage: number;
+  /** Seconds into the action the blow lands, if its target is still in reach. */
+  hitAt: number;
+  /** Seconds after one attack before the next may start. */
+  cooldown: number;
+}
+
+/** Hurts the player on touch, as a jellyfish does. */
+export interface StingSettings {
+  /** Metres from its pivot to the player's body within which it stings. */
+  reach: number;
+  damage: number;
+  /** Seconds between stings. */
+  cooldown: number;
+}
 
 export interface MovementSettings {
   /** m/s. */
@@ -155,6 +228,8 @@ export interface MovementSettings {
     evade?: SeekSettings;
     seek?: SeekSettings;
     shoal?: ShoalSettings;
+    /** Needs the preset's `attack`. */
+    hunt?: HuntSettings;
   };
 }
 
@@ -266,6 +341,12 @@ export interface CreaturePreset {
   stranded?: StrandedSettings;
   /** Left out, a body sinks and lasts DEFAULT_DESPAWN seconds. */
   death?: DeathSettings;
+  /** How far other creatures fear it from, as a share of their own fear of
+   *  the player. Left out, they do not fear it. */
+  fright?: number;
+  /** The blow its hunt deals. */
+  attack?: AttackSettings;
+  sting?: StingSettings;
 }
 
 export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
@@ -315,16 +396,16 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
     },
     movement: {
       walkSpeed: 1.6,
-      runSpeed: 3.2,
-      turnRate: 1.2,
-      acceleration: 1.5,
+      runSpeed: 6,
+      turnRate: 1.6,
+      acceleration: 4,
       cruiseSpeed: 1,
       glide: 1.5,
       climbSpeed: 0.6,
       pitch: 0.4,
       modes: {
         wander: { radius: 15, wait: [0, 0], actions: [] },
-        evade: { radius: 3, release: 7, startle: 0.5 },
+        evade: { radius: 3, release: 7, startle: 0.5, spookGroup: false },
         shoal: {
           cruiseSpeed: 1.2,
           neighbourRadius: 6,
@@ -334,6 +415,21 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           cohesion: 0.8,
           home: 0.6,
           homeRadius: 8,
+        },
+        hunt: {
+          prey: { 'sardine-school': 1 },
+          radius: 12,
+          starvingRadius: 35,
+          meals: { 'sardine-school': 0.15 },
+          digest: 600,
+          eagerness: 0.1,
+          release: 25,
+          standoff: 6,
+          speed: 2.6,
+          runTime: 3,
+          runs: 3,
+          rest: [10, 25],
+          pack: 15,
         },
       },
     },
@@ -349,6 +445,14 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
     health: 60,
     stranded: { act: 'flail', damage: 2 },
     death: { drift: 'sink', despawn: 90 },
+    fright: 1,
+    attack: {
+      meaning: 'bite',
+      reach: 0.8,
+      damage: 10,
+      hitAt: 0.15,
+      cooldown: 1.5,
+    },
   },
   trout: {
     driver: 'swim',
@@ -367,9 +471,9 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
     },
     movement: {
       walkSpeed: 0.4,
-      runSpeed: 2.5,
+      runSpeed: 4.5,
       turnRate: 6,
-      acceleration: 3,
+      acceleration: 6,
       glide: 0.8,
       climbSpeed: 0.3,
       pitch: 0.35,
@@ -380,7 +484,21 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           actions: [],
           hold: { drift: 0.6, every: [1.5, 4], speed: 0.15 },
         },
-        evade: { radius: 3, release: 6, startle: 0.5 },
+        evade: { radius: 3, release: 6, startle: 0.5, spookGroup: false },
+        hunt: {
+          prey: { 'minnow-school': 1 },
+          radius: 6,
+          starvingRadius: 15,
+          meals: { 'minnow-school': 0.2 },
+          digest: 600,
+          eagerness: 0.1,
+          release: 15,
+          standoff: 3,
+          speed: 1.2,
+          runTime: 4,
+          runs: 2,
+          rest: [15, 40],
+        },
       },
     },
     habitat: [
@@ -397,6 +515,14 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
     health: 30,
     stranded: { act: 'flail', damage: 1.5 },
     death: { drift: 'float', despawn: 90 },
+    fright: 1,
+    attack: {
+      meaning: 'bite',
+      reach: 0.35,
+      damage: 10,
+      hitAt: 0.1,
+      cooldown: 1.5,
+    },
   },
   crab: {
     driver: 'clips',
@@ -414,7 +540,7 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
             { meaning: null, weight: 2 },
           ],
         },
-        evade: { radius: 2.0, release: 6, startle: 0.5 },
+        evade: { radius: 2.0, release: 6, startle: 0.5, spookGroup: false },
       },
     },
     habitat: [
@@ -462,6 +588,77 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
     health: 10,
     stranded: { act: 'pose', damage: 2 },
     death: { drift: 'stay', despawn: 60 },
+    sting: { reach: 0.6, damage: 8, cooldown: 2 },
+  },
+  'great-white-shark': {
+    driver: 'swim',
+    swim: {
+      stiff: 0.2,
+      wavelength: 1,
+      head: 0.15,
+      amplitude: 0.4,
+      stride: 2.5,
+      hoverBeat: 0.5,
+      maxBeat: 3.5,
+      turnCurve: 0.8,
+    },
+    movement: {
+      walkSpeed: 1.2,
+      runSpeed: 15,
+      turnRate: 2,
+      acceleration: 8,
+      cruiseSpeed: 0.8,
+      glide: 2,
+      climbSpeed: 3,
+      pitch: 0.5,
+      modes: {
+        wander: {
+          radius: 25,
+          wait: [0, 0],
+          actions: [],
+          circle: true,
+          rise: 0.4,
+        },
+        hunt: {
+          prey: { 'sardine-school': 1, tuna: 1, player: 0.6 },
+          radius: 25,
+          starvingRadius: 100,
+          meals: { tuna: 1 / 3, 'sardine-school': 0.05, player: 0.5 },
+          digest: 900,
+          eagerness: 0.2,
+          release: 40,
+          standoff: 15,
+          speed: 7,
+          runTime: 4,
+          runs: 4,
+          rest: [10, 20],
+          locomotion: 'flee',
+        },
+      },
+    },
+    habitat: [
+      {
+        type: 'water',
+        bedMargin: 1.2,
+        surfaceMargin: 1.2,
+        swim: { from: 'surface', band: [1.2, 12] },
+        depth: { from: 4, to: 6 },
+        waterTypes: ['ocean'],
+        spawnRadius: 150,
+        despawnRadius: 180,
+      },
+    ],
+    health: 150,
+    stranded: { act: 'flail', damage: 5 },
+    death: { drift: 'sink', despawn: 120 },
+    fright: 2.5,
+    attack: {
+      meaning: 'bite',
+      reach: 2,
+      damage: 30,
+      hitAt: 0.42,
+      cooldown: 3,
+    },
   },
   crow: {
     driver: 'clips',

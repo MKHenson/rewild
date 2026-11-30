@@ -125,15 +125,17 @@ export class SkinnedInstance {
   /**
    * Bends the chain over the clips. `phase` and `amplitude` in radians;
    * `curve` in radians from the first bone to the last, positive turning
-   * the front toward +X. Weight 0 skips it.
+   * the front toward +X; `rise` the same up and down, positive turning the
+   * front up. Weight 0 skips it.
    */
   setChainWave(
     phase: number,
     amplitude: number,
     curve: number,
-    weight: number
+    weight: number,
+    rise = 0
   ): void {
-    this.model.chain.set(this.slot, phase, amplitude, curve, weight);
+    this.model.chain.set(this.slot, phase, amplitude, curve, weight, rise);
   }
 
   /** Names the bones look-at turns, parent first. One chain per model. */

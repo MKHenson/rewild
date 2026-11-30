@@ -5,6 +5,7 @@ import { BehaviourState } from 'rewild-routing';
 import { MovementSettings } from './CreaturePresets';
 import type { CreatureGroup } from './CreatureGroup';
 import { CreatureWorld, Habitat, HeightRange } from './Habitat';
+import { Threat } from './Threats';
 
 /** The parts of the animation controller movement modes use. */
 export interface ICreatureAnimator {
@@ -102,6 +103,11 @@ export class MovementSystem {
   dt = 0;
   /** The group it spawned with, if any. */
   group: CreatureGroup | null = null;
+  /** How others see it as a threat, so it does not fear itself. */
+  threat: Threat | null = null;
+  /** Its template name, so it fears only the threats that hunt its kind. Null
+   *  fears every threat. */
+  kind: string | null = null;
 
   readonly settings: MovementSettings;
   readonly habitat: Habitat;
@@ -114,6 +120,7 @@ export class MovementSystem {
   private goalX = 0;
   private goalZ = 0;
   private goalSpeed = 0;
+  private goalBrake = true;
   private detourSign = 1;
   /** Set each step: it is outside its habitat, so steps check `canPass`. */
   private outside = false;
@@ -181,7 +188,9 @@ export class MovementSystem {
     );
   }
 
-  steerTo(x: number, z: number, speed: number): void {
+  /** Heads for (x, z) at `speed`. With `brake` false it does not slow to stop
+   *  there, as a predator lunging through its prey. */
+  steerTo(x: number, z: number, speed: number, brake = true): void {
     if (x !== this.goalX || z !== this.goalZ) {
       this.arrived = false;
       this.blocked = false;
@@ -189,6 +198,15 @@ export class MovementSystem {
     this.goalX = x;
     this.goalZ = z;
     this.goalSpeed = speed;
+    this.goalBrake = brake;
+  }
+
+  /** Aims its height at world `y`, as far as its height range allows. */
+  aimAt(y: number): void {
+    if (!this.habitat.heightRange?.(this.x, this.z, _range)) return;
+    const span = _range.max - _range.min;
+    this.goalLevel =
+      span > 0 ? Math.max(0, Math.min(1, (y - _range.min) / span)) : 0.5;
   }
 
   /** Makes it flee from a point for `seconds`, if it has a mode that flees. */
@@ -213,6 +231,7 @@ export class MovementSystem {
     this.goalX = this.x;
     this.goalZ = this.z;
     this.goalSpeed = 0;
+    this.goalBrake = true;
     this.arrived = true;
   }
 
@@ -324,8 +343,12 @@ export class MovementSystem {
       const stopping = glide
         ? distance / glide
         : Math.sqrt(2 * settings.acceleration * distance);
-      target = Math.min(this.goalSpeed * Math.max(0, facing), stopping);
-    } else if (this.goalSpeed > 0) this.arrived = true;
+      target = this.goalSpeed * Math.max(0, facing);
+      if (this.goalBrake) target = Math.min(target, stopping);
+    } else if (this.goalSpeed > 0) {
+      this.arrived = true;
+      if (!this.goalBrake) target = this.goalSpeed;
+    }
     target = Math.max(target, cruise);
 
     if (this.speed < target)

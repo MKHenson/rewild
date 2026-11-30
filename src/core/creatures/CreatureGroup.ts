@@ -1,4 +1,5 @@
 import type { MovementSystem } from './MovementSystem';
+import type { PackHunt } from './modes/Hunt';
 
 /** Creatures that spawned together and share a home. */
 export class CreatureGroup {
@@ -9,6 +10,8 @@ export class CreatureGroup {
   speed = 0;
   /** Where in their height range the group swims, 0 lowest to 1 highest. */
   level = 0.5;
+  /** The hunt members share, while one is on. */
+  pack: PackHunt | null = null;
 
   /** Whether the home is on the move, so members travel as one. */
   get moving(): boolean {
@@ -28,6 +31,7 @@ export class CreatureGroup {
 
   /** Lets every member go. */
   clear(): void {
+    this.pack = null;
     for (let i = 0; i < this.members.length; i++)
       if (this.members[i].group === this) this.members[i].group = null;
     this.members.length = 0;

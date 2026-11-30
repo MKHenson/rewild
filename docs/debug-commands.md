@@ -460,6 +460,7 @@ refillCreatures(); // slots whose group died refill at the next spawn check inst
 showSeaBiomes(); // the water at the player and the sea biome weights over it
 showCreaturesNear(); // placed and spawned creatures within 30m: water depth, mode, habitat, stranded, health, dead
 showCreatureSpawns(100); // more groups
+showCreatureSpawns(20, 'great-white-shark'); // only great white groups and live great whites
 goToCreature(); // moves the player 4m from the nearest live creature, facing it along +Z
 goToCreature(3); // the fourth nearest
 goToCreature(0, 'lioness'); // the nearest of one creature template
@@ -477,6 +478,29 @@ hurtCreature(5, 2); // 5 damage to the third nearest
 killCreature(); // a fish rolls belly up and goes limp; any body sinks, floats or stays by preset; it despawns after its death.despawn seconds or past 80m
 strandCreature(); // drops it 2m in front of you; on dry ground a fish flails on its side and dies, a crab walks back to the water
 ```
+
+Predators, registered in the same file:
+
+```js
+showHunts(); // live predators, nearest first: hunt phase, the prey it hunts, kills, pack size, fullness, seconds left of the phase
+startHunt(); // the nearest predator ends its rest and hunts what it wants most within reach, whatever its hunger, the player included
+startHunt(1); // the second nearest
+setFullness(0); // the nearest predator is empty: it hunts soonest and looks furthest
+setFullness(1, 1); // the second nearest is full and does not hunt
+goToCreature(0, 'great-white-shark'); // swim near a shark to watch it hunt, or be hunted
+```
+
+A predator rests, then hunts in runs. Before each run it moves fast to a spot `standoff` metres from
+its prey on its own side (phase `place`), sweeps round to face it (`turn`), and charges the nearest
+member, biting as it comes in reach (`run`). A bite, passing its target or running out of time
+starts the next run. A kill, its last run or losing the prey starts a rest. It digests from full to
+empty over `digest` seconds, and a kill fills it by its kind's `meals` share: three tuna fill a
+great white. Past its rest, each look for prey starts a hunt by a chance that grows with its hunger,
+and it looks from `radius` out to `starvingRadius` as it empties. A predator with `pack` set, as tuna,
+calls the members of its group within that many metres as it starts a hunt; each joins by a chance
+of its own hunger, and the pack runs from sides spread round the prey. A stray hunts alone. Its `prey` appetite scales how far it notices each kind: the
+shark notices the player at 0.6 of its radius. A school it bites loses that member, and grows back
+slowly while the player is past its despawn radius.
 
 The live creature table gives each creature's position against the ground under it, whether it is
 visible and its movement mode. A land creature's `y` should match `ground`. The group table gives

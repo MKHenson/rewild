@@ -19,6 +19,14 @@ export interface SchoolSteering extends FlockSettings {
   threatRadius: number;
   /** Seconds of travel ahead checked for leaving the habitat. */
   lookAhead: number;
+  /** Pull toward the middle of the school, growing with distance, on the
+   *  same scale as `home`. Draws parts that split off back together. Left
+   *  out, 0. */
+  regroup?: number;
+  /** As the school starts to evade, its home moves on clear of the threat and
+   *  the whole school follows. Off, members dodge alone and the home pulls
+   *  them back together. Left out, true. */
+  spookGroup?: boolean;
 }
 
 /** A school fish's settings: drawn by the shader swim, with no skeleton. */
@@ -56,20 +64,22 @@ export const SCHOOL_FISH_PRESETS: Record<string, SchoolFishPreset> = {
     fin: { amplitude: 0.35, rate: 2 },
     steering: {
       cruiseSpeed: 1.4,
-      fleeSpeed: 3.2,
+      fleeSpeed: 2.4,
       acceleration: 3,
       pitch: 0.35,
       neighbourRadius: 2,
-      spacing: 0.7,
+      spacing: 0.5,
       separation: 2.5,
       alignment: 2.5,
       cohesion: 0.5,
-      home: 0.6,
+      home: 0.5,
       habitat: 3,
       threat: 5,
       homeRadius: 16,
       threatRadius: 4,
       lookAhead: 1.5,
+      spookGroup: false,
+      regroup: 1,
     },
     habitat: {
       type: 'water',
@@ -113,6 +123,8 @@ export const SCHOOL_FISH_PRESETS: Record<string, SchoolFishPreset> = {
       homeRadius: 10,
       threatRadius: 4,
       lookAhead: 1.5,
+      spookGroup: false,
+      regroup: 1,
     },
     habitat: {
       type: 'water',

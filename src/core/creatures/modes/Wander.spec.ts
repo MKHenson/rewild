@@ -362,4 +362,37 @@ describe('Wander in deep water', () => {
       expect(Math.abs(aim - system.y)).toBeLessThanOrEqual(5.01);
     }
   });
+
+  it('rises to the top of its range by its rise chance, from any depth', () => {
+    const world = new TestWorld();
+    world.height = () => -50;
+    world.depth = () => 50;
+    const habitat = new WaterHabitat(
+      { type: 'water', bedMargin: 0.5, surfaceMargin: 0.5 },
+      world
+    );
+    const wander = new Wander({
+      radius: 5,
+      wait: [0, 0],
+      actions: [],
+      rise: 0.3,
+    });
+    const system = new MovementSystem(
+      { ...SETTINGS, climbSpeed: 1 },
+      habitat,
+      world,
+      [wander],
+      null,
+      rolls(0.99)
+    );
+    system.place(0, -25, 0, 0);
+    let risen = 0;
+    for (let i = 0; i < 20; i++) {
+      wander.phase = 'pick';
+      system.update(0.05);
+      if (wander.targetLevel === 1) risen++;
+    }
+    expect(risen).toBeGreaterThan(0);
+    expect(risen).toBeLessThan(20);
+  });
 });

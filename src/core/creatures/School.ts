@@ -73,6 +73,9 @@ export class School {
   state: SchoolState = 'waiting';
   /** Members that felt a threat this steering step. */
   threatened = 0;
+  /** Its template name, so it fears only the threats that hunt its kind. Null
+   *  fears every threat. */
+  kind: string | null = null;
   /** It was past STEER_LOD_DISTANCE from the player in the last update. */
   far = false;
   /** It moved as one point in the last update. */
@@ -210,7 +213,7 @@ export class School {
       const calm = this.state !== 'evade';
       this.buildGrid();
       this.steer();
-      if (calm && this.state === 'evade')
+      if (calm && this.state === 'evade' && this.steering.spookGroup !== false)
         home.disturb(
           this.fledX,
           this.fledZ,
@@ -230,6 +233,27 @@ export class School {
       this.pz[i] += offsetZ;
     }
     this.offsetX = this.offsetY = this.offsetZ = 0;
+  }
+
+  /** Takes member `i` out of the school. The last member takes its index. */
+  kill(i: number): void {
+    if (i < 0 || i >= this.count) return;
+    const last = --this.count;
+    if (i === last) return;
+    this.px[i] = this.px[last];
+    this.py[i] = this.py[last];
+    this.pz[i] = this.pz[last];
+    this.vx[i] = this.vx[last];
+    this.vy[i] = this.vy[last];
+    this.vz[i] = this.vz[last];
+    this.heading[i] = this.heading[last];
+    this.pitch[i] = this.pitch[last];
+    this.ax[i] = this.ax[last];
+    this.ay[i] = this.ay[last];
+    this.az[i] = this.az[last];
+    this.fear[i] = this.fear[last];
+    this.lastHeading[i] = this.lastHeading[last];
+    this.gaits.move(last, i);
   }
 
   /** Spawns the members around the home. False while the water is not loaded. */
@@ -336,6 +360,19 @@ export class School {
     const limit = steering.acceleration * MAX_PULL;
     this.threatened = 0;
 
+    let meanX = 0;
+    let meanY = 0;
+    let meanZ = 0;
+    for (let i = 0; i < count; i++) {
+      meanX += px[i];
+      meanY += py[i];
+      meanZ += pz[i];
+    }
+    meanX /= count || 1;
+    meanY /= count || 1;
+    meanZ /= count || 1;
+    const regroup = (steering.regroup ?? 0) / steering.homeRadius;
+
     for (let i = 0; i < count; i++) {
       const x = px[i];
       const y = py[i];
@@ -380,6 +417,9 @@ export class School {
       const hy = this.homeY - y;
       const hz = this.home.z - z;
       pull.home(hx, hy, hz);
+      pull.x += (meanX - x) * regroup;
+      pull.y += (meanY - y) * regroup;
+      pull.z += (meanZ - z) * regroup;
       const homeDistance = Math.hypot(hx, hz);
       let fx = pull.x;
       let fy = pull.y;
@@ -549,7 +589,9 @@ export class School {
       y,
       z,
       this.steering.threatRadius + cell * HALF_DIAGONAL,
-      sample
+      sample,
+      null,
+      this.kind
     );
     this.threatFound[c] = found ? 1 : 0;
     if (found) {

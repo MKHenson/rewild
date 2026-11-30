@@ -4,6 +4,7 @@ import { Renderer, SWIM_STRIDE, SwimBatch, Transform } from 'rewild-renderer';
 import { StateMachine } from 'rewild-routing';
 import { createHabitat } from '../creatures/Habitat';
 import { HerdHome } from '../creatures/HerdHome';
+import { Prey, gamePrey } from '../creatures/Prey';
 import { School } from '../creatures/School';
 import { SchoolFishPreset } from '../creatures/SchoolFishPresets';
 import { Asset3D } from './Asset3D';
@@ -40,10 +41,12 @@ export function takeSchoolSteerTime(): number {
  * spawns its members round where it stands and steers them as a `School`. In
  * the editor its members hold in place and wave, so it can be seen.
  */
-export class SchoolAsset extends Asset3D {
+export class SchoolAsset extends Asset3D implements Prey {
   /** Every school mounted in game and not yet disposed. */
   static readonly live = new Set<SchoolAsset>();
   school: School | null = null;
+  /** Its template's name, which predators hunt it by. */
+  kind = '';
   /** The home it swims round. Null makes one where it stands, drifting as
    *  its preset says. */
   home: HerdHome | null = null;
@@ -134,7 +137,48 @@ export class SchoolAsset extends Asset3D {
         this.spread
       );
     }
+    this.kind = this.data?.templateId ?? this.presetName;
+    if (this.school) this.school.kind = this.kind;
     SchoolAsset.live.add(this);
+    gamePrey.add(this);
+  }
+
+  get count(): number {
+    return this.school?.count ?? 0;
+  }
+
+  position(i: number, out: Vector3): boolean {
+    const { school } = this;
+    if (!school || i >= school.count) return false;
+    out.set(
+      school.px[i] + school.offsetX,
+      school.py[i] + school.offsetY,
+      school.pz[i] + school.offsetZ
+    );
+    return true;
+  }
+
+  distance(i: number, x: number, y: number, z: number): number {
+    const school = this.school!;
+    return Math.hypot(
+      school.px[i] + school.offsetX - x,
+      school.py[i] + school.offsetY - y,
+      school.pz[i] + school.offsetZ - z
+    );
+  }
+
+  centre(out: Vector3): boolean {
+    const { school } = this;
+    if (!school || school.count === 0) return false;
+    out.set(school.home.x, school.homeY, school.home.z);
+    return true;
+  }
+
+  /** Any blow kills a member. */
+  damage(i: number): boolean {
+    if (!this.school || i >= this.school.count) return false;
+    this.school.kill(i);
+    return true;
   }
 
   /** Members the batch draws. */
@@ -194,6 +238,7 @@ export class SchoolAsset extends Asset3D {
   dispose(): void {
     this.disposed = true;
     SchoolAsset.live.delete(this);
+    gamePrey.remove(this);
     cancelAnimationFrame(this.holdFrame);
     this.batch?.dispose();
     this.batch = null;

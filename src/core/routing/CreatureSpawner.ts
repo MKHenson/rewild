@@ -91,6 +91,7 @@ export interface SpawnGroupReport {
 /** One live creature, as `describe` reports it. */
 export interface SpawnedCreatureReport {
   id: string;
+  name: string;
   x: number;
   y: number;
   z: number;
@@ -385,6 +386,7 @@ export class CreatureSpawner extends Container implements PopulationSite {
       const { position } = creature.transform;
       report.creatures.push({
         id: creature.id,
+        name: creature.name,
         x: Math.round(position.x * 10) / 10,
         y: Math.round(position.y * 10) / 10,
         z: Math.round(position.z * 10) / 10,
@@ -593,13 +595,17 @@ export class CreatureSpawner extends Container implements PopulationSite {
     }
   }
 
-  /** Removes bodies that are gone, and their members from the group. The
-   *  group keeps their place in the budget until it despawns. */
+  /** Removes bodies that are gone, and their members from the group, and
+   *  hands each school's members alive to its group. A group with none left
+   *  despawns. Members keep their place in the budget until it does. */
   private removeGone(): void {
     const { live, population } = this;
     for (let i = live.length - 1; i >= 0; i--) {
       const group = live[i];
       const { creatures, record } = group;
+      const members = group.school?.school;
+      if (population && members && members.state !== 'waiting')
+        population.setSize(record, members.count);
       for (let c = creatures.length - 1; c >= 0; c--) {
         const creature = creatures[c];
         if (!creature.vitals?.gone) continue;
@@ -626,7 +632,8 @@ export class CreatureSpawner extends Container implements PopulationSite {
   }
 
   /** Steps the home and hands it to the members. As a member starts to
-   *  evade, the home moves on away from what spooked it. */
+   *  evade, the home moves on away from what spooked it, unless its evade
+   *  settings say not to. */
   private moveHome(
     home: HerdHome,
     group: SpawnGroup | PlacedGroup,
@@ -636,8 +643,12 @@ export class CreatureSpawner extends Container implements PopulationSite {
     const { creatures, flock } = group;
     let spooked: Creature | null = null;
     for (let c = 0; c < creatures.length; c++) {
-      if (creatures[c].movement?.activeMode === 'evade') {
-        spooked = creatures[c];
+      const creature = creatures[c];
+      if (
+        creature.movement?.activeMode === 'evade' &&
+        creature.preset.movement.modes.evade?.spookGroup !== false
+      ) {
+        spooked = creature;
         break;
       }
     }

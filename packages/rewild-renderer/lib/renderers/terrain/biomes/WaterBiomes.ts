@@ -13,8 +13,8 @@ import type {
 export const TUNA: BiomeCreatures = {
   creature: 'tuna',
   density: 1,
-  group: [8, 16],
-  spread: 10,
+  group: [8, 20],
+  spread: 5,
   drift: 1,
   settle: [20, 60],
   travel: [30, 90],
@@ -35,9 +35,9 @@ export const TROUT: BiomeCreatures = {
 // Sardines in schools, from the reef out to open water.
 export const SARDINES: BiomeCreatures = {
   creature: 'sardine-school',
-  density: 5,
-  school: [100, 250],
-  spread: 8,
+  density: 3,
+  school: [50, 150],
+  spread: 5,
 };
 
 // Minnows in small schools in the lake shallows.
@@ -63,6 +63,17 @@ export const JELLYFISH: BiomeCreatures = {
   group: [1, 50],
   spread: 10,
   drift: 0.2,
+};
+
+// Lone great whites on the reef and in open water, rare and roaming.
+export const GREAT_WHITES: BiomeCreatures = {
+  creature: 'great-white-shark',
+  density: 0.15,
+  group: [1, 1],
+  spread: 1,
+  drift: 0.8,
+  settle: [10, 20],
+  travel: [60, 120],
 };
 
 // Depth bands of the ocean, each handing over to the next across a few metres.
@@ -234,7 +245,7 @@ export function kelpForest(sand: string, rock: string): SeaBiomeParams {
     name: 'kelp-forest',
     layers: rockySand(sand, rock, 0.55),
     scatter: [...KELP, BED_PEBBLES],
-    creatures: [SARDINES],
+    creatures: [SARDINES, GREAT_WHITES],
   };
 }
 
@@ -253,7 +264,7 @@ export function coralReef(sand: string, rock: string): SeaBiomeParams {
         noise: { scale: 50, seedSalt: 179, band: { from: 0.8, to: 0.9 } },
       },
     ],
-    creatures: [SARDINES],
+    creatures: [SARDINES, GREAT_WHITES],
   };
 }
 
@@ -262,7 +273,7 @@ export function sandFlats(sand: string): SeaBiomeParams {
     name: 'sand-flats',
     layers: [{ material: sand }],
     scatter: [{ ...BED_PEBBLES, density: 0.05 }],
-    creatures: [TUNA, SARDINES, JELLYFISH],
+    creatures: [TUNA, SARDINES, JELLYFISH, GREAT_WHITES],
   };
 }
 
@@ -270,7 +281,7 @@ export function openOcean(bed: string): SeaBiomeParams {
   return {
     name: 'open-ocean',
     layers: [{ material: bed }],
-    creatures: [TUNA, SARDINES, JELLYFISH],
+    creatures: [TUNA, SARDINES, JELLYFISH, GREAT_WHITES],
   };
 }
 

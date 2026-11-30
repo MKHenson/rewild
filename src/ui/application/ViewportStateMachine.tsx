@@ -3,6 +3,7 @@ import { Renderer, loadActivity } from 'rewild-renderer';
 import { Player } from 'src/core/routing/Player';
 import { GameManager } from 'src/core/GameManager';
 import { GameLoadError } from './GameLoadError';
+import { LocationPanel } from './common/LocationPanel';
 import { loadingLabel } from '../utils/loadingLabel';
 import { getUiTheme, setUiTheme } from '../utils/uiTheme';
 
@@ -29,8 +30,35 @@ export class ViewportStateMachine extends Component<Props> {
     // Covers physics init, renderer setup and the initial level load.
     const [loading, setLoading] = this.useState(true);
 
+    let location: LocationPanel | null = null;
+    // Where the player is, shown while god mode is on.
+    const syncLocation = () => {
+      const on = this.player.godMode;
+      if (on === !!location?.parentElement) return;
+      if (!on) {
+        location!.remove();
+        return;
+      }
+      location ??= (
+        <LocationPanel
+          renderer={this.gameManager.renderer}
+          position={(out) => {
+            const asset = this.player.asset;
+            if (asset) out.copy(asset.transform.position);
+            else
+              this.gameManager.renderer.camera.camera.transform.getWorldPosition(
+                out
+              );
+          }}
+        />
+      ) as LocationPanel;
+      location.classList.add('location');
+      toReturn.appendChild(location);
+    };
+
     const onFrame = () => {
       this.gameManager.onUpdate();
+      syncLocation();
 
       if (!this.gameManager.renderer.disposed)
         window.requestAnimationFrame(onFrame);
@@ -114,5 +142,12 @@ const StyledInGame = cssStylesheet(css`
     width: 100%;
     height: 100%;
     position: relative;
+  }
+
+  .location {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 5;
   }
 `);

@@ -16,7 +16,7 @@ function seeded(seed = 1) {
   };
 }
 
-function setup(size = 60, drift = 0) {
+function setup(size = 60, drift = 0, steering = SARDINE.steering) {
   const world = new TestWorld();
   world.palette = ['ocean'];
   world.height = () => -8;
@@ -26,7 +26,7 @@ function setup(size = 60, drift = 0) {
   const random = seeded();
   const home = new HerdHome(0, 0, 0, drift, habitat, random);
   const school = new School(
-    SARDINE.steering,
+    steering,
     SARDINE.swim,
     0.2,
     habitat,
@@ -235,7 +235,10 @@ describe('School', () => {
   });
 
   it('moves its home on, away from the threat, as it takes fright', () => {
-    const { world, school, home } = setup(60, 0.5);
+    const { world, school, home } = setup(60, 0.5, {
+      ...SARDINE.steering,
+      spookGroup: true,
+    });
     home.cycle = { settle: [100, 100], travel: [20, 20] };
     home.resting = true;
     home.timer = 100;
@@ -252,6 +255,63 @@ describe('School', () => {
     expect(along).toBeGreaterThan(0.9);
   });
 
+  it('draws a school split in two back together as its home travels', () => {
+    const { world, school, home } = setup(60, SARDINE.drift);
+    home.cycle = { settle: [0, 0], travel: [1000, 1000] };
+    home.resting = false;
+    home.timer = 1000;
+    world.player = new Vector3(0, -5, 0);
+    const spread = () => {
+      let mx = 0;
+      let mz = 0;
+      for (let i = 0; i < school.count; i++) {
+        mx += school.px[i];
+        mz += school.pz[i];
+      }
+      mx /= school.count;
+      mz /= school.count;
+      let far = 0;
+      for (let i = 0; i < school.count; i++)
+        if (Math.hypot(school.px[i] - mx, school.pz[i] - mz) > 4) far++;
+      return far;
+    };
+    const follow = (seconds: number) => {
+      for (let t = 0; t < seconds; t += 1 / 30) {
+        world.player!.set(home.x + 15, -5, home.z);
+        school.update(1 / 30);
+      }
+    };
+    follow(3);
+    const ax = Math.cos(home.heading);
+    const az = -Math.sin(home.heading);
+    for (let i = 0; i < school.count; i++) {
+      const side = i % 2 ? 4 : -4;
+      school.px[i] += ax * side;
+      school.pz[i] += az * side;
+    }
+    let worst = 0;
+    for (let k = 0; k < 6; k++) {
+      follow(2.5);
+      worst = Math.max(worst, spread());
+    }
+    expect(worst).toBeLessThan(3);
+  });
+
+  it('keeps its home as members dodge, without spookGroup', () => {
+    const { world, school, home } = setup(60, 0.5);
+    home.cycle = { settle: [100, 100], travel: [20, 20] };
+    home.resting = true;
+    home.timer = 100;
+    run(school, 1);
+    const { x, z } = home;
+    world.player = new Vector3(school.px[0] - 1, school.py[0], school.pz[0]);
+    run(school, 0.5);
+    expect(school.state).toBe('evade');
+    expect(home.resting).toBe(true);
+    expect(home.x).toBe(x);
+    expect(home.z).toBe(z);
+  });
+
   it('brings a member stranded on dry ground back toward home', () => {
     const { school } = setup(10);
     run(school, 1);
@@ -265,6 +325,31 @@ describe('School', () => {
     const { world, school } = setup();
     world.depth = () => 0;
     school.update(1 / 30);
+    expect(school.count).toBe(0);
+    expect(() => run(school, 1)).not.toThrow();
+  });
+
+  it('loses a killed member, the last taking its place, and keeps steering', () => {
+    const { school } = setup(10);
+    run(school, 1);
+    const x = school.px[9];
+    const phase = school.gaits.phase[9];
+    school.kill(3);
+    expect(school.count).toBe(9);
+    expect(school.px[3]).toBe(x);
+    expect(school.gaits.phase[3]).toBe(phase);
+    school.kill(8);
+    expect(school.count).toBe(8);
+    school.kill(20);
+    expect(school.count).toBe(8);
+    expect(() => run(school, 1)).not.toThrow();
+  });
+
+  it('stops when its last member is killed', () => {
+    const { school } = setup(2);
+    run(school, 0.1);
+    school.kill(0);
+    school.kill(0);
     expect(school.count).toBe(0);
     expect(() => run(school, 1)).not.toThrow();
   });

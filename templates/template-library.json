@@ -206,6 +206,34 @@
       }
     },
     {
+      "name": "great-white-shark",
+      "type": "asset",
+      "preset": "great-white-shark",
+      "clips": { "idle": "swim", "walk": "swim" },
+      "locomotion": {
+        "flee": { "idle": "hunt", "walk": "hunt", "run": "hunt" }
+      },
+      "clipSpeeds": { "swim": 1.2, "hunt": 15 },
+      "bones": {
+        "spine": [
+          "spine_lower-1",
+          "spine_lower-2",
+          "spine_lower-3",
+          "spine_lower-4",
+          "spine_lower-5",
+          "spine_lower-6",
+          "spine_lower-7",
+          "spine_lower-8",
+          "spine_lower-9",
+          "spine_lower-10",
+          "spine_lower-11"
+        ]
+      },
+      "resource": {
+        "geometryId": "great-white"
+      }
+    },
+    {
       "name": "sardine-school",
       "type": "asset",
       "school": "sardine",

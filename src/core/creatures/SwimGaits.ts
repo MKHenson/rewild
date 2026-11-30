@@ -79,6 +79,8 @@ export class SwimGaits {
   readonly amplitude: Float32Array;
   /** Radians the spine curves from front to back, positive into a turn toward +X. */
   readonly curve: Float32Array;
+  /** Radians the spine curves from front to back, positive as it pulls up. */
+  readonly rise: Float32Array;
   /** Tail beats a second. */
   readonly frequency: Float32Array;
 
@@ -99,6 +101,7 @@ export class SwimGaits {
     this.phase = new Float32Array(n);
     this.amplitude = new Float32Array(n);
     this.curve = new Float32Array(n);
+    this.rise = new Float32Array(n);
     this.frequency = new Float32Array(n);
     this.timer = new Float64Array(n);
     this.beatsLeft = new Int16Array(n);
@@ -112,7 +115,22 @@ export class SwimGaits {
     this.gait[i] = GAIT_HOVER;
     this.amplitude[i] = 0;
     this.curve[i] = 0;
+    this.rise[i] = 0;
     this.frequency[i] = 0;
+  }
+
+  /** Copies member `from` over member `to`. */
+  move(from: number, to: number): void {
+    this.gait[to] = this.gait[from];
+    this.phase[to] = this.phase[from];
+    this.amplitude[to] = this.amplitude[from];
+    this.curve[to] = this.curve[from];
+    this.rise[to] = this.rise[from];
+    this.frequency[to] = this.frequency[from];
+    this.timer[to] = this.timer[from];
+    this.beatsLeft[to] = this.beatsLeft[from];
+    this.escapeSign[to] = this.escapeSign[from];
+    this.flail[to] = this.flail[from];
   }
 
   /**
@@ -129,9 +147,10 @@ export class SwimGaits {
   }
 
   /**
-   * Steps member `i`, `length` metres long, moving at `speed` m/s and turning
-   * at `turn` rad/s, with its body in state `body` (a BODY_ constant). True
-   * when a burst starts and the settings' dash chance comes up.
+   * Steps member `i`, `length` metres long, moving at `speed` m/s, turning
+   * at `turn` rad/s and pitching up at `climb` rad/s, with its body in state
+   * `body` (a BODY_ constant). True when a burst starts and the settings'
+   * dash chance comes up.
    */
   step(
     i: number,
@@ -139,7 +158,8 @@ export class SwimGaits {
     speed: number,
     turn: number,
     length: number,
-    body: number
+    body: number,
+    climb = 0
   ): boolean {
     const { settings } = this;
     this.dashed = false;
@@ -148,10 +168,10 @@ export class SwimGaits {
     let frequency = cruiseBeat;
     // The arc the path takes over the body's length, so the body lies along it.
     const limit = settings.turnCurve;
-    let curve = Math.max(
-      -limit,
-      Math.min(limit, (length * turn) / Math.max(speed, HOVER_SPEED))
-    );
+    const arc = length / Math.max(speed, HOVER_SPEED);
+    let curve = Math.max(-limit, Math.min(limit, arc * turn));
+    const rise =
+      body === BODY_SWIM ? Math.max(-limit, Math.min(limit, arc * climb)) : 0;
     let snapCurve = false;
     let smoothing = AMPLITUDE_SMOOTHING;
 
@@ -218,6 +238,8 @@ export class SwimGaits {
       : this.curve[i] +
         (curve - this.curve[i]) *
           ease(dt, body === BODY_LIMP ? LIMP_SMOOTHING : CURVE_SMOOTHING);
+
+    this.rise[i] += (rise - this.rise[i]) * ease(dt, CURVE_SMOOTHING);
 
     let phase = this.phase[i] + TWO_PI * this.frequency[i] * dt;
     if (phase >= TWO_PI) {

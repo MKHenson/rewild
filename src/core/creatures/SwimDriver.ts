@@ -25,6 +25,8 @@ export type { SwimGait } from './SwimGaits';
 export interface SwimSource {
   readonly speed: number;
   readonly heading: number;
+  /** Radians, positive nose up. */
+  readonly pitch: number;
   readonly stranded: boolean;
   readonly activeMode: string | null;
 }
@@ -35,7 +37,8 @@ export interface SwimTarget {
     phase: number,
     amplitude: number,
     curve: number,
-    weight: number
+    weight: number,
+    rise: number
   ): void;
 }
 
@@ -55,6 +58,7 @@ export class SwimDriver {
   private readonly target: SwimTarget;
   private readonly animator: SwimAnimator | null;
   private lastHeading = 0;
+  private lastPitch = 0;
   private lastMode: string | null = null;
 
   /** `length` is the bent chain's length in metres. */
@@ -96,9 +100,15 @@ export class SwimDriver {
     return this.gaits.frequency[0];
   }
 
-  /** Starts again from rest, facing `heading`. */
-  reset(heading: number): void {
+  /** Radians the spine curves from front to back, positive as it pulls up. */
+  get rise(): number {
+    return this.gaits.rise[0];
+  }
+
+  /** Starts again from rest, facing `heading` and pitched `pitch`. */
+  reset(heading: number, pitch = 0): void {
     this.lastHeading = heading;
+    this.lastPitch = pitch;
     this.lastMode = null;
     this.gaits.reset(0);
   }
@@ -113,6 +123,8 @@ export class SwimDriver {
     if (dt <= 0) return;
     const turn = wrapAngle(source.heading - this.lastHeading) / dt;
     this.lastHeading = source.heading;
+    const climb = (source.pitch - this.lastPitch) / dt;
+    this.lastPitch = source.pitch;
 
     const mode = source.activeMode;
     if (
@@ -124,10 +136,16 @@ export class SwimDriver {
       this.dash();
     this.lastMode = mode;
 
-    if (this.gaits.step(0, dt, source.speed, turn, this.length, body))
+    if (this.gaits.step(0, dt, source.speed, turn, this.length, body, climb))
       this.dash();
 
-    this.target.setChainWave(this.phase, this.amplitude, this.curve, 1);
+    this.target.setChainWave(
+      this.phase,
+      this.amplitude,
+      this.curve,
+      1,
+      this.rise
+    );
   }
 
   private dash(): void {

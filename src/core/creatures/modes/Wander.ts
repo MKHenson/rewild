@@ -25,7 +25,8 @@ const _range: HeightRange = { min: 0, max: 0 };
 /**
  * Walks to points near home, waits at each, and plays an action while it
  * waits. With `hold`, it keeps station through the wait, drifting a little.
- * With `prefer`, that share of its points are ones its habitat prefers.
+ * With `prefer`, that share of its points are ones its habitat prefers. With
+ * `rise`, that share are at the top of its height range.
  */
 export class Wander implements IMovementMode {
   readonly name = 'wander';
@@ -226,8 +227,11 @@ export class Wander implements IMovementMode {
   }
 
   /** Where in the height range over (x, z) to aim: within the radius of its
-   *  height now, so it wanders no further up or down than across. */
+   *  height now, so it wanders no further up or down than across, or the top
+   *  by the `rise` chance. */
   private pickLevel(system: MovementSystem, x: number, z: number): number {
+    const { rise } = this.settings;
+    if (rise && system.random() < rise) return 1;
     const roll = system.random();
     if (!system.habitat.heightRange?.(x, z, _range)) return roll;
     const { min, max } = _range;

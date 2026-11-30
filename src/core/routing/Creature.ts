@@ -12,8 +12,11 @@ import { FootPlant } from '../creatures/FootPlant';
 import { CreatureWorld, createHabitat } from '../creatures/Habitat';
 import { HeadLook } from '../creatures/HeadLook';
 import { Damageable, DamageSource } from '../creatures/Health';
-import { gameThreats } from '../creatures/Threats';
+import { Prey, gamePrey } from '../creatures/Prey';
+import { Sting } from '../creatures/Sting';
+import { Threat, gameThreats } from '../creatures/Threats';
 import { IMovementMode, MovementSystem } from '../creatures/MovementSystem';
+import { Hunt } from '../creatures/modes/Hunt';
 import { Seek } from '../creatures/modes/Seek';
 import { Shoal } from '../creatures/modes/Shoal';
 import { Wander } from '../creatures/modes/Wander';
@@ -37,8 +40,10 @@ export function createCreatureWorld(data: StateMachineData): CreatureWorld {
       out.copy(player.asset.transform.position);
       return true;
     },
-    nearestThreat: (x, y, z, reach, out) =>
-      gameThreats.nearest(x, y, z, reach, out),
+    nearestThreat: (x, y, z, reach, out, ignore, kind) =>
+      gameThreats.nearest(x, y, z, reach, out, ignore, kind),
+    nearestPrey: (x, y, z, appetite, reach, out, range) =>
+      gamePrey.nearest(x, y, z, appetite, reach, out, range),
   };
 }
 
@@ -56,6 +61,21 @@ export class Creature extends SkinnedAsset implements Damageable {
   footPlant: FootPlant | null = null;
   swim: SwimDriver | null = null;
   vitals: Vitals | null = null;
+  sting: Sting | null = null;
+  /** Its template's name, which predators hunt it by. */
+  kind = '';
+  /** It as the dealer of a blow. */
+  readonly source: DamageSource = {
+    kind: 'creature',
+    position: (out) => {
+      out.copy(this.transform.position);
+      return true;
+    },
+  };
+  /** How others fear it, while alive in game, if its preset says they do. */
+  readonly threat: Threat | null;
+  /** It as something predators hunt. */
+  readonly prey: Prey;
 
   private readonly hasLookChain: boolean;
   private readonly hasLegs: boolean;
@@ -67,6 +87,41 @@ export class Creature extends SkinnedAsset implements Damageable {
   ) {
     super(skinned, animation);
     this.preset = preset;
+    const huntable = (): boolean => Creature.live.has(this) && !this.dead;
+    const { position } = this.transform;
+    const hunts = preset.movement.modes.hunt?.prey;
+    this.threat = preset.fright
+      ? {
+          fright: preset.fright,
+          frightens: hunts ? (kind) => !!hunts[kind] : undefined,
+          position: (out) => {
+            if (!huntable()) return false;
+            out.copy(position);
+            return true;
+          },
+        }
+      : null;
+    const self = this;
+    this.prey = {
+      get kind() {
+        return self.kind;
+      },
+      get count() {
+        return huntable() ? 1 : 0;
+      },
+      position: (_i, out) => {
+        if (!huntable()) return false;
+        out.copy(position);
+        return true;
+      },
+      distance: (_i, x, y, z) =>
+        Math.hypot(position.x - x, position.y - y, position.z - z),
+      centre: (out) => this.prey.position(0, out),
+      damage: (_i, amount, source) => {
+        this.damage(amount, source);
+        return this.dead;
+      },
+    };
 
     const chain = animation.bones?.lookAt;
     this.hasLookChain = !!chain && !!preset.lookAt;
@@ -122,12 +177,19 @@ export class Creature extends SkinnedAsset implements Damageable {
           this.skinned,
           this.animator
         );
+      if (this.preset.sting)
+        this.sting = new Sting(this.preset.sting, world, this.source);
+      this.movement.threat = this.threat;
     }
     this.movement.placeAt(this.initialPosition, this.initialRotation);
-    this.swim?.reset(this.movement.heading);
+    this.swim?.reset(this.movement.heading, this.movement.pitch);
     this.vitals?.reset();
     this.skinned.visible = true;
+    this.kind = this.data?.templateId ?? this.name;
+    if (this.movement) this.movement.kind = this.kind;
     Creature.live.add(this);
+    gamePrey.add(this.prey);
+    if (this.threat) gameThreats.add(this.threat);
   }
 
   get dead(): boolean {
@@ -141,13 +203,19 @@ export class Creature extends SkinnedAsset implements Damageable {
 
   dispose(): void {
     Creature.live.delete(this);
+    gamePrey.remove(this.prey);
+    if (this.threat) gameThreats.remove(this.threat);
     super.dispose();
   }
 
   private createMovement(world: CreatureWorld): MovementSystem {
-    const { movement, habitat } = this.preset;
+    const { movement, habitat, attack } = this.preset;
     const radius = this.buildObjectFromProperties()?.radius;
     const modes: IMovementMode[] = [];
+    if (movement.modes.hunt) {
+      if (!attack) throw new Error(`The hunt mode needs the preset's attack.`);
+      modes.push(new Hunt(movement.modes.hunt, attack, this.source));
+    }
     if (movement.modes.evade)
       modes.push(new Seek('evade', movement.modes.evade, true));
     if (movement.modes.seek)

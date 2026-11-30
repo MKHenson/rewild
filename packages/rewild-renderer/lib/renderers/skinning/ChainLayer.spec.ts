@@ -84,6 +84,29 @@ describe('ChainLayer', () => {
     expect(segmentAngle(poses, 0, 4)).toBeCloseTo(-0.6, 4);
   });
 
+  it('curves the back of the chain up for a positive rise', () => {
+    const { poses, layer, frame } = setup();
+    poses.add();
+    layer.set(0, 0, 0, 0, 1, 0.6);
+    frame();
+
+    const tail = position(poses, 0, 5);
+    expect(tail[1]).toBeGreaterThan(0.05);
+    expect(tail[0]).toBeCloseTo(0, 4);
+    expect(segmentAngle(poses, 0, 4)).toBeCloseTo(0, 4);
+  });
+
+  it('curves to the side and up together', () => {
+    const { poses, layer, frame } = setup();
+    poses.add();
+    layer.set(0, 0, 0, 0.6, 1, 0.6);
+    frame();
+
+    const tail = position(poses, 0, 5);
+    expect(tail[0]).toBeGreaterThan(0.05);
+    expect(tail[1]).toBeGreaterThan(0.05);
+  });
+
   it('runs the wave down the chain by phase and envelope', () => {
     const { poses, layer, frame } = setup();
     poses.add();

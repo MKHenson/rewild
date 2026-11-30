@@ -63,7 +63,8 @@ export function registerPlayerDebugCommands() {
     console.log(
       p.godMode
         ? 'God mode on — hunger and oxygen hold, you fly where you look at 3x ' +
-            'walking pace (Shift for faster), Space rises, C sinks. ' +
+            'walking pace (Shift for faster), Space rises, C sinks. The panel ' +
+            'top right shows where you are, sea biome included. ' +
             'godMode() again turns it off.'
         : 'God mode off.'
     );
