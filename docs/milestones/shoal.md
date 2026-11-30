@@ -399,9 +399,19 @@ The default ocean floor is 45 m down, which is not deep or dark enough. Stage 4 
 
 ## Spawning
 
+Once a group exists, it stays until it dies. It keeps moving while the player is away. A place that loses its animals slowly gets new ones, and rare animals stay rare.
+
 - **Rules in sea biomes**, with depth and shore selectors. See Sea biomes.
 - **Schools.** A rule's `school` field gives a member count. School rules use the school budget.
-- **Distance.** Each habitat sets its spawn radius. Under water the player sees tens of metres, so fish spawn at about 60 m and despawn at about 80 m. Orcas use the normal radius, since the player sees them from the shore.
+- **Records.** A group is a record: its rule, its home, and the members still alive. The population owns every record, not the chunk that planned it. A chunk plans its records from the seed the first time it comes within the sim radius, so the same seed gives the same starting groups and ids.
+- **Actors are a view.** A record's creatures or school spawn when its home comes within the habitat's spawn radius, and despawn past its despawn radius. The record stays. Under water the player sees tens of metres, so fish spawn at about 60 m and despawn at about 80 m. Orcas use the normal radius, since the player sees them from the shore.
+- **Homes keep moving.** A home rests and travels by turns (a rule's `settle` and `travel`), with no limit on how far it goes. When a member takes fright, its home moves clear of the threat, past where the members stop fleeing, then ends any rest and sets off away from it, so the group moves on and does not turn back past the threat. A home with no actors steps at the spawn check rate. Past the sim radius it is dormant and holds still.
+- **Death is final.** A member that dies leaves its record. A record with no members left is removed, and that group is gone.
+- **Slots refill.** Each group a chunk plans is a slot. When a slot's group dies, the slot waits a few minutes, then plans a new group in its chunk, out of the player's spawn radius. A group that travels away still holds its slot, so travel moves animals about without adding to them.
+- **Rarity.** A rule's density is groups per hectare, and a chunk's slots come from it. A rare rule gives most chunks no slot at all, and refills only restore slots, so rare animals stay rare.
+- **Placed creatures.** A creature placed in the level gets a home that moves as its template's first spawn rule in the climate says, and holds still without one. Placed creatures of one template within 15 m of each other share a home and move together. Placed schools drift as their preset says. Neither has a limit on how far it goes.
+- **One owner.** Every change to a record goes through the population: plan, move, lose a member, remove. In single player the game owns it. With a server, the server owns it and players apply its changes.
+- **Finding prey.** The population answers the nearest record of a creature, live or not, for predators that explore for a school.
 - **No popping.** Spawn outside the fog edge, unless the player moves fast.
 
 ---
@@ -528,12 +538,12 @@ Each TODO is one GitHub ticket in the Shoal milestone. The order follows the dep
 
 - [ ] **9. Spawning round the player, and homes that travel**
 
-  - Scope: rethink how creatures spawn. Today each chunk plans its groups from the seed and they despawn once the player leaves, so the world feels sparse and animals are hard to find. In a large lake only one minnow school spawned: a 35 m spawn radius keeps about 0.4 ha in range, so 3 schools a hectare gives about one. Look at keeping a target population round the player and topping it up as they move, as Ark and Minecraft do, and decide whether creatures persist until they are killed or removed. Groups belong to themselves, not to the chunk that planned them. Homes already rest and travel by turns (a rule's `settle` and `travel`), and the shoal mode carries a group while its home travels, but a home stays within its rule's `roam` of where it spawned. Lift that limit, so a travelling home can go anywhere.
-  - Expect: fish can be found in any large lake or along any coast within a minute or so of looking. A group of tuna lingers, then sets off and travels as one, and is still there when the player follows it.
+  - Scope: the population of group records, owned apart from chunks. Chunks plan records from the seed within the sim radius. Actors spawn and despawn as a view of a record. Homes keep moving with no actors, and go anywhere the habitat allows. Dead members stay dead, and a group with none left is removed. Slots refill after a delay, out of the player's spawn radius. A nearest group query for predators. Minnow density tuned for the lake. Console commands to find groups and hurry refills. See Spawning.
+  - Expect: fish can be found in any large lake or along any coast within a minute or so of looking. A group of tuna lingers, then sets off and travels as one, and is still there when the player follows it. A group killed off is gone, and its slot refills later while the player is away.
 
 ### Stage 2: life and death
 
-- [ ] **10. Health and death**
+- [x] **10. Health and death**
 
   - Scope: health and damage with a source, shared with the player. Procedural death: belly up, limp, sink or float, despawn. The `stranded` preset rule: flail, pose or clip.
   - Expect: a fish dropped on the shore flails on its side and dies. A stranded crab stays still. A body rolls belly up, sinks or floats, and goes after a time.

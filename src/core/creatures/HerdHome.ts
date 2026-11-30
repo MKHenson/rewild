@@ -1,12 +1,13 @@
 import { Habitat } from './Habitat';
 import { wrapAngle } from './MovementSystem';
 
-/** Radians a drifting home's heading wanders each second, at most. */
+/** Radians a drifting home's heading wanders per square root of a second, at
+ *  most. Scaling by the root keeps the path alike at any update rate. */
 export const DRIFT_TURN = 0.4;
 /** Metres ahead a drifting home checks that it stays in the habitat. */
 export const DRIFT_PROBE = 3;
-/** Metres from its origin a drifting home may go when the rule leaves it out. */
-export const DEFAULT_ROAM = 50;
+/** Places tried, furthest first, as a disturbed home moves clear of a threat. */
+const CLEAR_STEPS = 4;
 
 /** Seconds a home rests, then seconds it travels, each picked in its range. */
 export interface HomeCycle {
@@ -16,9 +17,9 @@ export interface HomeCycle {
 
 /**
  * The home a group of creatures wanders round. A drifting home moves slowly
- * along a wandering heading, so the group moves together. It stays inside the
- * habitat and within `roam` of its origin. With a `cycle` it rests and
- * travels by turns, resting first unless `joinCycle` puts it elsewhere.
+ * along a wandering heading, so the group moves together. It goes anywhere
+ * inside the habitat. With a `cycle` it rests and travels by turns, resting
+ * first unless `joinCycle` puts it elsewhere.
  */
 export class HerdHome {
   x: number;
@@ -36,7 +37,6 @@ export class HerdHome {
     heading: number,
     /** m/s. 0 keeps the home at its origin. */
     readonly speed: number,
-    readonly roam: number,
     private readonly habitat: Habitat,
     private readonly random: () => number = Math.random
   ) {
@@ -60,6 +60,39 @@ export class HerdHome {
     this.timer = (min + this.random() * (max - min)) * this.random();
   }
 
+  /**
+   * Turns away from a threat at (x, z) and, if resting, ends the rest and
+   * travels, so a spooked group moves on. A home within `clear` metres of the
+   * threat moves out to that distance, as far as the habitat allows, so the
+   * group does not head back past the threat once it has fled. Call it once
+   * as the group takes fright, not each frame, so the habitat can still turn it.
+   */
+  disturb(x: number, z: number, clear = 0): void {
+    if (this.speed <= 0) return;
+    const awayX = this.x - x;
+    const awayZ = this.z - z;
+    this.heading = Math.atan2(awayX, awayZ);
+    const distance = Math.hypot(awayX, awayZ);
+    if (distance < clear) {
+      const sin = Math.sin(this.heading);
+      const cos = Math.cos(this.heading);
+      for (let step = CLEAR_STEPS; step > 0; step--) {
+        const reach = distance + ((clear - distance) * step) / CLEAR_STEPS;
+        const toX = x + sin * reach;
+        const toZ = z + cos * reach;
+        if (!this.habitat.canBe(toX, toZ)) continue;
+        this.x = toX;
+        this.z = toZ;
+        break;
+      }
+    }
+    const { cycle } = this;
+    if (!cycle || !this.resting) return;
+    this.resting = false;
+    const [min, max] = cycle.travel;
+    this.timer = min + this.random() * (max - min);
+  }
+
   /** Whether it is moving now. */
   get moving(): boolean {
     return this.speed > 0 && !this.resting;
@@ -78,14 +111,9 @@ export class HerdHome {
       if (this.resting) return;
     }
 
-    const awayX = this.x - this.originX;
-    const awayZ = this.z - this.originZ;
-    if (Math.hypot(awayX, awayZ) >= this.roam)
-      this.heading = Math.atan2(-awayX, -awayZ);
-    else
-      this.heading = wrapAngle(
-        this.heading + (this.random() * 2 - 1) * DRIFT_TURN * dt
-      );
+    this.heading = wrapAngle(
+      this.heading + (this.random() * 2 - 1) * DRIFT_TURN * Math.sqrt(dt)
+    );
 
     const sin = Math.sin(this.heading);
     const cos = Math.cos(this.heading);

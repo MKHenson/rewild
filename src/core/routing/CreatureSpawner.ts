@@ -8,21 +8,25 @@ import { getCreaturePreset } from '../creatures/CreaturePresets';
 import { getSchoolFishPreset } from '../creatures/SchoolFishPresets';
 import {
   CreatureWorld,
-  DESPAWN_RADIUS,
   Habitat,
   SpawnRange,
   createHabitat,
   spawnRange,
 } from '../creatures/Habitat';
 import { CreatureGroup } from '../creatures/CreatureGroup';
-import { DEFAULT_ROAM, HerdHome, HomeCycle } from '../creatures/HerdHome';
+import { HerdHome } from '../creatures/HerdHome';
+import {
+  GroupRecord,
+  HomeDrift,
+  Population,
+  PopulationSite,
+  createHome,
+} from '../creatures/Population';
 import {
   DEFAULT_SPREAD,
   PlannedCreature,
-  PlannedGroup,
+  SPAWN_ID_PREFIX,
   SpawnBiome,
-  SpawnSite,
-  planChunkSpawns,
 } from '../creatures/SpawnPlanner';
 import { TemplateLoader } from '../TemplateLoader';
 import { Creature, createCreatureWorld } from './Creature';
@@ -33,8 +37,8 @@ import { StateMachineData } from './Types';
 const CHECK_INTERVAL = 0.5;
 /** School members live or loading at once, at most, apart from lone creatures. */
 export const SCHOOL_BUDGET = 1000;
-/** Chunk coordinates are packed into one number in this range either side of 0. */
-const CHUNK_KEY_RANGE = 32768;
+/** Metres within which placed creatures of one template share a home. */
+export const PLACED_GROUP_RADIUS = 15;
 
 const UP = new Vector3(0, 1, 0);
 const SCHOOLS_METRIC: MetricOptions = {
@@ -55,6 +59,7 @@ const SCHOOL_STEER_METRIC: MetricOptions = {
   order: 8,
 };
 const _water = createWaterQuerySample();
+const _range = { min: 0, max: 0 };
 
 let active: CreatureSpawner | null = null;
 
@@ -63,10 +68,12 @@ export function getCreatureSpawner(): CreatureSpawner | null {
   return active;
 }
 
-/** One planned group, as `describe` reports it. */
+/** One group, as `describe` reports it. */
 export interface SpawnGroupReport {
+  id: string;
   chunk: string;
   creature: string;
+  /** Members alive. */
   members: number;
   state: string;
   distance: number;
@@ -125,78 +132,67 @@ export interface SpawnerReport {
   /** Spawned school members live or loading, against SCHOOL_BUDGET. */
   schoolMembers: number;
   chunks: number;
+  /** Slots whose group died, waiting to refill. */
+  emptySlots: number;
   groups: SpawnGroupReport[];
   creatures: SpawnedCreatureReport[];
   /** Every live school in game, spawned or placed, nearest first. */
   schools: SpawnedSchoolReport[];
 }
 
-type GroupState = 'idle' | 'loading' | 'live' | 'failed';
+type GroupState = 'loading' | 'live' | 'failed';
 
-interface HomeDrift {
-  drift: number;
-  roam: number;
-  cycle?: HomeCycle;
-}
-
+/** The actors of one group while it is near the player. */
 class SpawnGroup {
-  state: GroupState = 'idle';
+  state: GroupState = 'loading';
   creatures: Creature[] = [];
   /** Its creatures, as they steer by each other. */
   readonly flock = new CreatureGroup();
   school: SchoolAsset | null = null;
-  /** Bumped on each spawn and despawn, so a late load can tell it is stale. */
-  generation = 0;
-  readonly home: HerdHome;
+  /** Members it holds a place in the budget for. */
+  readonly reserved: number;
+  /** Set on despawn, so a late load can tell it is stale. */
+  stale = false;
+  /** A member was evading at the last home step. */
+  spooked = false;
 
-  /** A school preset's drift, roam and cycle stand in for those the rule
-   *  leaves out. */
-  constructor(
-    readonly plan: PlannedGroup,
-    habitat: Habitat,
-    readonly range: SpawnRange,
-    defaults: HomeDrift | undefined
-  ) {
-    const { rule } = plan;
-    this.home = new HerdHome(
-      plan.homeX,
-      plan.homeZ,
-      plan.heading,
-      rule.drift ?? defaults?.drift ?? 0,
-      rule.roam ?? defaults?.roam ?? DEFAULT_ROAM,
-      habitat
-    );
-    this.home.cycle =
-      rule.settle && rule.travel
-        ? { settle: rule.settle, travel: rule.travel }
-        : defaults?.cycle ?? null;
+  constructor(readonly record: GroupRecord) {
+    this.flock.level = 0.3 + Math.random() * 0.4;
+    this.reserved = record.alive;
+  }
+}
+
+/** Creatures placed in the level that share a home, moving as a spawned
+ *  group of their template would. */
+class PlacedGroup {
+  readonly creatures: Creature[] = [];
+  readonly flock = new CreatureGroup();
+  /** A member was evading at the last home step. */
+  spooked = false;
+
+  constructor(readonly template: string, readonly home: HerdHome) {
     this.flock.level = 0.3 + Math.random() * 0.4;
   }
 }
 
-function chunkKey(cx: number, cy: number): number {
-  return (cx + CHUNK_KEY_RANGE) * CHUNK_KEY_RANGE * 2 + (cy + CHUNK_KEY_RANGE);
-}
-
 /**
- * Spawns the creatures the biomes' rules plan near the player, and despawns
- * them when the player leaves. Each chunk plans its groups once, when its
- * heights load, so it gives the same creatures each time. A group's animals
- * share its home, which drifts when the rule says so.
+ * Spawns the creatures of the population's groups near the player, and
+ * despawns them when the player leaves. The group outlives its creatures:
+ * its home keeps moving, and the members that died stay dead.
  */
-export class CreatureSpawner extends Container implements SpawnSite {
+export class CreatureSpawner extends Container implements PopulationSite {
   private data: StateMachineData | null = null;
   private world: CreatureWorld | null = null;
   private biomes: readonly SpawnBiome[] = [];
   private seaBiomes = new Set<string>();
-  private readonly chunks = new Map<number, SpawnGroup[]>();
+  private population: Population | null = null;
+  private readonly views = new Map<GroupRecord, SpawnGroup>();
   private readonly live: SpawnGroup[] = [];
+  private readonly placed: PlacedGroup[] = [];
+  private readonly adopted = new Set<Creature>();
   private readonly habitats = new Map<string, Habitat | null>();
   private readonly ranges = new Map<string, SpawnRange>();
   private readonly drifts = new Map<string, HomeDrift>();
-  /** Metres from the player chunks are planned to: the furthest despawn
-   *  radius of any habitat seen. */
-  private reach = DESPAWN_RADIUS;
   private readonly probe = new BiomeProbe();
   private readonly player = new Vector3();
   private timer = 0;
@@ -204,11 +200,6 @@ export class CreatureSpawner extends Container implements SpawnSite {
   private count = 0;
   /** Spawned school members live or loading. */
   private schoolMembers = 0;
-  private nearX0 = 0;
-  private nearX1 = 0;
-  private nearZ0 = 0;
-  private nearZ1 = 0;
-  private span = 0;
 
   constructor(
     private readonly templateLoader: TemplateLoader,
@@ -229,6 +220,7 @@ export class CreatureSpawner extends Container implements SpawnSite {
     const sea = climate.sea?.biomes ?? [];
     this.biomes = [...climate.biomes, ...sea];
     this.seaBiomes = new Set(sea.map((b) => b.name));
+    this.population = null;
     this.timer = 0;
     active = this;
   }
@@ -277,6 +269,19 @@ export class CreatureSpawner extends Container implements SpawnSite {
     return this.probe.weightOf(name);
   }
 
+  spawnRange(creature: string): SpawnRange {
+    return this.ranges.get(creature) ?? spawnRange({ type: 'land' });
+  }
+
+  homeDrift(creature: string): HomeDrift | undefined {
+    return this.drifts.get(creature);
+  }
+
+  /** Every group in the world, once the terrain is ready. */
+  get groups(): Population | null {
+    return this.population;
+  }
+
   habitat(creature: string): Habitat | null {
     let habitat = this.habitats.get(creature);
     if (habitat !== undefined) return habitat;
@@ -296,15 +301,9 @@ export class CreatureSpawner extends Container implements SpawnSite {
         ? [school.habitat]
         : getCreaturePreset(template.preset!).habitat;
       if (school)
-        this.drifts.set(creature, {
-          drift: school.drift,
-          roam: school.roam,
-          cycle: school.cycle,
-        });
+        this.drifts.set(creature, { drift: school.drift, cycle: school.cycle });
       habitat = createHabitat(settings, this.world);
-      const range = spawnRange(settings[0]);
-      this.ranges.set(creature, range);
-      this.reach = Math.max(this.reach, range.despawn);
+      this.ranges.set(creature, spawnRange(settings[0]));
     }
     this.habitats.set(creature, habitat);
     return habitat;
@@ -323,7 +322,8 @@ export class CreatureSpawner extends Container implements SpawnSite {
       water: null,
       live: this.count,
       schoolMembers: this.schoolMembers,
-      chunks: this.chunks.size,
+      chunks: 0,
+      emptySlots: 0,
       groups: [],
       creatures: [],
       schools: [],
@@ -352,31 +352,33 @@ export class CreatureSpawner extends Container implements SpawnSite {
       }
     }
 
-    this.chunks.forEach((groups, key) => {
-      const cx = Math.floor(key / (CHUNK_KEY_RANGE * 2)) - CHUNK_KEY_RANGE;
-      const cy = (key % (CHUNK_KEY_RANGE * 2)) - CHUNK_KEY_RANGE;
-      for (const group of groups)
+    const { population } = this;
+    if (population) {
+      report.chunks = population.chunks;
+      for (const slot of population.slots) if (!slot.group) report.emptySlots++;
+      for (const record of population.records) {
+        const { home, slot } = record;
+        const range = this.spawnRange(record.creature);
         report.groups.push({
-          chunk: `${cx},${cy}`,
-          creature: group.plan.rule.creature,
-          members: group.plan.school?.size ?? group.plan.members.length,
-          state: group.state,
+          id: record.id,
+          chunk: `${slot.cx},${slot.cy}`,
+          creature: record.creature,
+          members: record.alive,
+          state: this.views.get(record)?.state ?? 'idle',
           distance: Math.round(
-            Math.hypot(group.home.x - player.x, group.home.z - player.z)
+            Math.hypot(home.x - player.x, home.z - player.z)
           ),
-          spawnRadius: group.range.spawn,
-          despawnRadius: group.range.despawn,
-          drift: group.home.speed,
-          resting: group.home.resting,
+          spawnRadius: range.spawn,
+          despawnRadius: range.despawn,
+          drift: home.speed,
+          resting: home.resting,
           drifted:
             Math.round(
-              Math.hypot(
-                group.home.x - group.home.originX,
-                group.home.z - group.home.originZ
-              ) * 10
+              Math.hypot(home.x - home.originX, home.z - home.originZ) * 10
             ) / 10,
         });
-    });
+      }
+    }
     report.groups.sort((a, b) => a.distance - b.distance);
 
     for (const creature of this.liveCreatures()) {
@@ -446,117 +448,57 @@ export class CreatureSpawner extends Container implements SpawnSite {
   private refresh(): void {
     const { world, data, player } = this;
     if (!world || !data || !world.playerPosition(player)) return;
-    const span = data.renderer.terrainRenderer.chunkSize;
-    if (!span) return;
+    const terrain = data.renderer.terrainRenderer;
+    if (!terrain.chunkSize) return;
 
-    this.span = span;
-    const { reach } = this;
-    this.nearX0 = Math.round((player.x - reach) / span);
-    this.nearX1 = Math.round((player.x + reach) / span);
-    this.nearZ0 = Math.round((player.z - reach) / span);
-    this.nearZ1 = Math.round((player.z + reach) / span);
-    this.chunks.forEach(this.dropIfFar);
-
-    for (let cx = this.nearX0; cx <= this.nearX1; cx++)
-      for (let cy = this.nearZ0; cy <= this.nearZ1; cy++) {
-        const groups = this.chunkGroups(cx, cy);
-        if (!groups) continue;
-        for (let i = 0; i < groups.length; i++) this.updateGroup(groups[i]);
-      }
-  }
-
-  private readonly dropIfFar = (groups: SpawnGroup[], key: number): void => {
-    const cx = Math.floor(key / (CHUNK_KEY_RANGE * 2)) - CHUNK_KEY_RANGE;
-    const cy = (key % (CHUNK_KEY_RANGE * 2)) - CHUNK_KEY_RANGE;
-    if (
-      cx >= this.nearX0 &&
-      cx <= this.nearX1 &&
-      cy >= this.nearZ0 &&
-      cy <= this.nearZ1
-    )
-      return;
-    // A group whose home drifted near the player outlives its chunk's range.
-    let kept = false;
-    for (let i = 0; i < groups.length; i++) {
-      const group = groups[i];
-      if (group.state === 'live' || group.state === 'loading')
-        this.updateGroup(group);
-      if (group.state === 'live' || group.state === 'loading') kept = true;
-    }
-    if (!kept) this.chunks.delete(key);
-  };
-
-  /** The chunk's groups, planned on first use. Null until its heights load. */
-  private chunkGroups(cx: number, cy: number): SpawnGroup[] | null {
-    const key = chunkKey(cx, cy);
-    const cached = this.chunks.get(key);
-    if (cached) return cached;
-
-    const { world, data, span } = this;
-    if (!world || !data) return null;
-    if (world.sampleHeight(cx * span, cy * span) === null) return null;
-
-    const plans = planChunkSpawns(
-      data.renderer.terrainRenderer.seed,
-      cx,
-      cy,
-      span,
+    const population = (this.population ??= new Population(
+      terrain.seed,
+      terrain.chunkSize,
       this.biomes,
       this,
       world
-    );
-    const groups = plans.map(
-      (plan) =>
-        new SpawnGroup(
-          plan,
-          this.habitat(plan.rule.creature)!,
-          this.ranges.get(plan.rule.creature)!,
-          this.drifts.get(plan.rule.creature)
-        )
-    );
-    this.chunks.set(key, groups);
-    return groups;
+    ));
+    this.adoptPlaced();
+    population.planAround(player.x, player.z);
+    population.update(CHECK_INTERVAL, player.x, player.z);
+
+    const { records } = population;
+    for (let i = 0; i < records.length; i++) {
+      const record = records[i];
+      const { home } = record;
+      const range = this.spawnRange(record.creature);
+      const distance = Math.hypot(home.x - player.x, home.z - player.z);
+      const view = this.views.get(record);
+      if (!view) {
+        if (distance < range.spawn) this.spawn(record);
+      } else if (view.state !== 'failed' && distance > range.despawn)
+        this.despawn(view);
+    }
   }
 
-  /** Spawns or despawns by the distance to where the home is now. */
-  private updateGroup(group: SpawnGroup): void {
-    const { home, range } = group;
-    const distance = Math.hypot(
-      home.x - this.player.x,
-      home.z - this.player.z
-    );
-    if (group.state === 'idle') {
-      if (distance < range.spawn) this.spawn(group);
-    } else if (group.state !== 'failed' && distance > range.despawn)
-      this.despawn(group);
-  }
-
-  private spawn(group: SpawnGroup): void {
-    if (group.plan.school) {
-      this.spawnSchool(group);
+  private spawn(record: GroupRecord): void {
+    if (record.plan.school) {
+      this.spawnSchool(record);
       return;
     }
-    const { members, rule } = group.plan;
-    const generation = ++group.generation;
-    group.state = 'loading';
-    group.home.joinCycle();
-    this.count += members.length;
+    const group = new SpawnGroup(record);
+    this.views.set(record, group);
+    record.shown = true;
+    this.count += group.reserved;
 
-    const { home, plan } = group;
+    const { home, plan, members } = record;
     const dx = home.x - plan.homeX;
     const dz = home.z - plan.homeZ;
-    Promise.all(
-      members.map((m) => this.createCreature(rule.creature, m, dx, dz))
-    )
+    Promise.all(members.map((m) => this.createCreature(record, m, dx, dz)))
       .then((creatures) => {
-        if (group.generation !== generation || !this.world) {
+        if (group.stale || !this.world) {
           for (const creature of creatures) creature.dispose();
           return;
         }
         group.creatures = creatures;
         group.state = 'live';
         this.live.push(group);
-        const { home, flock } = group;
+        const { flock } = group;
         flock.homeX = home.x;
         flock.homeZ = home.z;
         flock.speed = home.moving ? home.speed : 0;
@@ -572,26 +514,29 @@ export class CreatureSpawner extends Container implements SpawnSite {
           }
         }
       })
-      .catch((err) => {
-        console.error(err);
-        if (group.generation !== generation) return;
-        group.state = 'failed';
-        this.count -= members.length;
-      });
+      .catch((err) => this.failed(group, err));
   }
 
-  /** Stays idle while the school would go over SCHOOL_BUDGET. */
-  private spawnSchool(group: SpawnGroup): void {
-    const size = group.plan.school!.size;
-    if (this.schoolMembers + size > SCHOOL_BUDGET) return;
-    const generation = ++group.generation;
-    group.state = 'loading';
-    group.home.joinCycle();
-    this.schoolMembers += size;
+  private failed(group: SpawnGroup, err: unknown): void {
+    console.error(err);
+    if (group.stale) return;
+    group.state = 'failed';
+    group.record.shown = false;
+    if (group.record.plan.school) this.schoolMembers -= group.reserved;
+    else this.count -= group.reserved;
+  }
 
-    this.createSchool(group)
+  /** Waits while the school would go over SCHOOL_BUDGET. */
+  private spawnSchool(record: GroupRecord): void {
+    if (this.schoolMembers + record.size > SCHOOL_BUDGET) return;
+    const group = new SpawnGroup(record);
+    this.views.set(record, group);
+    record.shown = true;
+    this.schoolMembers += group.reserved;
+
+    this.createSchool(record)
       .then((asset) => {
-        if (group.generation !== generation || !this.world) {
+        if (group.stale || !this.world) {
           asset.dispose();
           return;
         }
@@ -603,24 +548,29 @@ export class CreatureSpawner extends Container implements SpawnSite {
         asset.load();
         asset.mount();
       })
-      .catch((err) => {
-        console.error(err);
-        if (group.generation !== generation) return;
-        group.state = 'failed';
-        this.schoolMembers -= size;
-      });
+      .catch((err) => this.failed(group, err));
   }
 
+  /** Removes the group's actors. Members whose bodies are dead leave the
+   *  group, and a school keeps the members it has left. */
   private despawn(group: SpawnGroup): void {
-    if (group.state !== 'loading' && group.state !== 'live') return;
-    group.generation++;
-    if (group.plan.school) this.schoolMembers -= group.plan.school.size;
-    else this.count -= group.plan.members.length;
+    const { record } = group;
+    this.views.delete(record);
+    record.shown = false;
+    if (group.state === 'failed') return;
+    group.stale = true;
+    if (record.plan.school) this.schoolMembers -= group.reserved;
+    else this.count -= group.reserved;
 
-    if (group.school) {
-      this.parentObject3D.remove(group.school);
-      this.removeAsset(group.school);
-      group.school.dispose();
+    const population = this.population;
+    const { school } = group;
+    if (school) {
+      const members = school.school;
+      if (population && members && members.state !== 'waiting')
+        population.setSize(record, members.count);
+      this.parentObject3D.remove(school);
+      this.removeAsset(school);
+      school.dispose();
       group.school = null;
     }
 
@@ -628,6 +578,7 @@ export class CreatureSpawner extends Container implements SpawnSite {
       const { creatures } = group;
       for (let i = 0; i < creatures.length; i++) {
         const creature = creatures[i];
+        if (creature.vitals?.dead) population?.loseMember(record, creature.id);
         this.parentObject3D.remove(creature);
         this.removeAsset(creature);
         creature.dispose();
@@ -640,43 +591,148 @@ export class CreatureSpawner extends Container implements SpawnSite {
         this.live.pop();
       }
     }
-    group.state = 'idle';
   }
 
-  /** Removes bodies that are gone. The group keeps their place in the
-   *  budget until it despawns. */
+  /** Removes bodies that are gone, and their members from the group. The
+   *  group keeps their place in the budget until it despawns. */
   private removeGone(): void {
-    const { live } = this;
-    for (let i = 0; i < live.length; i++) {
-      const { creatures } = live[i];
+    const { live, population } = this;
+    for (let i = live.length - 1; i >= 0; i--) {
+      const group = live[i];
+      const { creatures, record } = group;
       for (let c = creatures.length - 1; c >= 0; c--) {
         const creature = creatures[c];
         if (!creature.vitals?.gone) continue;
+        population?.loseMember(record, creature.id);
         this.parentObject3D.remove(creature);
         this.removeAsset(creature);
         creature.dispose();
         creatures.splice(c, 1);
       }
+      if (population && !population.has(record) && !creatures.length)
+        this.despawn(group);
     }
   }
 
   private driftHomes(dt: number): void {
-    const { live } = this;
+    const { live, placed } = this;
     for (let i = 0; i < live.length; i++) {
-      const { home, creatures, school, flock } = live[i];
+      const group = live[i];
       // A school moves its own home.
-      if (home.speed <= 0 || school) continue;
-      home.update(dt);
-      flock.homeX = home.x;
-      flock.homeZ = home.z;
-      flock.speed = home.moving ? home.speed : 0;
-      for (let c = 0; c < creatures.length; c++) {
-        const movement = creatures[c].movement;
-        if (!movement) continue;
-        movement.homeX = home.x;
-        movement.homeZ = home.z;
+      if (!group.school) this.moveHome(group.record.home, group, dt);
+    }
+    for (let i = 0; i < placed.length; i++)
+      this.moveHome(placed[i].home, placed[i], dt);
+  }
+
+  /** Steps the home and hands it to the members. As a member starts to
+   *  evade, the home moves on away from what spooked it. */
+  private moveHome(
+    home: HerdHome,
+    group: SpawnGroup | PlacedGroup,
+    dt: number
+  ): void {
+    if (home.speed <= 0) return;
+    const { creatures, flock } = group;
+    let spooked: Creature | null = null;
+    for (let c = 0; c < creatures.length; c++) {
+      if (creatures[c].movement?.activeMode === 'evade') {
+        spooked = creatures[c];
+        break;
       }
     }
+    if (spooked && !group.spooked) {
+      const movement = spooked.movement!;
+      const { modes } = spooked.preset.movement;
+      // Clear of where it stops fleeing, with room to wander round home.
+      const clear = (modes.evade?.release ?? 0) + (modes.wander?.radius ?? 0);
+      if (movement.alarmTime > 0)
+        home.disturb(movement.alarmX, movement.alarmZ, clear);
+      else if (this.world?.playerPosition(this.player))
+        home.disturb(this.player.x, this.player.z, clear);
+    }
+    group.spooked = !!spooked;
+    home.update(dt);
+    flock.homeX = home.x;
+    flock.homeZ = home.z;
+    flock.speed = home.moving ? home.speed : 0;
+    for (let c = 0; c < creatures.length; c++) {
+      const movement = creatures[c].movement;
+      if (!movement) continue;
+      movement.homeX = home.x;
+      movement.homeZ = home.z;
+    }
+  }
+
+  /**
+   * Gives each creature placed in the level a home that moves as its
+   * template's spawn rule says. One within PLACED_GROUP_RADIUS of a placed
+   * home of its template shares it. Lets go of creatures that are gone.
+   */
+  private adoptPlaced(): void {
+    const { placed, adopted } = this;
+    for (let g = placed.length - 1; g >= 0; g--) {
+      const { creatures, flock } = placed[g];
+      for (let c = creatures.length - 1; c >= 0; c--) {
+        const creature = creatures[c];
+        if (Creature.live.has(creature)) continue;
+        if (creature.movement) flock.leave(creature.movement);
+        adopted.delete(creature);
+        creatures.splice(c, 1);
+      }
+      if (!creatures.length) {
+        placed[g] = placed[placed.length - 1];
+        placed.pop();
+      }
+    }
+
+    for (const creature of Creature.live) {
+      if (adopted.has(creature) || creature.id.startsWith(SPAWN_ID_PREFIX))
+        continue;
+      adopted.add(creature);
+      const { movement } = creature;
+      const template = creature.data?.templateId;
+      const habitat = template ? this.habitat(template) : null;
+      if (!movement || !template || !habitat) continue;
+
+      const { x, z } = creature.transform.position;
+      let group: PlacedGroup | null = null;
+      for (const candidate of placed) {
+        if (candidate.template !== template) continue;
+        const { home } = candidate;
+        if (Math.hypot(home.x - x, home.z - z) <= PLACED_GROUP_RADIUS) {
+          group = candidate;
+          break;
+        }
+      }
+      if (!group) {
+        const home = createHome(
+          this.ruleFor(template),
+          this.drifts.get(template),
+          x,
+          z,
+          Math.random() * Math.PI * 2,
+          habitat
+        );
+        group = new PlacedGroup(template, home);
+        placed.push(group);
+      }
+
+      const { home, flock } = group;
+      group.creatures.push(creature);
+      movement.homeX = flock.homeX = home.x;
+      movement.homeZ = flock.homeZ = home.z;
+      flock.speed = home.moving ? home.speed : 0;
+      flock.join(movement);
+    }
+  }
+
+  /** The first spawn rule of the climate for the template, if any. */
+  private ruleFor(template: string) {
+    for (const biome of this.biomes)
+      for (const rule of biome.creatures ?? [])
+        if (rule.creature === template) return rule;
+    return null;
   }
 
   private recordMetrics(): void {
@@ -697,17 +753,18 @@ export class CreatureSpawner extends Container implements SpawnSite {
     metrics.record('cpu.schools', takeSchoolSteerTime(), SCHOOL_STEER_METRIC);
   }
 
-  private async createSchool(group: SpawnGroup): Promise<SchoolAsset> {
+  private async createSchool(record: GroupRecord): Promise<SchoolAsset> {
     const { data } = this;
     if (!data) throw new Error('The spawner is not mounted.');
-    const { rule, school, homeX, homeZ, heading } = group.plan;
+    const { rule } = record.plan;
+    const { home } = record;
     const resource: IResource = {
-      id: school!.id,
+      id: record.id,
       name: rule.creature,
       type: 'actor',
       templateId: rule.creature,
       properties: [
-        { type: 'count', value: school!.size },
+        { type: 'count', value: record.size },
         { type: 'spread', value: rule.spread ?? DEFAULT_SPREAD },
       ],
     };
@@ -720,22 +777,34 @@ export class CreatureSpawner extends Container implements SpawnSite {
       (asset as IAsset).dispose?.();
       throw new Error(`Spawn rule creature '${rule.creature}' is not a school.`);
     }
-    asset.home = group.home;
-    const ground = data.renderer.terrainRenderer.sampleHeight(homeX, homeZ);
-    asset.initialPosition.set(homeX, ground ?? 0, homeZ);
-    asset.initialRotation.setFromAxisAngle(UP, heading);
+    asset.home = home;
+    const ground = data.renderer.terrainRenderer.sampleHeight(home.x, home.z);
+    asset.initialPosition.set(home.x, ground ?? 0, home.z);
+    asset.initialRotation.setFromAxisAngle(UP, home.heading);
     return asset;
   }
 
-  /** Spawns a planned creature moved by (dx, dz), as far as its home has drifted. */
+  /** Spawns a planned creature moved by (dx, dz), as far as its home has
+   *  travelled. Where that is outside the habitat, it spawns at the home. */
   private async createCreature(
-    template: string,
+    record: GroupRecord,
     planned: PlannedCreature,
     dx: number,
     dz: number
   ): Promise<Creature> {
-    const { data } = this;
-    if (!data) throw new Error('The spawner is not mounted.');
+    const { data, world } = this;
+    if (!data || !world) throw new Error('The spawner is not mounted.');
+    const template = record.creature;
+    const habitat = this.habitat(template);
+    let x = planned.x + dx;
+    let z = planned.z + dz;
+    if (habitat && !habitat.canBe(x, z)) {
+      x = record.home.x;
+      z = record.home.z;
+    }
+    let y = world.sampleHeight(x, z) ?? planned.y;
+    if (habitat?.heightRange?.(x, z, _range))
+      y = Math.max(_range.min, Math.min(_range.max, planned.y));
     const resource: IResource = {
       id: planned.id,
       name: template,
@@ -751,21 +820,19 @@ export class CreatureSpawner extends Container implements SpawnSite {
       (asset as IAsset).dispose?.();
       throw new Error(`Spawn rule creature '${template}' is not a creature.`);
     }
-    asset.initialPosition.set(planned.x + dx, planned.y, planned.z + dz);
+    asset.initialPosition.set(x, y, z);
     asset.initialRotation.setFromAxisAngle(UP, planned.heading);
     return asset;
   }
 
   private clear(): void {
-    this.chunks.forEach(this.despawnAll);
-    this.chunks.clear();
+    for (const group of [...this.views.values()]) this.despawn(group);
+    for (const group of this.placed) group.flock.clear();
+    this.placed.length = 0;
+    this.adopted.clear();
+    this.population = null;
     this.habitats.clear();
     this.ranges.clear();
     this.drifts.clear();
-    this.reach = DESPAWN_RADIUS;
   }
-
-  private readonly despawnAll = (groups: SpawnGroup[]): void => {
-    for (let i = 0; i < groups.length; i++) this.despawn(groups[i]);
-  };
 }

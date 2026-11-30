@@ -1,5 +1,5 @@
 import { LAKE_WATER } from '../Water';
-import type { BiomeScatter } from './BiomeTypes';
+import type { BiomeCreatures, BiomeScatter } from './BiomeTypes';
 
 // Reed beds along lake shores, from just above the waterline into the shallows.
 export const REEDS: BiomeScatter = {
@@ -13,4 +13,13 @@ export const REEDS: BiomeScatter = {
   ],
   underwater: true,
   noise: { scale: 10, seedSalt: 131, band: { from: 0.35, to: 0.6 } },
+};
+
+// Crows circle over one patch for a while, then fly on to the next.
+export const CROWS: BiomeCreatures = {
+  creature: 'crow',
+  density: 0.1,
+  drift: 2,
+  settle: [15, 30],
+  travel: [60, 100],
 };

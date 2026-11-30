@@ -118,7 +118,6 @@ export class SchoolAsset extends Asset3D {
           z,
           Math.atan2(_forward.x, _forward.z),
           preset.drift,
-          preset.roam,
           habitat
         );
         home.cycle = preset.cycle ?? null;

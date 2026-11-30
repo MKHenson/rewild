@@ -47,6 +47,8 @@ export interface PlannedCreature {
 
 export interface PlannedGroup {
   rule: BiomeCreatures;
+  /** The biome whose rule planned it. */
+  biome: string;
   homeX: number;
   homeZ: number;
   /** Radians about Y the home first drifts along. */
@@ -57,7 +59,7 @@ export interface PlannedGroup {
   school?: { id: string; size: number };
 }
 
-function mix(hash: number, value: number): number {
+export function mix(hash: number, value: number): number {
   hash = Math.imul(hash ^ value, 0x85ebca6b);
   hash ^= hash >>> 13;
   hash = Math.imul(hash, 0xc2b2ae35);
@@ -76,7 +78,7 @@ export function ruleAllows(
   return waterCoverage(rule.depth, rule.shore, _water) > HABITAT_PASS;
 }
 
-function hashString(value: string): number {
+export function hashString(value: string): number {
   let hash = 0x811c9dc5;
   for (let i = 0; i < value.length; i++)
     hash = Math.imul(hash ^ value.charCodeAt(i), 0x01000193);
@@ -100,6 +102,81 @@ export function spawnRandom(
 }
 
 /**
+ * Places one group of the rule in the square `span` metres wide from (`left`,
+ * `top`). Draws from `random` in the same order whether it places or not, so
+ * one rule's groups do not shift another's. Null where the draw lands outside
+ * the biome, the rule's selectors or the habitat.
+ */
+export function placeGroup(
+  rule: BiomeCreatures,
+  biome: string,
+  habitat: Habitat,
+  random: () => number,
+  left: number,
+  top: number,
+  span: number,
+  site: SpawnSite,
+  world: CreatureWorld,
+  nextId: () => string
+): PlannedGroup | null {
+  const [min, max] = rule.group ?? [1, 1];
+  const spread = rule.spread ?? DEFAULT_SPREAD;
+  const homeX = left + random() * span;
+  const homeZ = top + random() * span;
+  const chance = random();
+  const heading = random() * TWO_PI;
+  const size = min + Math.floor(random() * (max - min + 1));
+  // Members gather round one height, as they gather round the home.
+  const groupLevel = random();
+
+  if (chance >= site.biomeWeight(biome, homeX, homeZ)) return null;
+  if (!ruleAllows(rule, world, homeX, homeZ)) return null;
+  if (!habitat.canBe(homeX, homeZ)) return null;
+
+  if (rule.school) {
+    const [least, most] = rule.school;
+    return {
+      rule,
+      biome,
+      homeX,
+      homeZ,
+      heading,
+      members: [],
+      school: {
+        id: nextId(),
+        size: least + Math.floor(random() * (most - least + 1)),
+      },
+    };
+  }
+
+  const members: PlannedCreature[] = [];
+  for (let m = 0; m < size; m++) {
+    for (let attempt = 0; attempt < MEMBER_ATTEMPTS; attempt++) {
+      const angle = random() * TWO_PI;
+      const distance = spread * Math.sqrt(random());
+      const level = random();
+      const x = homeX + Math.sin(angle) * distance;
+      const z = homeZ + Math.cos(angle) * distance;
+      if (!ruleAllows(rule, world, x, z)) continue;
+      if (!habitat.canBe(x, z)) continue;
+
+      let y = world.sampleHeight(x, z) ?? 0;
+      if (habitat.heightRange?.(x, z, _range)) {
+        const { min, max } = _range;
+        const middle = min + groupLevel * (max - min);
+        y = Math.max(min, Math.min(max, middle + (level - 0.5) * spread));
+      }
+
+      members.push({ id: nextId(), x, y, z, heading: random() * TWO_PI });
+      break;
+    }
+  }
+  return members.length
+    ? { rule, biome, homeX, homeZ, heading, members }
+    : null;
+}
+
+/**
  * Every group the chunk at (`cx`, `cy`) spawns, `span` metres square and
  * centred on (`cx`, `cy`) × `span`. The seed and the chunk decide each group,
  * so a chunk with the same ground plans the same creatures. Each rule draws
@@ -119,6 +196,7 @@ export function planChunkSpawns(
   const left = (cx - 0.5) * span;
   const top = (cy - 0.5) * span;
   let index = 0;
+  const nextId = () => `${SPAWN_ID_PREFIX}${cx},${cy}:${index++}`;
 
   for (const biome of biomes) {
     const rules = biome.creatures;
@@ -133,69 +211,20 @@ export function planChunkSpawns(
       const random = spawnRandom(seed, cx, cy, mix(biomeSalt, r));
       const expected = rule.density * hectares;
       const count = Math.floor(expected) + (random() < expected % 1 ? 1 : 0);
-      const [min, max] = rule.group ?? [1, 1];
-      const spread = rule.spread ?? DEFAULT_SPREAD;
-
       for (let g = 0; g < count; g++) {
-        const homeX = left + random() * span;
-        const homeZ = top + random() * span;
-        const chance = random();
-        const heading = random() * TWO_PI;
-        const size = min + Math.floor(random() * (max - min + 1));
-        // Members gather round one height, as they gather round the home.
-        const groupLevel = random();
-
-        if (chance >= site.biomeWeight(biome.name, homeX, homeZ)) continue;
-        if (!ruleAllows(rule, world, homeX, homeZ)) continue;
-        if (!habitat.canBe(homeX, homeZ)) continue;
-
-        if (rule.school) {
-          const [least, most] = rule.school;
-          groups.push({
-            rule,
-            homeX,
-            homeZ,
-            heading,
-            members: [],
-            school: {
-              id: `${SPAWN_ID_PREFIX}${cx},${cy}:${index++}`,
-              size: least + Math.floor(random() * (most - least + 1)),
-            },
-          });
-          continue;
-        }
-
-        const members: PlannedCreature[] = [];
-        for (let m = 0; m < size; m++) {
-          for (let attempt = 0; attempt < MEMBER_ATTEMPTS; attempt++) {
-            const angle = random() * TWO_PI;
-            const distance = spread * Math.sqrt(random());
-            const level = random();
-            const x = homeX + Math.sin(angle) * distance;
-            const z = homeZ + Math.cos(angle) * distance;
-            if (!ruleAllows(rule, world, x, z)) continue;
-            if (!habitat.canBe(x, z)) continue;
-
-            let y = world.sampleHeight(x, z) ?? 0;
-            if (habitat.heightRange?.(x, z, _range)) {
-              const { min, max } = _range;
-              const middle = min + groupLevel * (max - min);
-              y = Math.max(min, Math.min(max, middle + (level - 0.5) * spread));
-            }
-
-            members.push({
-              id: `${SPAWN_ID_PREFIX}${cx},${cy}:${index++}`,
-              x,
-              y,
-              z,
-              heading: random() * TWO_PI,
-            });
-            break;
-          }
-        }
-
-        if (members.length)
-          groups.push({ rule, homeX, homeZ, heading, members });
+        const group = placeGroup(
+          rule,
+          biome.name,
+          habitat,
+          random,
+          left,
+          top,
+          span,
+          site,
+          world,
+          nextId
+        );
+        if (group) groups.push(group);
       }
     }
   }

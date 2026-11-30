@@ -114,6 +114,9 @@ export class School {
   private readonly threatStamp = new Int32Array(MAX_GRID_CELLS);
   private readonly threatFound = new Uint8Array(MAX_GRID_CELLS);
   private readonly threatX = new Float64Array(MAX_GRID_CELLS);
+  /** Where the last threat a member fled from was, across the water. */
+  private fledX = 0;
+  private fledZ = 0;
   private readonly threatY = new Float64Array(MAX_GRID_CELLS);
   private readonly threatZ = new Float64Array(MAX_GRID_CELLS);
   private readonly threatFright = new Float32Array(MAX_GRID_CELLS);
@@ -204,8 +207,15 @@ export class School {
     this.steerTimer -= dt;
     if (!far || this.steerTimer <= 0) {
       this.steerTimer = FAR_STEER_INTERVAL;
+      const calm = this.state !== 'evade';
       this.buildGrid();
       this.steer();
+      if (calm && this.state === 'evade')
+        home.disturb(
+          this.fledX,
+          this.fledZ,
+          this.steering.threatRadius + this.steering.homeRadius
+        );
     }
     this.integrate(dt);
   }
@@ -412,6 +422,8 @@ export class School {
           steering.threat
         );
         if (fear > 0) {
+          this.fledX = this.threatX[c];
+          this.fledZ = this.threatZ[c];
           fx += pull.x;
           fy += pull.y;
           fz += pull.z;

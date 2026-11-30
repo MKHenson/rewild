@@ -195,8 +195,9 @@ the one that wants it most takes over.
 Evade and Seek take control from Wander, so a chicken stops eating and runs. Each can switch to a
 locomotion set while it is in control, for example `flee`.
 
-A creature's **home** is where it was placed or spawned. A placed creature's `radius` property
-changes how far it wanders.
+A creature's **home** starts where it was placed or spawned, and moves as its spawn rule says.
+Placed creatures of one template near each other share a home. A placed creature's `radius`
+property changes how far it wanders round its home.
 
 ### Writing a new mode
 
@@ -376,7 +377,7 @@ A biome lists the creatures that live in it in `creatures`, next to `scatter`, i
 ```ts
 creatures: [
   { creature: 'chicken', density: 0.3, group: [2, 5], spread: 5 },
-  { creature: 'lioness', density: 0.03, group: [3, 5], spread: 8, drift: 0.4, roam: 60 },
+  { creature: 'lioness', density: 0.03, group: [3, 5], spread: 8, drift: 0.7, settle: [60, 240], travel: [180, 420] },
 ],
 ```
 
@@ -386,8 +387,7 @@ creatures: [
 | `density`  | Groups for each hectare.                                          |
 | `group`    | How many animals in a group, smallest and largest. Left out, one. |
 | `spread`   | How far from the group's home, in metres, each animal starts.     |
-| `drift`    | How fast the group's home moves, in m/s. Left out, it stays put.  |
-| `roam`     | How far the home may drift from where it started, in metres.      |
+| `drift`    | How fast the group's home moves, in m/s. Left out, it stays put. It goes anywhere its habitat allows. |
 
 - **The same every time.** The world seed and the chunk decide each group, so a meadow always has
   the same chickens.

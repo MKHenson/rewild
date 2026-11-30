@@ -453,7 +453,10 @@ mask also flutters its fins. Registered in `SwimDebugCommands.ts`.
 Spawning is registered in `CreatureDebugCommands.ts` and works in game only.
 
 ```js
-showCreatureSpawns(); // the spawner's state, land and sea biome weights at the player, and the nearest 20 planned groups
+showCreatureSpawns(); // the spawner's state, land and sea biome weights at the player, and the nearest 20 groups, spawned or not
+goToGroup('tuna'); // moves the player over the home of the nearest tuna group, spawned or not
+goToGroup('tuna', 1); // the second nearest
+refillCreatures(); // slots whose group died refill at the next spawn check instead of after their delay
 showSeaBiomes(); // the water at the player and the sea biome weights over it
 showCreaturesNear(); // placed and spawned creatures within 30m: water depth, mode, habitat, stranded, health, dead
 showCreatureSpawns(100); // more groups

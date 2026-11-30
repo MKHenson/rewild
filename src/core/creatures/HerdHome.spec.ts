@@ -2,7 +2,7 @@ import { LandHabitat } from './Habitat';
 import { HerdHome } from './HerdHome';
 import { TestWorld } from './testWorld';
 
-function setup(speed = 1, roam = 20) {
+function setup(speed = 1) {
   const world = new TestWorld();
   const habitat = new LandHabitat(
     { type: 'land', waterDepth: { from: 0.3, to: 0.2 } },
@@ -13,7 +13,7 @@ function setup(speed = 1, roam = 20) {
     seed = (seed * 16807) % 2147483647;
     return seed / 2147483647;
   };
-  const home = new HerdHome(0, 0, 0, speed, roam, habitat, random);
+  const home = new HerdHome(0, 0, 0, speed, habitat, random);
   return { world, home };
 }
 
@@ -35,15 +35,10 @@ describe('HerdHome', () => {
     expect(Math.hypot(home.x, home.z)).toBeCloseTo(0.5);
   });
 
-  it('stays within its roam of the origin', () => {
-    const { home } = setup(2, 15);
-    let furthest = 0;
-    for (let i = 0; i < 2000; i++) {
-      home.update(0.1);
-      furthest = Math.max(furthest, Math.hypot(home.x, home.z));
-    }
-    expect(furthest).toBeGreaterThan(10);
-    expect(furthest).toBeLessThan(15 + 2 * 0.1 + 0.001);
+  it('goes as far as the habitat allows', () => {
+    const { home } = setup(2);
+    for (let i = 0; i < 5000; i++) home.update(0.1);
+    expect(Math.hypot(home.x, home.z)).toBeGreaterThan(100);
   });
 
   it('rests, then travels, by turns', () => {
@@ -88,8 +83,78 @@ describe('HerdHome', () => {
     expect(Math.hypot(home.x, home.z)).toBeGreaterThan(0.4);
   });
 
+  it('ends a rest and travels away when disturbed', () => {
+    const { home } = setup(1);
+    home.cycle = { settle: [60, 60], travel: [10, 10] };
+    home.update(0.1);
+    expect(home.resting).toBe(true);
+    home.disturb(-5, 0);
+    expect(home.resting).toBe(false);
+    expect(home.timer).toBe(10);
+    home.update(1);
+    expect(home.x).toBeGreaterThan(0.5);
+  });
+
+  it('turns away from a threat while travelling, keeping its timer', () => {
+    const { home } = setup(1);
+    home.cycle = { settle: [1, 1], travel: [30, 30] };
+    run(home, 2);
+    expect(home.moving).toBe(true);
+    const timer = home.timer;
+    home.disturb(0, 10);
+    expect(home.timer).toBe(timer);
+    expect(Math.cos(home.heading)).toBeLessThan(-0.99);
+  });
+
+  it('moves clear of a near threat when disturbed', () => {
+    const { home } = setup(1);
+    home.disturb(-5, 0, 30);
+    expect(home.x).toBeCloseTo(25);
+    expect(home.z).toBeCloseTo(0);
+  });
+
+  it('stays where it is when the threat is already far enough', () => {
+    const { home } = setup(1);
+    home.disturb(-40, 0, 30);
+    expect(home.x).toBe(0);
+    expect(home.z).toBe(0);
+  });
+
+  it('moves only as far clear as the habitat allows', () => {
+    const { world, home } = setup(1);
+    world.depth = (x) => (x > 12 ? 2 : 0);
+    home.disturb(-5, 0, 30);
+    expect(home.x).toBeGreaterThan(0);
+    expect(home.x).toBeLessThanOrEqual(12);
+  });
+
+  it('stays put when disturbed with no drift', () => {
+    const { home } = setup(0);
+    home.disturb(5, 5);
+    home.update(1);
+    expect(home.x).toBe(0);
+    expect(home.z).toBe(0);
+  });
+
+  it('wanders alike at any update rate', () => {
+    const spread = (dt: number) => {
+      let sum = 0;
+      for (let trial = 0; trial < 200; trial++) {
+        const habitat = new LandHabitat({ type: 'land' }, new TestWorld());
+        const home = new HerdHome(0, 0, 0, 0.1, habitat, Math.random);
+        for (let t = 0; t < 20; t += dt) home.update(dt);
+        sum += home.heading * home.heading;
+      }
+      return sum / 200;
+    };
+    const perFrame = spread(1 / 60);
+    const perCheck = spread(0.5);
+    expect(perCheck / perFrame).toBeGreaterThan(0.6);
+    expect(perCheck / perFrame).toBeLessThan(1.6);
+  });
+
   it('does not drift into the water', () => {
-    const { world, home } = setup(2, 100);
+    const { world, home } = setup(2);
     world.depth = (x) => (x > 5 ? 2 : 0);
     home.heading = Math.PI / 2;
     for (let i = 0; i < 2000; i++) {

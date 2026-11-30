@@ -24,7 +24,7 @@ function setup(size = 60, drift = 0) {
   world.shore = () => 100;
   const habitat = new WaterHabitat(SARDINE.habitat, world);
   const random = seeded();
-  const home = new HerdHome(0, 0, 0, drift, 40, habitat, random);
+  const home = new HerdHome(0, 0, 0, drift, habitat, random);
   const school = new School(
     SARDINE.steering,
     SARDINE.swim,
@@ -36,7 +36,7 @@ function setup(size = 60, drift = 0) {
     3,
     random
   );
-  return { world, school };
+  return { world, school, home };
 }
 
 function run(school: School, seconds: number, dt = 1 / 30) {
@@ -232,6 +232,24 @@ describe('School', () => {
     school.update(1 / 30, false);
     expect(school.asPoint).toBe(false);
     expect(school.px[5]).not.toBe(x);
+  });
+
+  it('moves its home on, away from the threat, as it takes fright', () => {
+    const { world, school, home } = setup(60, 0.5);
+    home.cycle = { settle: [100, 100], travel: [20, 20] };
+    home.resting = true;
+    home.timer = 100;
+    run(school, 1);
+    expect(home.resting).toBe(true);
+    world.player = new Vector3(school.px[0] - 1, school.py[0], school.pz[0]);
+    run(school, 0.5);
+    expect(home.resting).toBe(false);
+    const awayX = home.x - world.player.x;
+    const awayZ = home.z - world.player.z;
+    const along =
+      (Math.sin(home.heading) * awayX + Math.cos(home.heading) * awayZ) /
+      Math.hypot(awayX, awayZ);
+    expect(along).toBeGreaterThan(0.9);
   });
 
   it('brings a member stranded on dry ground back toward home', () => {
