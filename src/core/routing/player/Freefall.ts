@@ -14,7 +14,11 @@ export const FREEFALL_FULL = 45;
  * fall is held back by drag that grows with the square of its speed, easing it
  * to TERMINAL_FALL. Rising is not dragged.
  */
-export function fallStep(velocity: number, gravity: number, dt: number): number {
+export function fallStep(
+  velocity: number,
+  gravity: number,
+  dt: number
+): number {
   if (velocity >= 0) return velocity + gravity * dt;
   const share = velocity / TERMINAL_FALL;
   return Math.max(

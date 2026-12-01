@@ -1,0 +1,387 @@
+import { ICameraController, PerspectiveCamera } from 'rewild-renderer';
+import { Level, Node } from 'rewild-routing';
+import { PersonalAssistant } from '../../assistant/PersonalAssistant';
+import { MouseRay } from '../../assistant/MouseRay';
+import { createSkinnedArms } from '../../assistant/AssistantArms';
+import { levelPortal } from '../../assistant/PortalTab';
+import { audio, footstepsDef, voiceDef } from '../../audio/audio';
+import { PlayerSounds } from '../../audio/PlayerSounds';
+import { DamageSource } from '../../creatures/Health';
+import { Prey, gamePrey } from '../../creatures/Prey';
+import { Threat, gameThreats } from '../../creatures/Threats';
+import { Inventory, ItemStack } from '../../inventory/Inventory';
+import { WorldItem } from '../../inventory/WorldItems';
+import { Asset3D } from '../Asset3D';
+import { StateMachineData } from '../Types';
+import { BodyTemperature } from './BodyTemperature';
+import { Hud } from './Hud';
+import { OXYGEN_FULL, Oxygen } from './Oxygen';
+import { PlayerFlashlight } from './PlayerFlashlight';
+import { PlayerInput, lockPointer } from './PlayerInput';
+import { PlayerItems } from './PlayerItems';
+import { PlayerMovement } from './PlayerMovement';
+import { PlayerPrey } from './PlayerPrey';
+import { PlayerVitals } from './PlayerVitals';
+import { STAMINA_FULL, Stamina } from './Stamina';
+
+/**
+ * The player in a running game. It joins the parts that each own one job:
+ * input, movement, vitals, items and the flashlight. It owns the HUD, the
+ * personal assistant, the sounds, and what the rest of the game asks of the
+ * player.
+ */
+export class Player extends Node {
+  /** The player in the running game, for the console. */
+  static current: Player | null = null;
+
+  cameraController: ICameraController;
+  asset: Asset3D;
+  // Movement reads the input and the vitals as it is made.
+  readonly input = new PlayerInput(this);
+  readonly vitals = new PlayerVitals();
+  readonly movement = new PlayerMovement(this);
+  readonly items = new PlayerItems(this);
+  /** How creatures see the player as a threat. */
+  readonly threat: Threat = {
+    fright: 1,
+    position: (out) => {
+      if (!this.asset) return false;
+      out.copy(this.asset.transform.position);
+      return true;
+    },
+  };
+  /** The player as the dealer of a blow. */
+  readonly source: DamageSource = {
+    kind: 'player',
+    position: (out) => this.threat.position(out),
+  };
+  /** The player as something predators hunt and jellyfish sting. */
+  readonly prey: Prey = new PlayerPrey(this);
+  /** Flies where the camera looks, faster, with hunger and oxygen held. */
+  godMode: boolean = false;
+  /** Called once when health reaches zero. */
+  onDeath: (() => void) | null = null;
+  private _hud: Hud | null = null;
+  private _sounds: PlayerSounds | null = null;
+  private _flashlight: PlayerFlashlight | null = null;
+  private _assistant: PersonalAssistant | null = null;
+  private _mouseRay: MouseRay | null = null;
+  private _menuOpen = false;
+  private _dead: boolean = false;
+
+  setCamera(cameraController: ICameraController): void {
+    this.cameraController = cameraController;
+    this.asset = new Asset3D(cameraController.camera.transform);
+  }
+
+  get hud(): Hud | null {
+    return this._hud;
+  }
+
+  get sounds(): PlayerSounds | null {
+    return this._sounds;
+  }
+
+  get dead(): boolean {
+    return this._dead;
+  }
+
+  /** What the player carries. It lasts for one play session. */
+  get inventory(): Inventory {
+    return this.items.inventory;
+  }
+
+  get hunger(): f32 {
+    return this.vitals.hunger;
+  }
+
+  set hunger(value: f32) {
+    this.vitals.hunger = value;
+  }
+
+  get health(): f32 {
+    return this.vitals.health;
+  }
+
+  /** Lowering it counts as damage from the world. */
+  set health(value: f32) {
+    this.vitals.health = value;
+  }
+
+  get stamina(): Stamina {
+    return this.vitals.stamina;
+  }
+
+  get oxygen(): Oxygen {
+    return this.vitals.oxygen;
+  }
+
+  get bodyTemperature(): BodyTemperature {
+    return this.vitals.body;
+  }
+
+  /** World height of the bottom of the player's body. */
+  get feetY(): f32 {
+    return this.movement.feetY;
+  }
+
+  /** Lowers health by `amount`, dealt by `source`. */
+  damage(amount: number, source: DamageSource): void {
+    if (this._dead) return;
+    this.vitals.damage(amount, source);
+  }
+
+  /** Moves the capsule's centre to (`x`, `y`, `z`) at rest. False before the capsule exists. */
+  teleport(x: number, y: number, z: number): boolean {
+    return this.movement.teleport(x, y, z);
+  }
+
+  /** Drops any slide and ground contact, e.g. after a teleport. */
+  stopMotion(): void {
+    this.movement.stopMotion();
+  }
+
+  requestLock(): void {
+    if (this._dead) return;
+    lockPointer();
+  }
+
+  /** True while the personal assistant is open, so the mouse is free for it. */
+  get assistantOpen(): boolean {
+    return !!this._assistant?.isOpen;
+  }
+
+  /** True while the backpack is open. */
+  get inventoryOpen(): boolean {
+    return this.items.isOpen;
+  }
+
+  /** True while the assistant or the backpack has the mouse, so losing the lock opens no menu. */
+  get mouseFree(): boolean {
+    return this.assistantOpen || this.inventoryOpen;
+  }
+
+  /** Opens the personal assistant and frees the mouse to point at it. */
+  openAssistant(): void {
+    const assistant = this._assistant;
+    const canvas = this.data?.renderer.canvas;
+    if (!assistant || assistant.isOpen || this._dead || !canvas) return;
+    const camera = this.cameraController as PerspectiveCamera;
+    assistant.open(camera.fov, camera.aspect);
+    this._fadeHud();
+    if (document.pointerLockElement) document.exitPointerLock();
+    this._mouseRay?.attach(canvas);
+  }
+
+  /**
+   * Closes the personal assistant. With `relock`, it locks the mouse again.
+   * Without it, the next click on the canvas locks it.
+   */
+  closeAssistant(relock = true): void {
+    const assistant = this._assistant;
+    if (!assistant?.isOpen) return;
+    assistant.close();
+    this._fadeHud();
+    this._mouseRay?.detach();
+    if (relock) this.requestLock();
+  }
+
+  /** Opens the backpack and frees the mouse. */
+  openInventory(): void {
+    this.items.open();
+  }
+
+  /** Closes the backpack. With `relock`, it locks the mouse again. */
+  closeInventory(relock = true): void {
+    this.items.close(relock);
+  }
+
+  /** Takes the stack out of the world and opens the backpack with it carried. */
+  pickUp(item: WorldItem): void {
+    this.items.pickUp(item);
+  }
+
+  /** Puts the stack on the ground in front of the player. False when its item has no model. */
+  dropStack(stack: ItemStack): boolean {
+    return this.items.drop(stack);
+  }
+
+  /** Uses one of the item in slot `i` of the inventory. */
+  useItem(i: number): boolean {
+    return this.items.use(i);
+  }
+
+  /** Empties the inventory, puts on the small pack and gives the starting items. */
+  resetInventory(): void {
+    this.items.reset();
+  }
+
+  /** Crouches or stands, on land and out of god mode. */
+  toggleCrouch(): void {
+    const movement = this.movement;
+    if (!movement.water.swimming && !this.godMode)
+      movement.crouching = !movement.crouching;
+  }
+
+  toggleFlashlight(): void {
+    const flashlight = this._flashlight;
+    if (!flashlight) return;
+    flashlight.on = !flashlight.on;
+    this._sounds?.flashlight();
+  }
+
+  /** Hides the HUD bars while a menu, game over or a loading screen shows. */
+  setMenuOpen(open: boolean): void {
+    this._menuOpen = open;
+    this._fadeHud();
+  }
+
+  /** Sync internal yaw/pitch from the camera quaternion (e.g. after an external lookAt). */
+  syncLookFromCamera(): void {
+    this.input.lookFrom(this.cameraController.camera.transform.quaternion);
+  }
+
+  private get data(): StateMachineData | undefined {
+    return this.stateMachine?.data as StateMachineData | undefined;
+  }
+
+  // The HUD bars fade out while the personal assistant or a menu shows.
+  private _fadeHud(): void {
+    if (!this._hud) return;
+    this._hud.root.style.opacity = this._menuOpen || this.assistantOpen ? 0 : 1;
+  }
+
+  mount(): void {
+    super.mount();
+    Player.current = this;
+    gameThreats.add(this.threat);
+    gamePrey.add(this.prey);
+
+    const data = this.data!;
+    const renderer = data.renderer;
+    this._hud ??= new Hud(renderer.ui);
+    this._fadeHud();
+    this.input.createLook(renderer.ui);
+    this._assistant ??= new PersonalAssistant(
+      () =>
+        levelPortal(
+          this.stateMachine?.nodes.find(
+            (node): node is Level => node instanceof Level
+          ) ?? null
+        ),
+      // The click that pressed Close goes on to the canvas, and the canvas's
+      // click handler locks the mouse. Locking here too would ask twice.
+      () => this.closeAssistant(false),
+      createSkinnedArms(renderer)
+    );
+    this._mouseRay ??= new MouseRay(renderer.ui.input, this.cameraController);
+    this.cameraController.camera.transform.addChild(this._assistant.rig);
+    this.items.mount(renderer);
+
+    this.vitals.attach(this._hud);
+    this.vitals.reset();
+    this._hud.reset();
+    this._dead = false;
+    this.input.release();
+    this.cameraController.camera.transform.position.set(0, 0, -10);
+    this.cameraController.camera.lookAt(0, 0, 0);
+    this.syncLookFromCamera();
+    this.movement.mount(data);
+
+    this._sounds?.dispose();
+    const scope = data.gameManager?.levelSound;
+    this._sounds = scope
+      ? new PlayerSounds(audio, scope, footstepsDef(), voiceDef())
+      : null;
+
+    this.input.attach(renderer.canvas);
+    this._flashlight ??= new PlayerFlashlight();
+    this._flashlight.mount(renderer.scene);
+  }
+
+  unMount(): void {
+    super.unMount();
+    if (Player.current === this) Player.current = null;
+    gameThreats.remove(this.threat);
+    gamePrey.remove(this.prey);
+
+    this.input.detach();
+    this._mouseRay?.detach();
+    this._assistant?.hide();
+    this._assistant?.rig.removeFromParent();
+    this.items.unMount();
+    this._fadeHud();
+    this._flashlight?.unMount();
+    this.movement.unMount();
+    this._sounds?.dispose();
+    this._sounds = null;
+  }
+
+  /** Takes the capsule and the character controller out of the physics world. */
+  dispose(): void {
+    super.dispose();
+    this.items.dispose();
+    this.movement.dispose();
+  }
+
+  onUpdate(delta: f32, total: u32): void {
+    const alive = !this._dead;
+    const { input, movement, vitals } = this;
+    const data = this.data;
+    input.readGamepad(data?.gameManager, delta);
+    this._assistant?.update(delta);
+    this._hud?.update(delta);
+    this.items.aim(delta);
+    this.items.update(delta);
+    movement.orient(delta, alive);
+
+    const flying = movement.update(delta, alive);
+    const live = !flying && movement.ground.spawnResolved && alive;
+    if (live) {
+      vitals.digest(delta);
+      vitals.breathe(movement.water.cameraUnderWater, delta);
+    }
+    const sky = data?.renderer?.sky?.skyRenderer;
+    if (!flying && sky) vitals.weather(sky, movement.water.swimming, delta);
+    vitals.showBars();
+
+    const sounds = this._sounds;
+    if (!flying && sounds && alive) {
+      const s = sounds.state;
+      s.wetness = sky?.rainWetness.soak ?? 0;
+      s.windiness = sky?.wind.vec[2] ?? 0;
+      s.stamina = vitals.stamina.value / STAMINA_FULL;
+      s.bodyTemperature = vitals.body.value;
+      s.oxygen = vitals.oxygen.value / OXYGEN_FULL;
+      s.health = vitals.health;
+      s.hunger = vitals.hunger;
+      sounds.update(delta);
+    }
+
+    const eye = this.cameraController.camera.transform.position;
+    this._flashlight?.place(eye.x, eye.y, eye.z, input.yaw, input.pitch);
+    if (flying) return;
+
+    input.aimPointer(
+      data?.gameManager?.RAPIER,
+      movement.rapierWorld,
+      movement.capsuleBody,
+      eye.x,
+      eye.y,
+      eye.z,
+      alive
+    );
+    if (alive && vitals.dead) this._die(movement.hurtSpeed);
+  }
+
+  /** Kills the player, the head already falling at `speed` metres a second. */
+  private _die(speed: f32): void {
+    this._dead = true;
+    this.movement.collapse(speed);
+    this._sounds?.die();
+    this.input.release();
+    this.closeAssistant(false);
+    this.closeInventory(false);
+    this.onDeath?.();
+  }
+}

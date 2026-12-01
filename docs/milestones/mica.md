@@ -352,7 +352,7 @@ heat.value = 0.9; // the marker moves up, and the hot end glows
 
 ### The HUD
 
-The HUD is `Hud` in `src/core/routing/Hud.ts`. `Player` gives it values and calls `update` each
+The HUD is `Hud` in `src/core/routing/player/Hud.ts`. `Player` gives it values and calls `update` each
 frame.
 
 - **The plate.** The bars sit on a glass plate at the bottom of the screen, each with an icon:
@@ -486,6 +486,7 @@ carry.slot<Item>(cell, {
 });
 
 carry.held; // the carried item, or null
+carry.hold(item, slot); // carries an item from no slot, such as one picked up in the world
 carry.onChange = (held) => redraw();
 carry.onReturn = (item, from, reason) => (reason === 'outside' ? world.drop(item) : items.stow(item, from));
 carry.cancel();
@@ -521,6 +522,11 @@ came from, and a reason. Without `onReturn`, the item goes back to that slot.
 | `'cancel'`  | Escape, B, or `cancel()`                                                 |
 | `'outside'` | A click on a modal's backdrop, off every surface, or a right click off a slot |
 | `'closed'`  | The slot's surface closes                                                |
+
+**Carrying an item from no slot.** `hold(item, slot)` starts a carry with an item that came from
+outside the slots. The slot draws its ghost, and `onReturn` names it as where the item came from.
+An item already carried goes to `onReturn` first, with `cancel`. The backpack uses it when the player
+picks an item up in the world.
 
 - **Make slots focusable** so the keys and the gamepad can reach them. With the keys, the ghost
   shows over the focused slot.
@@ -566,11 +572,11 @@ too, through `UIInput.ray`.
 
 ## The personal assistant
 
-The assistant is a menu on the player's wrist. Press **I**. The left arm comes up, and a glass
+The assistant is a menu on the player's wrist. Press **P**. The left arm comes up, and a glass
 panel comes out of the watch and stops in front of the player. The level shows through it. The mouse
 is free, so the player can click it, and they can still walk.
 
-- **Close it** with I again or its Close button. The panel goes back into the watch and the arm goes
+- **Close it** with P again or its Close button. The panel goes back into the watch and the arm goes
   down.
 - **Escape or Start** closes it and opens the in-game menu. Dying closes it too.
 - **It does not pause the game.**

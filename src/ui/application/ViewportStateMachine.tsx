@@ -1,6 +1,6 @@
 import { Component, Loading, Pane3D, register } from 'rewild-ui';
 import { Renderer, loadActivity } from 'rewild-renderer';
-import { Player } from 'src/core/routing/Player';
+import { Player } from 'src/core/routing/player/Player';
 import { GameManager } from 'src/core/GameManager';
 import { GameLoadError } from './GameLoadError';
 import { LocationPanel } from './common/LocationPanel';

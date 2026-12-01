@@ -1,6 +1,6 @@
 import { IResource } from 'models';
 import { Level } from 'rewild-routing';
-import { Player } from '../routing/Player';
+import { Player } from '../routing/player/Player';
 import { PortalAsset } from '../routing/PortalAsset';
 import { actionsOf, doAssetAction } from '../routing/actions';
 

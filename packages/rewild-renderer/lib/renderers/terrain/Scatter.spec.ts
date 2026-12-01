@@ -642,6 +642,57 @@ describe('scatterChunk', () => {
       expect(at()!.key).toBe(all.ids![2]);
       expect(at({ killSet })).toBeNull();
     });
+
+    it('skips layers outside the filter', () => {
+      const all = scatterChunk(CHUNK, SEED, new Vector2(0, 0), dense, heights, {
+        withIds: true,
+      })[0];
+      const base = 3 * SCATTER_INSTANCE_STRIDE;
+      const at = (layers: Set<string>) =>
+        pickScatterInstance(
+          CHUNK,
+          SEED,
+          new Vector2(0, 0),
+          dense,
+          heights,
+          all.data[base],
+          all.data[base + 2],
+          0.5,
+          undefined,
+          { layers }
+        );
+
+      expect(at(new Set(['granite_pebble_01']))!.key).toBe(all.ids![3]);
+      expect(at(new Set(['cardinal_flower_01']))).toBeNull();
+    });
+
+    it('ranks by the filter score, and leaves out Infinity', () => {
+      const all = scatterChunk(CHUNK, SEED, new Vector2(0, 0), dense, heights, {
+        withIds: true,
+      })[0];
+      const near = 4 * SCATTER_INSTANCE_STRIDE;
+      const x = all.data[near];
+      const z = all.data[near + 2];
+      const at = (score: (x: number, y: number, z: number) => number) =>
+        pickScatterInstance(
+          CHUNK,
+          SEED,
+          new Vector2(0, 0),
+          dense,
+          heights,
+          x,
+          z,
+          6,
+          undefined,
+          { score }
+        );
+
+      // The farthest in reach wins when the score favours distance.
+      const far = at((px, _py, pz) => -Math.hypot(px - x, pz - z));
+      expect(far!.key).not.toBe(all.ids![4]);
+      expect(far!.distance).toBeGreaterThan(1);
+      expect(at(() => Infinity)).toBeNull();
+    });
   });
 
   it('grows past its initial capacity without dropping instances', () => {

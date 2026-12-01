@@ -74,6 +74,17 @@ export class Gamepad {
     readStick(pad?.axes[2] ?? 0, pad?.axes[3] ?? 0, this.look);
   }
 
+  /** True while any button is down or either stick is pushed. */
+  get active(): boolean {
+    return (
+      this.down.some(Boolean) ||
+      this.move.x !== 0 ||
+      this.move.y !== 0 ||
+      this.look.x !== 0 ||
+      this.look.y !== 0
+    );
+  }
+
   /** True while the button is down. */
   held(button: GamepadButton): boolean {
     return this.down[button] ?? false;

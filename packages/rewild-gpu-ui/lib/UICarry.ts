@@ -142,6 +142,17 @@ export class UICarry {
     return null;
   }
 
+  /**
+   * Carries an item that came from no slot, such as one picked up in the
+   * world. `from` draws its ghost and is where `onReturn` says it came from.
+   * An item already carried goes to `onReturn` first, with `cancel`.
+   */
+  hold<T>(item: T, from: UISlot<T>): void {
+    if (this._held !== null) this.cancel();
+    this.setHeld(item, from);
+    this.update();
+  }
+
   /** Gives the carried item to `onReturn`. */
   cancel(reason: UIReturnReason = 'cancel'): void {
     const item = this._held;

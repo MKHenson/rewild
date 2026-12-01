@@ -1,7 +1,7 @@
 import { StateMachine } from 'rewild-routing';
 import { Renderer } from 'rewild-renderer';
 import { Pane3D } from 'rewild-ui';
-import { Player } from './routing/Player';
+import { Player } from './routing/player/Player';
 import { Clock } from './Clock';
 import {
   applyLevelAtmosphere,
@@ -313,10 +313,11 @@ export class GameManager {
 
   /**
    * Losing the pointer, such as to Escape, opens the menu. The personal
-   * assistant frees the pointer too, and that does not open the menu.
+   * assistant and the backpack free the pointer too, and that does not open
+   * the menu.
    */
   private _handlePointerlockChange() {
-    if (!document.pointerLockElement && !this.player.assistantOpen)
+    if (!document.pointerLockElement && !this.player.mouseFree)
       this.menus?.openMenu();
   }
 
@@ -328,6 +329,7 @@ export class GameManager {
   private _handleKeyDown(event: KeyboardEvent) {
     if (event.key !== 'Escape') return;
     this.player.closeAssistant(false);
+    this.player.closeInventory(false);
     this.menus?.openMenu();
   }
 
@@ -335,6 +337,7 @@ export class GameManager {
   private openMenuFromPad(): void {
     if (this.menus?.state !== 'playing') return;
     this.player.closeAssistant(false);
+    this.player.closeInventory(false);
     this.menus.openMenu();
     if (document.pointerLockElement) document.exitPointerLock();
   }

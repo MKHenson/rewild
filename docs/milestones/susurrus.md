@@ -408,7 +408,7 @@ long dive, panting in the desert sun, shivering in snow, hurt after a fall.
 
 **Files to look at:** `PlayerSounds.ts`, `Footsteps.ts`, `BodySound.ts`, `SwimSound.ts`,
 `DripSound.ts`, `SlideSound.ts`, `VoiceSound.ts`, `templates/footsteps.json`,
-`templates/voice.json`, and the stats in `src/core/routing/utils/`.
+`templates/voice.json`, and the stats in `src/core/routing/player/`.
 
 ---
 

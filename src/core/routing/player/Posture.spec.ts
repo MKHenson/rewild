@@ -57,9 +57,9 @@ describe('collapseShare', () => {
 
   it('keeps falling at once from a landing', () => {
     const time = collapseTime(DROP, COLLAPSE_SPEED_MAX);
-    expect(collapseShare(time * 0.25, time, COLLAPSE_SPEED_MAX)).toBeGreaterThan(
-      0.2
-    );
+    expect(
+      collapseShare(time * 0.25, time, COLLAPSE_SPEED_MAX)
+    ).toBeGreaterThan(0.2);
   });
 
   it('bounces up a little on landing and settles on the ground', () => {

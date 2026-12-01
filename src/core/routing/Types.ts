@@ -1,5 +1,5 @@
 import { Renderer } from 'rewild-renderer';
-import { Player } from './Player';
+import { Player } from './player/Player';
 import { GameManager } from '../GameManager';
 
 export type StateMachineData = {

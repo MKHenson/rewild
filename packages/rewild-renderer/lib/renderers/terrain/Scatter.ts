@@ -156,8 +156,30 @@ export interface ScatterPick {
   x: number;
   y: number;
   z: number;
+  /** Its uniform scale. */
+  scale: number;
   /** Horizontal metres from the query point. */
   distance: number;
+  /** What ranked it: its filter's score, or its horizontal distance squared. */
+  score: number;
+}
+
+/** Which instances a pick considers, and how it ranks them. */
+export interface ScatterPickFilter {
+  /** Limits the pick to these layers. */
+  layers?: ReadonlySet<string>;
+  /**
+   * Ranks an instance by its chunk-local position, its layer and its scale,
+   * the lowest first. Infinity leaves it out. Without it, the nearest across
+   * the ground wins.
+   */
+  score?: (
+    x: number,
+    y: number,
+    z: number,
+    layer: string,
+    scale: number
+  ) => number;
 }
 
 /**
@@ -174,6 +196,10 @@ export interface ScatterPick {
  *
  * Horizontal distance because the author is pointing at the ground: the ray
  * hits the terrain, and the instance standing on it is what they mean.
+ *
+ * `filter` limits the pick to some layers, so a flower in the grass is not
+ * lost to a nearer blade, and can rank the instances in another way, such as
+ * by how close each comes to a line of sight.
  */
 export function pickScatterInstance(
   chunkSize: number,
@@ -184,8 +210,11 @@ export function pickScatterInstance(
   localX: number,
   localZ: number,
   radius: number,
-  options?: ScatterChunkOptions
+  options?: ScatterChunkOptions,
+  filter?: ScatterPickFilter
 ): ScatterPick | null {
+  const layers = filter?.layers;
+  const score = filter?.score;
   const half = ((chunkSize - 1) / 2) * TERRAIN_METERS_PER_SAMPLE;
   // Chunk-local metres to sample space, the box clipped to the chunk. +z is
   // -sy, the same convention the mesh and the heightfield use.
@@ -211,20 +240,32 @@ export function pickScatterInstance(
   });
 
   let best: ScatterPick | null = null;
-  let bestDistSq = radius * radius;
+  const radiusSq = radius * radius;
+  let bestScore = score ? Infinity : radiusSq;
 
   for (const instances of results) {
     const { data, ids, count } = instances;
-    if (!ids) continue;
+    if (!ids || (layers && !layers.has(instances.layer))) continue;
 
     for (let i = 0; i < count; i++) {
       const base = i * SCATTER_INSTANCE_STRIDE;
       const dx = data[base] - localX;
       const dz = data[base + 2] - localZ;
       const distSq = dx * dx + dz * dz;
-      if (distSq > bestDistSq) continue;
+      if (distSq > radiusSq) continue;
+      const rank = score
+        ? score(
+            data[base],
+            data[base + 1],
+            data[base + 2],
+            instances.layer,
+            data[base + 7]
+          )
+        : distSq;
+      // A score must beat the best, so Infinity never wins. A distance may tie.
+      if (score ? !(rank < bestScore) : rank > bestScore) continue;
 
-      bestDistSq = distSq;
+      bestScore = rank;
       best = {
         layer: instances.layer,
         slot: instances.slot,
@@ -232,7 +273,9 @@ export function pickScatterInstance(
         x: data[base],
         y: data[base + 1],
         z: data[base + 2],
+        scale: data[base + 7],
         distance: Math.sqrt(distSq),
+        score: rank,
       };
     }
   }
