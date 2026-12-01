@@ -7,7 +7,7 @@ import {
 import { Habitat } from '../Habitat';
 import { WORLD_DAMAGE } from '../Health';
 import { MovementSystem } from '../MovementSystem';
-import { TestAnimator, TestPrey, TestWorld } from '../testWorld';
+import { TestAnimator, TestPrey, TestSounds, TestWorld } from '../testWorld';
 import { ThreatField } from '../Threats';
 import { Hunt } from './Hunt';
 import { Seek } from './Seek';
@@ -156,6 +156,23 @@ describe('Hunt', () => {
     empty.world.prey.add(new TestPrey('fish', [[40, 0, 0]]));
     empty.run(3);
     expect(empty.mode.prey).not.toBeNull();
+  });
+
+  it('bites with a sound where the blow lands', () => {
+    const { world, mode, system, run } = setup();
+    const sounds = new TestSounds();
+    system.sounds = sounds;
+    const fish = new TestPrey('fish', [[10, 0, 0]], 1);
+    world.prey.add(fish);
+    run(15, () => mode.kills > 0);
+
+    const bites = sounds.named('bite');
+    expect(mode.kills).toBe(1);
+    expect(bites.length).toBe(1);
+    const [x, , z] = bites[0];
+    expect(Math.hypot(x - system.x, z - system.z)).toBeLessThan(
+      BITE.reach + 0.5
+    );
   });
 
   it('digests over time and fills by the meal a kill makes', () => {

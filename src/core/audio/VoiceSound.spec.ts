@@ -24,6 +24,8 @@ import {
   easeEffort,
   gaspSound,
   painSound,
+  PAIN_UNDER_CUTOFF,
+  PAIN_UNDER_LEVEL,
   recoveryEffort,
   staminaEffort,
 } from './VoiceSound';
@@ -229,15 +231,17 @@ describe('VoiceSound', () => {
     run(frame);
     const filter = sources('pain-small')[1].outputs[0] as FakeBiquadFilterNode;
     expect(filter).toBeInstanceOf(FakeBiquadFilterNode);
-    expect(filter.frequency.value).toBe(UNDER_WATER_CUTOFF);
+    expect(filter.frequency.value).toBe(PAIN_UNDER_CUTOFF);
     const amp = filter.outputs[0] as FakeGainNode;
-    expect(amp.gain.value).toBeCloseTo(UNDER_WATER_LEVEL, 6);
+    expect(amp.gain.value).toBeCloseTo(PAIN_UNDER_LEVEL, 6);
 
     input.oxygen = STRAIN_BELOW;
     run(CLIP);
     const strain = sources('breath-strain')[0]
       .outputs[0] as FakeBiquadFilterNode;
     expect(strain.frequency.value).toBe(UNDER_WATER_CUTOFF);
+    const strainAmp = strain.outputs[0] as FakeGainNode;
+    expect(strainAmp.gain.value).toBeLessThanOrEqual(UNDER_WATER_LEVEL);
   });
 
   it('grunts sized to the damage, and not for a slow drain', () => {

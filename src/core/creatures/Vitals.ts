@@ -1,6 +1,7 @@
 import { Vector3 } from 'rewild-common';
 import { createWaterQuerySample } from 'rewild-renderer';
 import { CreaturePreset, DeathSettings } from './CreaturePresets';
+import { HIT_WATER_SPEED } from './CreatureSounds';
 import { HeightRange } from './Habitat';
 import { Damageable, DamageSource, Health, WORLD_DAMAGE } from './Health';
 import { GRAVITY, MovementSystem } from './MovementSystem';
@@ -246,6 +247,15 @@ export class Vitals implements Damageable {
       movement.verticalSpeed -= GRAVITY * dt;
       movement.y += movement.verticalSpeed * dt;
       if (movement.y <= rest) {
+        const speed = -movement.verticalSpeed;
+        if (wet && speed > HIT_WATER_SPEED)
+          movement.sounds?.hitWater(
+            movement.x,
+            rest,
+            movement.z,
+            movement.length,
+            speed
+          );
         movement.y = rest;
         movement.verticalSpeed = 0;
       }

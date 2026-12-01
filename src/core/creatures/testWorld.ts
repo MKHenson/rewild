@@ -1,6 +1,7 @@
 import { LocomotionSetName } from 'models';
 import { Vector3 } from 'rewild-common';
 import { WaterQuerySample } from 'rewild-renderer';
+import { CreatureSounds } from './CreatureSounds';
 import { CreatureWorld } from './Habitat';
 import { DamageSource } from './Health';
 import { Appetite, Prey, PreyField, PreyRange, PreySample } from './Prey';
@@ -149,5 +150,36 @@ export class TestAnimator implements ICreatureAnimator {
   setLocomotion(name: LocomotionSetName): void {
     this.locomotion = name;
     this.calls.push(`set ${name}`);
+  }
+}
+
+/** Records the creature sounds asked for, as `name` plus its arguments. */
+export class TestSounds implements CreatureSounds {
+  readonly calls: { name: string; args: number[] }[] = [];
+
+  splash(x: number, y: number, z: number, length: number): void {
+    this.calls.push({ name: 'splash', args: [x, y, z, length] });
+  }
+
+  hitWater(
+    x: number,
+    y: number,
+    z: number,
+    length: number,
+    speed: number
+  ): void {
+    this.calls.push({ name: 'hitWater', args: [x, y, z, length, speed] });
+  }
+
+  bite(x: number, y: number, z: number): void {
+    this.calls.push({ name: 'bite', args: [x, y, z] });
+  }
+
+  sting(x: number, y: number, z: number): void {
+    this.calls.push({ name: 'sting', args: [x, y, z] });
+  }
+
+  named(name: string): number[][] {
+    return this.calls.filter((c) => c.name === name).map((c) => c.args);
   }
 }

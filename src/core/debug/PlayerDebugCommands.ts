@@ -1,3 +1,5 @@
+import { painSound } from '../audio/VoiceSound';
+import { WORLD_DAMAGE } from '../creatures/Health';
 import { Player } from '../routing/Player';
 import { STAMINA_FULL } from '../routing/utils/Stamina';
 import { OXYGEN_FULL } from '../routing/utils/Oxygen';
@@ -42,6 +44,17 @@ export function registerPlayerDebugCommands() {
     }
     p.health = v;
     console.log(`Health → ${v}`);
+  };
+
+  (window as any).hurtPlayer = (amount: number = 10) => {
+    const p = player('hurtPlayer');
+    if (!p) return;
+    p.damage(amount, WORLD_DAMAGE);
+    console.log(
+      `Hurt ${amount} → health ${p.health.toFixed(1)}, grunt ${
+        painSound(amount) ?? 'none'
+      }`
+    );
   };
 
   (window as any).setHunger = (value?: number) => {

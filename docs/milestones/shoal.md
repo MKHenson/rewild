@@ -444,6 +444,15 @@ Susurrus plays the sounds. Each stage lists the files to make when it is ready, 
 | 3     | Spear thrust in air and under water, a hit, picking up a catch        |
 | 4     | Orca calls, blows at the surface, leap and tail slap splashes         |
 
+`CreatureSoundPlayer` plays them in 3D on the effects bus, for `CreatureSounds` on the movement system:
+
+- **Surface splashes** (`fish-splash`). A fish whose pivot is within 0.3 m plus a quarter of its length of the surface and within 30 m of the player breaks it now and then, more often the faster it swims, and several times as it takes fright. A school tests one random member a step at a rate for all its members (`SurfaceSplash`).
+- **Bodies hitting the water** (`body-splash-small`, `body-splash-big` from 1.5 m long). A swimmer dropped into the water, or a body falling onto it, faster than 2.5 m/s. The gain grows with the speed.
+- **Bites** (`creature-bite`) where a hunt's blow lands, and **stings** (`jelly-sting`), the player jolting in a splash at the jellyfish. The player's pain grunt plays on top.
+- **Flailing on land** is still to come.
+
+Until their own files are made, these reuse the step splash and plunge files at other pitches.
+
 ---
 
 ## Quality and performance

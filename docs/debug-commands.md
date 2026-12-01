@@ -521,6 +521,8 @@ Registered in `PlayerDebugCommands.ts`. They work in a game only.
 ```js
 player(); // health, hunger, stamina, oxygen, body temperature and how wet the body is
 setHealth(20); // 0..100
+hurtPlayer(); // 10 damage, as a creature's blow lands: the pain grunt plays
+hurtPlayer(40); // a big one
 setHunger(10); // 0..100
 setStamina(0); // 0..100; empty exhausts the player, as running it down does
 godMode(); // toggles god mode: fly where you look at 3x walking pace (Shift faster, Space up, C down), hunger and oxygen hold

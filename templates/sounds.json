@@ -846,6 +846,69 @@
       "files": ["audio/portal/portal-travel.ogg"],
       "source": "Soundly: portal",
       "license": "soundly"
+    },
+    {
+      "name": "fish-splash",
+      "files": [
+        "audio/steps/splash-01.ogg",
+        "audio/steps/splash-02.ogg",
+        "audio/steps/splash-03.ogg",
+        "audio/steps/splash-04.ogg",
+        "audio/steps/splash-05.ogg",
+        "audio/steps/splash-06.ogg"
+      ],
+      "pitch": [1.2, 1.5],
+      "gain": [0.35, 0.5],
+      "source": "Soundly: footsteps mix",
+      "license": "soundly"
+    },
+    {
+      "name": "body-splash-small",
+      "files": [
+        "audio/water/plunge-small-01.ogg",
+        "audio/water/plunge-small-02.ogg",
+        "audio/water/plunge-small-03.ogg"
+      ],
+      "pitch": [1.05, 1.25],
+      "gain": [0.7, 0.85],
+      "source": "Soundly: water mix",
+      "license": "soundly"
+    },
+    {
+      "name": "body-splash-big",
+      "files": [
+        "audio/water/plunge-big-01.ogg",
+        "audio/water/plunge-big-02.ogg",
+        "audio/water/plunge-big-03.ogg"
+      ],
+      "pitch": [0.92, 1.08],
+      "gain": [0.85, 1],
+      "source": "Soundly: water mix",
+      "license": "soundly"
+    },
+    {
+      "name": "creature-bite",
+      "files": [
+        "audio/water/plunge-small-01.ogg",
+        "audio/water/plunge-small-02.ogg",
+        "audio/water/plunge-small-03.ogg"
+      ],
+      "pitch": [1.3, 1.6],
+      "gain": [0.8, 1],
+      "source": "Soundly: water mix",
+      "license": "soundly"
+    },
+    {
+      "name": "jelly-sting",
+      "files": [
+        "audio/water/plunge-small-01.ogg",
+        "audio/water/plunge-small-02.ogg",
+        "audio/water/plunge-small-03.ogg"
+      ],
+      "pitch": [0.95, 1.1],
+      "gain": [0.9, 1],
+      "source": "Soundly: water mix",
+      "license": "soundly"
     }
   ]
 }

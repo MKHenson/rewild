@@ -235,8 +235,12 @@ world bus, past those ducks. Closing a scene scope lifts every bus duck.
 - **Under water.** `UnderWaterSound` muffles the world and fades in an under-water hum when the
   camera goes under. Plunges are sized by the fall, and surfacing splashes after a real dive.
 
+- **Creatures.** Fish splash as they break the surface near you, bodies splash as they drop into
+  the water, and bites and stings land with a sound. `CreatureSoundPlayer` plays them in 3D on the
+  effects bus. See the Sound section of [Shoal](./shoal.md).
+
 **Files to look at:** `SurfSound.ts`, `surfMapping.ts`, `lakeShore.ts`, `OpenSeaSound.ts`,
-`UnderWaterSound.ts`.
+`UnderWaterSound.ts`, `CreatureSoundPlayer.ts`.
 
 ---
 
