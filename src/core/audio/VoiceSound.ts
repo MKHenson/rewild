@@ -60,6 +60,10 @@ export const PAIN_MEDIUM_AT = 15;
 export const PAIN_BIG_AT = 40;
 /** Seconds after a grunt before the next. */
 export const PAIN_GAP = 1.2;
+/** A grunt's gain and cutoff with the head under water. It is heard
+ *  through the body, so it is muffled less than the rest of the voice. */
+export const PAIN_UNDER_LEVEL = 0.9;
+export const PAIN_UNDER_CUTOFF = 1800;
 
 /** Share of the breath used from which coming up gasps, a medium gasp, and a big one. */
 export const GASP_FROM = 0.03;
@@ -434,7 +438,7 @@ export class VoiceSound {
   /**
    * Says `name` if nothing higher is being said, cutting off anything lower.
    * The mouth stays busy for the length of the file played. Under water it
-   * is muffled and quieter, as the world is.
+   * is muffled and quieter, as the world is; a grunt less so.
    */
   private _speak(
     priority: number,
@@ -445,8 +449,11 @@ export class VoiceSound {
     if (this._speaking > priority) return false;
     if (this._speaking >= 0) this._mouth.stopSounds(MOUTH_CUT);
     const under = this._under;
-    this._options.gain = under ? gain * UNDER_WATER_LEVEL : gain;
-    this._options.cutoff = under ? UNDER_WATER_CUTOFF : OPEN_CUTOFF_HZ;
+    const pain = priority === VoicePriority.Pain;
+    const level = pain ? PAIN_UNDER_LEVEL : UNDER_WATER_LEVEL;
+    const cutoff = pain ? PAIN_UNDER_CUTOFF : UNDER_WATER_CUTOFF;
+    this._options.gain = under ? gain * level : gain;
+    this._options.cutoff = under ? cutoff : OPEN_CUTOFF_HZ;
     this._options.delay = delay;
     if (!this._mouth.play(name, this._options)) {
       this._speaking = -1;

@@ -5,7 +5,7 @@ import { DamageSource, WORLD_DAMAGE } from './Health';
 import { MovementSystem } from './MovementSystem';
 import { Seek } from './modes/Seek';
 import { BODY_FLAIL, BODY_LIMP, BODY_STILL, BODY_SWIM } from './SwimGaits';
-import { TestWorld } from './testWorld';
+import { TestSounds, TestWorld } from './testWorld';
 import {
   BODY_FAR,
   FLOAT_DEPTH,
@@ -241,6 +241,26 @@ describe('Vitals', () => {
     expect(movement.y).toBeLessThan(0);
     run(10);
     expect(movement.y).toBeCloseTo(-1.9, 1);
+  });
+
+  it('splashes once as its body drops onto the water', () => {
+    const { vitals, movement, run } = setup({
+      ...FISH,
+      driver: 'clips',
+      death: { drift: 'sink', despawn: 30 },
+    });
+    const sounds = new TestSounds();
+    movement.sounds = sounds;
+    movement.length = 2;
+    movement.y = 20;
+    vitals.damage(100, atOrigin);
+    run(12);
+
+    const hits = sounds.named('hitWater');
+    expect(hits.length).toBe(1);
+    expect(hits[0][1]).toBe(0);
+    expect(hits[0][3]).toBe(2);
+    expect(hits[0][4]).toBeGreaterThan(15);
   });
 
   it('falls to the ground on land and holds its pose upright', () => {

@@ -20,6 +20,7 @@ import { bindScreenshotHotkey } from './ScreenshotHotkey';
 import { audio, closeSceneScope, openSceneScope } from './audio/audio';
 import { AudioScope } from 'rewild-audio';
 import { WorldSound } from './audio/WorldSound';
+import { CreatureSoundPlayer } from './audio/CreatureSoundPlayer';
 import { Gamepad, GamepadButton } from './input/Gamepad';
 import { GameMenus, GameMenusTheme } from './menus/GameMenus';
 import { LOADING_FADE } from './menus/LoadingScreen';
@@ -50,6 +51,8 @@ export class GameManager {
   /** The running level's sounds, inside `sound`. They fade out when the level unloads. */
   levelSound: AudioScope;
   worldSound: WorldSound;
+  /** What the running level's creatures make heard. */
+  creatureSounds: CreatureSoundPlayer;
   RAPIER: typeof import('@dimforge/rapier3d-compat');
   physicsWorld: World;
   /** The menus over the game. They exist once `init` has loaded the game. */
@@ -84,6 +87,7 @@ export class GameManager {
     this.clock = new Clock();
     this.sound = openSceneScope();
     this.levelSound = this.sound.createScope();
+    this.creatureSounds = new CreatureSoundPlayer(this.levelSound);
     this.worldSound = new WorldSound(audio, this.sound);
     this._onPointerlockChange = this._handlePointerlockChange.bind(this);
     this._onKeyDown = this._handleKeyDown.bind(this);
@@ -199,6 +203,7 @@ export class GameManager {
     }
     applyLevelAtmosphere(renderer, source, this.defaultAtmosphere);
     this.levelSound = this.sound.createScope();
+    this.creatureSounds = new CreatureSoundPlayer(this.levelSound);
 
     const stateMachine = await loadLevel(
       source,

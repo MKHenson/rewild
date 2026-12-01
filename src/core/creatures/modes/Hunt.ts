@@ -313,6 +313,7 @@ export class Hunt implements IMovementMode {
     const { reach, damage } = this.attack.settings;
     if (!closestMember(prey, system.x, system.y, system.z, sample)) return;
     if (sample.distance > reach) return;
+    system.sounds?.bite(sample.x, sample.y, sample.z);
     if (prey.damage(sample.index, damage, this.source)) {
       this.kills++;
       this.fullness = Math.min(

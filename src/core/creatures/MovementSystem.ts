@@ -4,6 +4,7 @@ import { Transform } from 'rewild-renderer';
 import { BehaviourState } from 'rewild-routing';
 import { MovementSettings } from './CreaturePresets';
 import type { CreatureGroup } from './CreatureGroup';
+import { CreatureSounds, HIT_WATER_SPEED } from './CreatureSounds';
 import { CreatureWorld, Habitat, HeightRange } from './Habitat';
 import { Threat } from './Threats';
 
@@ -108,6 +109,10 @@ export class MovementSystem {
   /** Its template name, so it fears only the threats that hunt its kind. Null
    *  fears every threat. */
   kind: string | null = null;
+  /** Plays its splashes and bites. Null where nothing is heard. */
+  sounds: CreatureSounds | null = null;
+  /** Metres from nose to tail, which sizes its splashes. */
+  length = 0;
 
   readonly settings: MovementSettings;
   readonly habitat: Habitat;
@@ -439,6 +444,19 @@ export class MovementSystem {
     if (!habitat.flies && this.y > max + snap) {
       this.verticalSpeed = Math.min(this.verticalSpeed, 0) - GRAVITY * dt;
       this.y = Math.max(max, this.y + this.verticalSpeed * dt);
+      if (
+        this.y === max &&
+        habitat.swims &&
+        !this.stranded &&
+        -this.verticalSpeed > HIT_WATER_SPEED
+      )
+        this.sounds?.hitWater(
+          this.x,
+          this.y,
+          this.z,
+          this.length,
+          -this.verticalSpeed
+        );
       return;
     }
 

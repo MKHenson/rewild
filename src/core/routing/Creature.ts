@@ -14,6 +14,7 @@ import { HeadLook } from '../creatures/HeadLook';
 import { Damageable, DamageSource } from '../creatures/Health';
 import { Prey, gamePrey } from '../creatures/Prey';
 import { Sting } from '../creatures/Sting';
+import { SurfaceSplash, splashRate } from '../creatures/SurfaceSplash';
 import { Threat, gameThreats } from '../creatures/Threats';
 import { IMovementMode, MovementSystem } from '../creatures/MovementSystem';
 import { Hunt } from '../creatures/modes/Hunt';
@@ -24,6 +25,11 @@ import { SwimDriver } from '../creatures/SwimDriver';
 import { Vitals } from '../creatures/Vitals';
 import { SkinnedAsset } from './SkinnedAsset';
 import { StateMachineData } from './Types';
+
+/** Splashes a second a lone fish at the surface makes, at full speed. */
+export const LONE_SPLASH_RATE = 0.05;
+/** Seconds between a lone fish's splashes, at least. */
+const LONE_SPLASH_GAP = 1.5;
 
 /** The world as creatures read it in game. */
 export function createCreatureWorld(data: StateMachineData): CreatureWorld {
@@ -62,6 +68,8 @@ export class Creature extends SkinnedAsset implements Damageable {
   swim: SwimDriver | null = null;
   vitals: Vitals | null = null;
   sting: Sting | null = null;
+  /** When it breaks the surface, if it swims. */
+  splash: SurfaceSplash | null = null;
   /** Its template's name, which predators hunt it by. */
   kind = '';
   /** It as the dealer of a blow. */
@@ -79,6 +87,7 @@ export class Creature extends SkinnedAsset implements Damageable {
 
   private readonly hasLookChain: boolean;
   private readonly hasLegs: boolean;
+  private lastMode: string | null = null;
 
   constructor(
     skinned: SkinnedInstance,
@@ -180,7 +189,16 @@ export class Creature extends SkinnedAsset implements Damageable {
       if (this.preset.sting)
         this.sting = new Sting(this.preset.sting, world, this.source);
       this.movement.threat = this.threat;
+      this.movement.sounds = data.gameManager.creatureSounds;
+      this.movement.length = this.skinned.chainLength * this.transform.scale.x;
+      if (this.preset.driver === 'swim')
+        this.splash = new SurfaceSplash(
+          world,
+          this.movement.length,
+          LONE_SPLASH_GAP
+        );
     }
+    this.lastMode = null;
     this.movement.placeAt(this.initialPosition, this.initialRotation);
     this.swim?.reset(this.movement.heading, this.movement.pitch);
     this.vitals?.reset();
@@ -194,6 +212,21 @@ export class Creature extends SkinnedAsset implements Damageable {
 
   get dead(): boolean {
     return this.vitals?.dead ?? false;
+  }
+
+  /** Breaks the surface now and then near the player, and as it takes
+   *  fright. */
+  updateSplash(dt: number): void {
+    const { splash, movement } = this;
+    const sounds = movement?.sounds;
+    if (!splash || !movement || !sounds) return;
+    const mode = movement.activeMode;
+    if (mode === 'evade' && this.lastMode !== 'evade') splash.startle();
+    this.lastMode = mode;
+    const { x, y, z } = movement;
+    const rate = splashRate(LONE_SPLASH_RATE, movement.speed);
+    if (splash.update(dt, x, y, z, rate))
+      sounds.splash(x, splash.level, z, movement.length);
   }
 
   /** Does nothing in the editor. */

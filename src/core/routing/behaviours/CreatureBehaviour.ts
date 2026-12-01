@@ -39,7 +39,9 @@ export class CreatureBehaviour implements IBehaviour {
       creature.animator.climb = movement.climb;
       if (!creature.dead) {
         creature.headLook?.update(delta);
-        creature.sting?.update(delta, movement.x, movement.y, movement.z);
+        if (creature.sting?.update(delta, movement.x, movement.y, movement.z))
+          movement.sounds?.sting(movement.x, movement.y, movement.z);
+        creature.updateSplash(delta);
       }
       creature.footPlant?.update(delta);
       if (vitals) creature.swim?.update(delta, movement, vitals.body);

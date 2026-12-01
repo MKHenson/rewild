@@ -4,7 +4,7 @@ import { BehaviourState } from 'rewild-routing';
 import { MovementSettings } from './CreaturePresets';
 import { AirHabitat, BedHabitat, Habitat, WaterHabitat } from './Habitat';
 import { IMovementMode, MovementSystem } from './MovementSystem';
-import { TestAnimator, TestWorld } from './testWorld';
+import { TestAnimator, TestSounds, TestWorld } from './testWorld';
 
 const SETTINGS: MovementSettings = {
   walkSpeed: 1,
@@ -279,6 +279,30 @@ describe('MovementSystem swimming', () => {
     const system = new MovementSystem(SWIM, habitat, world, [mode]);
     return { world, mode, system };
   }
+
+  it('splashes once as it drops into the water, sized by its fall', () => {
+    const { system } = swimmer();
+    const sounds = new TestSounds();
+    system.sounds = sounds;
+    system.length = 0.4;
+    system.place(0, 3, 0, 0);
+    for (let t = 0; t < 3; t += 0.05) system.update(0.05);
+
+    const hits = sounds.named('hitWater');
+    expect(hits.length).toBe(1);
+    expect(hits[0][1]).toBeCloseTo(-0.5);
+    expect(hits[0][3]).toBe(0.4);
+    expect(hits[0][4]).toBeGreaterThan(5);
+  });
+
+  it('makes no splash for a small drop inside the water', () => {
+    const { system } = swimmer();
+    const sounds = new TestSounds();
+    system.sounds = sounds;
+    system.place(0, -0.3, 0, 0);
+    for (let t = 0; t < 3; t += 0.05) system.update(0.05);
+    expect(sounds.calls).toEqual([]);
+  });
 
   it('moves to the height it aims for', () => {
     const { mode, system } = swimmer();

@@ -5,8 +5,10 @@ import { StateMachine } from 'rewild-routing';
 import { createHabitat } from '../creatures/Habitat';
 import { HerdHome } from '../creatures/HerdHome';
 import { Prey, gamePrey } from '../creatures/Prey';
-import { School } from '../creatures/School';
+import { School, SchoolState } from '../creatures/School';
 import { SchoolFishPreset } from '../creatures/SchoolFishPresets';
+import { CreatureSounds } from '../creatures/CreatureSounds';
+import { SurfaceSplash, splashRate } from '../creatures/SurfaceSplash';
 import { Asset3D } from './Asset3D';
 import { createCreatureWorld } from './Creature';
 import { StateMachineData } from './Types';
@@ -21,6 +23,10 @@ export const DEFAULT_SCHOOL_SPREAD = 4;
 const HELD_HEIGHT = 0.35;
 /** Radians a held member's heading may stray from the school's. */
 const HELD_JITTER = 0.3;
+/** Splashes a second each member at the surface makes, at full speed. */
+export const MEMBER_SPLASH_RATE = 0.005;
+/** Seconds between a school's splashes, at least. */
+const SCHOOL_SPLASH_GAP = 0.15;
 
 const TWO_PI = Math.PI * 2;
 const _forward = new Vector3();
@@ -54,6 +60,9 @@ export class SchoolAsset extends Asset3D implements Prey {
   spread = DEFAULT_SCHOOL_SPREAD;
 
   private batch: SwimBatch | null = null;
+  private sounds: CreatureSounds | null = null;
+  private splash: SurfaceSplash | null = null;
+  private lastState: SchoolState = 'waiting';
   private holdFrame = 0;
   private holdLast = 0;
   private holdBeat: Float32Array | null = null;
@@ -136,7 +145,13 @@ export class SchoolAsset extends Asset3D implements Prey {
         this.size,
         this.spread
       );
+      this.splash = new SurfaceSplash(
+        world,
+        this.school.length,
+        SCHOOL_SPLASH_GAP
+      );
     }
+    this.sounds = data.gameManager.creatureSounds;
     this.kind = this.data?.templateId ?? this.presetName;
     if (this.school) this.school.kind = this.kind;
     SchoolAsset.live.add(this);
@@ -204,6 +219,7 @@ export class SchoolAsset extends Asset3D implements Prey {
       return;
     }
     batch.transform.position.set(0, 0, 0);
+    this.updateSplash(dt);
 
     const { x: ox, y: oy, z: oz } = this.transform.position;
     const { phase, amplitude, curve } = school.gaits;
@@ -224,6 +240,25 @@ export class SchoolAsset extends Asset3D implements Prey {
     }
     batch.count = count;
     batch.commit();
+  }
+
+  /** A member near the surface breaks it now and then, and several do as
+   *  the school takes fright. */
+  private updateSplash(dt: number): void {
+    const { school, splash, sounds } = this;
+    if (!school || !splash || !sounds) return;
+    if (school.state === 'evade' && this.lastState !== 'evade')
+      splash.startle();
+    this.lastState = school.state;
+    const { count } = school;
+    if (count === 0) return;
+    const i = Math.floor(Math.random() * count);
+    const x = school.px[i];
+    const z = school.pz[i];
+    const speed = Math.hypot(school.vx[i], school.vy[i], school.vz[i]);
+    const rate = splashRate(MEMBER_SPLASH_RATE * count, speed);
+    if (splash.update(dt, x, school.py[i], z, rate))
+      sounds.splash(x, splash.level, z, school.length);
   }
 
   /** Whether the members, where they were last drawn, are in the camera's view. */
