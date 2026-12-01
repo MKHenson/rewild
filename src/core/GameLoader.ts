@@ -2,7 +2,7 @@ import { StateMachine } from 'rewild-routing';
 import { InGameLevel } from './routing/InGameLevel';
 import { Asset3D } from './routing/Asset3D';
 import { DEFAULT_CLIMATE_PRESET, Renderer } from 'rewild-renderer';
-import { Player } from './routing/Player';
+import { Player } from './routing/player/Player';
 import { TemplateLoader } from './TemplateLoader';
 import { ContainerWithState } from './routing/ContainerWithState';
 import { CreatureSpawner } from './routing/CreatureSpawner';

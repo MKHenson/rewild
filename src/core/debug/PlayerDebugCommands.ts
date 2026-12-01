@@ -1,8 +1,10 @@
 import { painSound } from '../audio/VoiceSound';
 import { WORLD_DAMAGE } from '../creatures/Health';
-import { Player } from '../routing/Player';
-import { STAMINA_FULL } from '../routing/utils/Stamina';
-import { OXYGEN_FULL } from '../routing/utils/Oxygen';
+import { Player } from '../routing/player/Player';
+import { STAMINA_FULL } from '../routing/player/Stamina';
+import { OXYGEN_FULL } from '../routing/player/Oxygen';
+import { BASE_CARRY, ItemStack } from '../inventory/Inventory';
+import { ITEMS } from '../inventory/Items';
 
 /** Reads and sets the player's stats in a running game. */
 export function registerPlayerDebugCommands() {
@@ -135,4 +137,56 @@ export function registerPlayerDebugCommands() {
       `Body temperature held at ${v}. setBodyTemperature('weather') lets it go.`
     );
   };
+  (window as any).inventory = () => {
+    const p = player('inventory');
+    if (!p) return;
+    const inv = p.inventory;
+    const show = (s: ItemStack | null, n: number) =>
+      `${n}: ${s ? `${s.count} × ${s.id}` : '-'}`;
+    const slots = inv.slots
+      .slice(0, inv.packSize)
+      .map((s, i) => show(s, i + 1));
+    const quick = inv.slots.slice(inv.packSize).map((s, j) => show(s, j + 1));
+    console.log(
+      `${inv.pack.name}: ${slots.join(', ')}. Quick: ${quick.join(
+        ', '
+      )}. ${inv.weight.toFixed(1)} / ${inv.capacity} kg${
+        inv.overweight ? ' (overweight)' : ''
+      }`
+    );
+  };
+
+  (window as any).giveItem = (id?: string, count = 1) => {
+    const p = player('giveItem');
+    if (!p) return;
+    if (!id || !ITEMS.has(id)) {
+      console.log(
+        `giveItem(id, count) — one of: ${[...ITEMS.keys()].join(', ')}`
+      );
+      return;
+    }
+    const rest = p.inventory.add({ id, count: Math.max(1, Math.floor(count)) });
+    if (rest && !p.dropStack(rest))
+      console.log(`No room for ${rest.count} × ${id}`);
+    else if (rest)
+      console.log(`No room for ${rest.count} × ${id}, so it dropped`);
+  };
+
+  (window as any).setBaseCarry = (kg?: number) => {
+    const p = player('setBaseCarry');
+    if (!p) return;
+    const v = number(kg, -1000, 1000);
+    if (v === null) {
+      console.log(
+        `setBaseCarry(kg) — kilograms carried with no pack. Default ${BASE_CARRY}, now ${p.inventory.baseCarry}`
+      );
+      return;
+    }
+    p.inventory.baseCarry = v;
+    p.inventory.onChange?.();
+    console.log(`Base carry → ${v} kg, capacity ${p.inventory.capacity} kg`);
+  };
+
+  (window as any).resetInventory = () =>
+    player('resetInventory')?.resetInventory();
 }

@@ -1,10 +1,7 @@
 import { createWaterQuerySample } from 'rewild-renderer';
 import { Creature } from '../routing/Creature';
-import { Player } from '../routing/Player';
-import {
-  SCHOOL_BUDGET,
-  getCreatureSpawner,
-} from '../routing/CreatureSpawner';
+import { Player } from '../routing/player/Player';
+import { SCHOOL_BUDGET, getCreatureSpawner } from '../routing/CreatureSpawner';
 import { SIM_RADIUS } from '../creatures/Population';
 import { Hunt } from '../creatures/modes/Hunt';
 
@@ -188,7 +185,7 @@ export function registerCreatureDebugCommands() {
   (window as any).goToSchool = (index = 0) => {
     const spawner = getCreatureSpawner();
     const player = spawner?.gameData?.player;
-    if (!spawner || !player?.capsuleBody) {
+    if (!spawner || !player?.movement.capsuleBody) {
       console.log(
         'goToSchool(index = 0) — no spawner is mounted. Schools swim only in ' +
           'game, on a level with terrain.'
@@ -225,23 +222,14 @@ export function registerCreatureDebugCommands() {
       y1 = Math.max(y1, school.py[i]);
     }
     for (let i = 0; i < count; i++)
-      reach = Math.max(
-        reach,
-        Math.hypot(school.px[i] - cx, school.pz[i] - cz)
-      );
+      reach = Math.max(reach, Math.hypot(school.px[i] - cx, school.pz[i] - cz));
 
     const terrain = spawner.gameData!.renderer.terrainRenderer;
     const water = createWaterQuerySample();
     const wet = terrain.waterQuery.sample(cx, cz, water) && water.wet;
     const standZ = cz - VISIT_DISTANCE * 0.75;
     const ground = terrain.sampleHeight(cx, standZ) ?? cy;
-    player.grounded = false;
-    player.verticalVelocity = 0;
-    player.stopMotion();
-    player.capsuleBody.setTranslation(
-      { x: cx, y: Math.max(ground + 1, cy), z: standZ },
-      true
-    );
+    player.teleport(cx, Math.max(ground + 1, cy), standZ);
     console.log(
       `goToSchool(${index}) — ${target.id} (${target.presetName}), state ` +
         `${school.state}. Moved you 3m short of its members, looking along +Z.`
@@ -262,7 +250,7 @@ export function registerCreatureDebugCommands() {
   (window as any).goToCreature = (index = 0, creature?: string) => {
     const spawner = getCreatureSpawner();
     const player = spawner?.gameData?.player;
-    if (!spawner || !player?.capsuleBody) {
+    if (!spawner || !player?.movement.capsuleBody) {
       console.log(
         'goToCreature(index = 0, creature?) — no spawner is mounted. Creatures spawn ' +
           'only in game, on a level with terrain.'
@@ -286,13 +274,7 @@ export function registerCreatureDebugCommands() {
         x,
         z - VISIT_DISTANCE
       ) ?? y;
-    player.grounded = false;
-    player.verticalVelocity = 0;
-    player.stopMotion();
-    player.capsuleBody.setTranslation(
-      { x, y: Math.max(ground, y) + 2, z: z - VISIT_DISTANCE },
-      true
-    );
+    player.teleport(x, Math.max(ground, y) + 2, z - VISIT_DISTANCE);
     console.log(
       `goToCreature(${index}) — ${target.id} at ${x.toFixed(1)}, ` +
         `${y.toFixed(1)}, ${z.toFixed(1)}. Look along +Z.`
@@ -303,7 +285,7 @@ export function registerCreatureDebugCommands() {
     const spawner = getCreatureSpawner();
     const player = spawner?.gameData?.player;
     const population = spawner?.groups;
-    if (!spawner || !player?.capsuleBody || !population) {
+    if (!spawner || !player?.movement.capsuleBody || !population) {
       console.log(
         'goToGroup(creature, index = 0) — no spawner is mounted. Groups live ' +
           'only in game, on a level with terrain.'
@@ -332,10 +314,7 @@ export function registerCreatureDebugCommands() {
     const { x, z } = target.home;
     const ground =
       spawner.gameData!.renderer.terrainRenderer.sampleHeight(x, z) ?? p.y;
-    player.grounded = false;
-    player.verticalVelocity = 0;
-    player.stopMotion();
-    player.capsuleBody.setTranslation({ x, y: ground + 2, z }, true);
+    player.teleport(x, ground + 2, z);
     console.log(
       `goToGroup('${creature}', ${index}) — ${target.id}, ${target.alive} ` +
         `alive, ${Math.round(away(target))}m away, home at ${x.toFixed(1)}, ` +

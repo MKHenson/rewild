@@ -550,6 +550,25 @@ export function modelRadius(
   return radius;
 }
 
+/** The highest point of the geometry placed by `nodeMatrix`, in model space. */
+export function modelTop(geometry: Geometry, nodeMatrix: Float32Array): number {
+  if (geometry.boundingBox === null) geometry.computeBoundingBox();
+  const box = geometry.boundingBox!;
+
+  _matrix.fromArray(nodeMatrix);
+  let top = -Infinity;
+  for (let i = 0; i < 8; i++) {
+    _corner.set(
+      i & 1 ? box.max.x : box.min.x,
+      i & 2 ? box.max.y : box.min.y,
+      i & 4 ? box.max.z : box.min.z
+    );
+    _corner.applyMatrix4(_matrix);
+    top = Math.max(top, _corner.y);
+  }
+  return top;
+}
+
 /**
  * Buckets instances into a SCATTER_CELL_GRID² grid over their own footprint,
  * row-major in z then x, so a cell's instances are one contiguous run of the

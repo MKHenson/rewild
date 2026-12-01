@@ -100,7 +100,7 @@ These test assets shape the work. Mat makes them in Blender.
 | Attacks          | An attack plays an action clip, such as `bite`. Damage lands at a set time into the clip                                                                                                  |
 | Shadows          | Water creatures cast no shadows. Caustics carry the light under water                                                                                                                     |
 | Schools go down  | A hunted or speared school loses members. It refills slowly while the player is away                                                                                                      |
-| Inventory        | Very basic: a few slots of item and count, a hotbar, pick up and select. No crafting, no trade, no drag and drop in Stage 3. The data is apart from how it is drawn. See Inventory         |
+| Inventory        | A backpack with slots on its image, weight limits, stacks, using, dropping into the world and picking up. No crafting or trade. The data is apart from how it is drawn. See Inventory         |
 | Spear            | A thrust first: a short reach hit test against creatures, on land or under water. Throwing comes later                                                                                   |
 | Saving           | Spawned creatures are not saved, as in Sinew. The inventory is not saved. It lives in memory for one play session                                                                         |
 
@@ -342,21 +342,42 @@ The first player tool. Stage 3.
 
 ### Inventory
 
-Very basic:
+The player wears a backpack. Press **I** to open it. The pack's image shows open, with its slots on it. The mouse is free, and the game does not pause.
 
-- A few slots, each with an item and a count.
-- A hotbar showing the slots. Number keys select one.
-- Picking up adds to a slot. Some items stack.
-- Items are defined in a library, like templates: a name, an icon, a stack size, and what it does when used.
+- **Closing.** The close button, a click behind the pack and **I** close it and lock the mouse again. Escape and gamepad B close it and leave the mouse free. The next click on the game locks it.
+- **Packs.** A pack names its image, where each slot sits on it, and the weight it lets the player carry. Packs can place slots anywhere on the image. The first pack is the small pack: six slots in a 3 by 2 grid, and 10 kg. The player can later change packs.
+- **Weight.** The player carries 20 kg with no pack, and the pack adds to it. Clothes can add to it later. Past the limit the player is overweight: they move at half speed and cannot sprint. Nothing refuses an item for its weight.
+- **Stacks.** Each item has a stack size. Stacks of one item merge up to it, in any pack.
+- **Items.** Each item is defined in a library: a name, an icon, a weight, a stack size, a use and a model. An icon is a hand-made image under `ui/inventory-items` in the shared assets, and a pack image is under `ui`. An image can have more pixels than it is drawn with. The UI scales it down with mipmaps, so high-density screens show it sharp.
+- **Using.** An item with a use, such as food, has an effect on the player. Highlight it and press **E**. Using takes one from the stack.
+- **Moving.** Slots pick up and place, through the UI's carry. A click picks a stack up, and a click on a slot puts it down. The right button takes half or puts one.
+- **Dropping.** Put a carried stack down off the slots, or highlight it and press **Q**. An item with a model lands on the ground in front of the player, at a random turn. It has no physics and stays where it lands. An item with no model cannot be dropped.
+  - A model is a plain shape (the apple's sphere) or a loaded model: the scatter instance or the creature the item came from. A loaded model lies on its side, so it does not look planted or alive, and a skinned one holds its rest pose.
+- **Taking.** Look at something within 2.5 m that the player can take. A prompt names it, such as "E Pick Cardinal flower". Press **E** (gamepad X). Three kinds of thing can be taken:
+  - A dropped item.
+  - A scatter instance the player takes whole: plants such as the cardinal flower now, and rocks and other things later. A harvest table maps its scatter layer to the item it gives. Scatter has no collider, so the view goes through it. Each instance counts as an upright column from its base to its model's top, at its scale, and the column the view passes closest within 20 cm wins.
+  - A dead creature the player takes whole, such as a trout. A second table maps its template to the item.
+- **Keeping what is taken.** The same rule for everything: the stack goes onto stacks of the same item, in the pack and the quick slots, and a line such as "+1 Trout" shows. What does not fit opens the pack with it carried, so the player places it. A stack that has no room when the pack closes drops again.
+- **Taken scatter does not come back.** The level's saved picks belong to the editor, so the game keeps its own list for the play session. The terrain forgets a chunk's picks when the chunk streams out, so the list adds them back as the chunk loads again. A new game puts them all back.
+- **Later.** Extracting: using a tool on a body or a scatter instance to get something from it, and leaving it in the world.
+- **Quick slots.** Four more slots, in a row under the pack. They hold items as the pack does, and count to the weight. Pickups fill the pack, not the quick slots. The player fills them in the open pack: by pick and place, or by highlighting a stack and pressing its number. Clothes can add quick slots later.
+- **Quick bar.** The quick slots show on the HUD above the bars. The bar hides while every quick slot is empty. Otherwise each slot shows, the empty ones faint, so a slot keeps its place and its key. One filled slot is selected.
+  - Keyboard: **1–4** select a slot and use it at once, as **E** does in the open pack. **E** keeps its own job: world-panel buttons and picking up.
+  - Gamepad: D-pad left and right move the selection past empty slots, round the end. D-pad up uses the selected slot. The bar shows the number keys only while the keyboard plays.
+  - A used slot flashes. The slot hides its item when the last one is used.
+- **A new game** starts with the small pack, two apples and a sandwich. An apple adds 10 hunger, a sandwich 30. An apple drops as a red sphere, a sandwich as a white box.
+- **Taken items.** A cardinal flower adds 10 health. A trout adds 25 hunger, eaten raw until there is cooking.
 
-No crafting, trading, dropping or drag and drop yet. The land and air docs, and later gameplay, build on this.
+No crafting or trading yet. The spear goes in a quick slot: using its slot arms or disarms it. The land and air docs, and later gameplay, build on this.
+
+**Files.** `src/core/inventory`: `Inventory.ts` (the data), `Items.ts` and `Packs.ts` (the libraries), `InventoryView.ts` (the open pack), `QuickBar.ts` (the HUD's quick bar), `Harvest.ts` (what scatter and bodies give, and the session's taken scatter), `WorldItems.ts` (dropped items) and `InventoryArt.ts` (the icons and pack images).
 
 ### Ready for VR
 
 A WebXR headset session shows only what the renderer draws. Page elements do not show in the headset. So:
 
-- **The inventory is plain data** in TypeScript: slots, items, the selected slot. It knows nothing about how it is drawn.
-- **Stage 3 draws it with the UI framework**, as a hotbar over the game. This is quick and fits the rest of the UI.
+- **The inventory is plain data** in TypeScript: the pack and the stack in each slot. It knows nothing about how it is drawn.
+- **Stage 3 draws it with the UI framework**, as the open pack in a modal. This is quick and fits the rest of the UI.
 - **A VR port draws the same data in the world**, for example on a wrist or a belt, through the renderer. The data does not change.
 
 The view model follows the same rule: a held object in the scene, attached to the camera. In VR it attaches to a hand instead.
@@ -571,8 +592,8 @@ Each TODO is one GitHub ticket in the Shoal milestone. The order follows the dep
 
 - [ ] **13. Basic inventory**
 
-  - Scope: inventory data apart from its view. Slots, an item library, pick up and select. A hotbar drawn with the UI framework.
-  - Expect: the player picks up an item and sees it on the hotbar.
+  - Scope: inventory data apart from its view. Backpacks with slots on their image and a carry weight. Overweight slows the player. An item library with stacks, uses and models. Use, drop and pick up. The open pack drawn with the UI framework. Starting items. Console commands.
+  - Expect: the player opens the pack with I, eats an apple with E, drops the sandwich, and picks it up again into the pack.
 
 - [ ] **14. View model**
 
@@ -581,7 +602,7 @@ Each TODO is one GitHub ticket in the Shoal milestone. The order follows the dep
 
 - [ ] **15. Spear**
 
-  - Scope: the thrust, the hit test against creatures and school members, damage, catching into the inventory. Spear sounds.
+  - Scope: the thrust, the hit test against creatures and school members, damage, catching into the inventory. The spear sits in a quick slot, and using the slot arms or disarms it. Spear sounds.
   - Expect: the player spears a trout or a sardine and it goes in the inventory. A speared shark turns away or fights back.
 
 ### Stage 4: orcas and the deep

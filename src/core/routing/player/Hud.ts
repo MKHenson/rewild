@@ -21,6 +21,8 @@ const FADE = 250;
 /** Milliseconds the plate takes to dim when all is well, and to brighten again. */
 const CALM_FADE = 800;
 const ICON_COLUMN = 16;
+/** Seconds a note shows before it fades. */
+const NOTE_SECONDS = 1.6;
 
 const GLASS: UIStyle = {
   ...glassSurface(0.45),
@@ -112,9 +114,15 @@ class HudBar {
       },
     });
     const icon = new UINode({
-      style: { width: ICON_COLUMN, justifyContent: 'center', alignItems: 'center' },
+      style: {
+        width: ICON_COLUMN,
+        justifyContent: 'center',
+        alignItems: 'center',
+      },
     });
-    icon.append(new Icon({ icon: spec.icon, size: spec.iconSize, color: spec.fullColor }));
+    icon.append(
+      new Icon({ icon: spec.icon, size: spec.iconSize, color: spec.fullColor })
+    );
     this.row = new UINode({
       name: `${spec.name}-row`,
       style: { alignItems: 'center', gap: 10 },
@@ -148,19 +156,34 @@ export class Hud {
   private oxygen: HudBar;
   private gauge: Gauge;
   private gaugePlate: UINode;
+  private prompt: UINode;
+  private promptRow: UINode;
+  private note: UINode;
+  // Seconds the note shows for.
+  private noteLeft = 0;
+  private foot: UINode;
   private _temperature = 0;
   private calm: boolean | null = null;
   private warm: boolean | null = null;
 
   constructor(ui: UISurfaceFactory) {
-    const surface = ui.createSurface({ kind: 'screen', name: 'hud', input: 'none' });
+    const surface = ui.createSurface({
+      kind: 'screen',
+      name: 'hud',
+      input: 'none',
+    });
     this.health = new HudBar(HEALTH);
     this.hunger = new HudBar(HUNGER);
     this.stamina = new HudBar(STAMINA);
     this.oxygen = new HudBar(OXYGEN);
 
     this.plate = new UINode({ name: 'plate', style: PLATE });
-    this.plate.append(this.oxygen.row, this.stamina.row, this.hunger.row, this.health.row);
+    this.plate.append(
+      this.oxygen.row,
+      this.stamina.row,
+      this.hunger.row,
+      this.health.row
+    );
     const foot = new UINode({
       name: 'bars',
       style: {
@@ -168,10 +191,13 @@ export class Hud {
         left: 0,
         right: 0,
         bottom: 24,
-        justifyContent: 'center',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 12,
       },
     });
     foot.append(this.plate);
+    this.foot = foot;
 
     this.gauge = new Gauge({
       name: 'temperature',
@@ -191,7 +217,10 @@ export class Hud {
         transition: { property: 'opacity', duration: FADE },
       },
     });
-    this.gaugePlate.append(this.gauge, new Icon({ icon: 'thermometer', size: 14, color: 'onSurface' }));
+    this.gaugePlate.append(
+      this.gauge,
+      new Icon({ icon: 'thermometer', size: 14, color: 'onSurface' })
+    );
 
     this.root = new UINode({
       name: 'bars-root',
@@ -204,7 +233,47 @@ export class Hud {
         transition: { property: 'opacity', duration: FADE },
       },
     });
-    this.root.append(foot, this.gaugePlate);
+    this.prompt = new UINode({
+      name: 'prompt',
+      text: '',
+      style: {
+        ...GLASS,
+        padding: [6, 12, 6, 12],
+        borderRadius: 10,
+        fontSize: 14,
+        color: 'onSurface',
+      },
+    });
+    this.promptRow = new UINode({
+      name: 'prompt-row',
+      style: {
+        position: 'absolute',
+        top: '56%',
+        left: 0,
+        right: 0,
+        justifyContent: 'center',
+        display: 'none',
+      },
+    });
+    this.promptRow.append(this.prompt);
+    this.note = new UINode({
+      name: 'note',
+      text: '',
+      style: {
+        position: 'absolute',
+        top: '62%',
+        left: 0,
+        right: 0,
+        textAlign: 'center',
+        fontSize: 14,
+        fontWeight: 'bold',
+        color: 'onSurface',
+        opacity: 0,
+        transition: { property: 'opacity', duration: FADE },
+      },
+    });
+
+    this.root.append(foot, this.gaugePlate, this.promptRow, this.note);
     surface.root.append(this.root);
     this.refresh();
   }
@@ -235,6 +304,24 @@ export class Hud {
     this.gauge.value = 0.5 + 0.5 * Math.min(1, Math.max(-1, value));
   }
 
+  /** Shows `node` centred above the bars, such as the quick bar. */
+  showAboveBars(node: UINode): void {
+    this.foot.insertBefore(node, this.plate);
+  }
+
+  /** Shows an action below the view's centre, such as picking up an item. Null hides it. */
+  setPrompt(text: string | null): void {
+    this.promptRow.style.display = text ? 'flex' : 'none';
+    if (text) this.prompt.text = text;
+  }
+
+  /** Shows a short line under the prompt for a moment, such as what was picked up. */
+  notify(text: string): void {
+    this.note.text = text;
+    this.note.style.opacity = 1;
+    this.noteLeft = NOTE_SECONDS;
+  }
+
   /** Fills every bar and calms the gauge with no trail, such as on a respawn. */
   reset(): void {
     this.health.meter.snap(1);
@@ -247,6 +334,10 @@ export class Hud {
 
   /** Moves the trails and shows the rows that matter. Call it each frame. */
   update(seconds: number): void {
+    if (this.noteLeft > 0) {
+      this.noteLeft -= seconds;
+      if (this.noteLeft <= 0) this.note.style.opacity = 0;
+    }
     this.health.meter.update(seconds);
     this.hunger.meter.update(seconds);
     this.stamina.meter.update(seconds);

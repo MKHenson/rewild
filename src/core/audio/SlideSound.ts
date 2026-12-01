@@ -1,6 +1,6 @@
 import { Vector3, smoothstep } from 'rewild-common';
 import type { AudioScope, Bed, PlayOptions } from 'rewild-audio';
-import { SLIDE_MAX_SPEED } from '../routing/utils/Sliding';
+import { SLIDE_MAX_SPEED } from '../routing/player/Sliding';
 import { DEFAULT_SLIDE, FootstepGround, Footsteps } from './Footsteps';
 
 // Slide speeds are in GroundSlide's units of half a metre a second.

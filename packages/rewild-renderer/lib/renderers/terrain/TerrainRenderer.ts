@@ -25,7 +25,12 @@ import { WaterEditProvider } from './WaterEdit';
 import { WaterBodyProvider } from './WaterBodies';
 import { WaterBodyRules } from './WaterBodyRules';
 import { ScatterKillSet, ScatterKillSetProvider } from './ScatterKillSet';
-import { ScatterInstances, ScatterPick, pickScatterInstance } from './Scatter';
+import {
+  ScatterInstances,
+  ScatterPick,
+  ScatterPickFilter,
+  pickScatterInstance,
+} from './Scatter';
 import { generateSplatMap, sampleSplatMap } from './Splat';
 import { TERRAIN_MATERIALS } from './TerrainMaterials';
 import { TERRAIN_METERS_PER_SAMPLE } from './MeshGenerator';
@@ -1149,12 +1154,17 @@ export class TerrainRenderer implements WaterQuerySource {
    * `includeKilled` ignores the kill sets, so the pick can find an instance
    * that has been plucked — which is how a restore names the key to take back
    * out, since a removed instance is not drawn and has nothing else to point at.
+   *
+   * `filter` limits the pick to some layers, and can rank the instances by a
+   * score of their world position in place of their distance across the
+   * ground.
    */
   pickScatter(
     x: number,
     z: number,
     radius: number,
-    includeKilled = false
+    includeKilled = false,
+    filter?: ScatterPickFilter
   ): { cx: number; cy: number; pick: ScatterPick } | null {
     const span = this.chunkSize;
     const half = span / 2;
@@ -1186,15 +1196,37 @@ export class TerrainRenderer implements WaterQuerySource {
             seaLevel: chunk.seaLevel,
             waterEdit: chunk.waterEdit,
             shore: chunk.water?.shore ?? null,
+          },
+          filter && {
+            layers: filter.layers,
+            score:
+              filter.score &&
+              ((lx, ly, lz, layer, scale) =>
+                filter.score!(
+                  lx + cx * span,
+                  ly,
+                  lz + cy * span,
+                  layer,
+                  scale
+                )),
           }
         );
 
-        if (pick && (!best || pick.distance < best.pick.distance))
+        if (pick && (!best || pick.score < best.pick.score))
           best = { cx, cy, pick };
       }
     }
 
     return best;
+  }
+
+  /**
+   * Metres from an instance's origin up to the top of the layer's model, at
+   * scale 1. 0 before the terrain has a renderer.
+   */
+  scatterTop(layerName: string): number {
+    const renderer = this.renderer;
+    return renderer ? this.scatterModels.top(renderer, layerName) : 0;
   }
 
   /**

@@ -9,7 +9,7 @@ import {
   getScatterLayer,
   meshTierCount,
 } from './ScatterLayers';
-import { composeNodeMatrix } from './ScatterChunkLayer';
+import { composeNodeMatrix, modelTop } from './ScatterChunkLayer';
 import { ScatterImpostorPass } from '../../materials/ScatterImpostorPass';
 import { ScatterImpostorBaker } from './ScatterImpostorBake';
 
@@ -40,6 +40,7 @@ export interface ScatterImpostorDraw {
  */
 export class ScatterModels {
   private tiersByLayer = new Map<string, ScatterPrimitive[][]>();
+  private topByLayer = new Map<string, number>();
   private impostorsByLayer = new Map<string, ScatterImpostorDraw | null>();
   private baker = new ScatterImpostorBaker();
 
@@ -62,6 +63,18 @@ export class ScatterModels {
 
     this.tiersByLayer.set(layerName, built);
     return built;
+  }
+
+  /** Metres from the instance origin up to the top of the layer's model, at
+   *  scale 1. Measured once off its nearest tier's bounds. */
+  top(renderer: Renderer, layerName: string): number {
+    const existing = this.topByLayer.get(layerName);
+    if (existing !== undefined) return existing;
+    let top = 0;
+    for (const { geometry, nodeMatrix } of this.tiers(renderer, layerName)[0])
+      top = Math.max(top, modelTop(geometry, nodeMatrix));
+    this.topByLayer.set(layerName, top);
+    return top;
   }
 
   /** The layer's impostor, baked off its model on first use; null for a
@@ -98,6 +111,7 @@ export class ScatterModels {
     for (const impostor of this.impostorsByLayer.values())
       impostor?.pass.dispose();
     this.impostorsByLayer.clear();
+    this.topByLayer.clear();
     this.baker.dispose();
   }
 }

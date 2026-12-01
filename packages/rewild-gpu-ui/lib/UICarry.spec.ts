@@ -319,6 +319,36 @@ describe('UICarry', () => {
     });
   });
 
+  describe('hold', () => {
+    it('carries an item from no slot, with a ghost, and puts it in a slot', () => {
+      const { carry, click, items, slots, surfaces } = setup([null, null]);
+      carry.hold(tile(2), slots[0]);
+      expect(carry.held).toEqual(tile(2));
+      expect(carry.from).toBe(slots[0]);
+      expect(items).toEqual([null, null]);
+      const ghost = surfaces.find((s) => s.name === 'carry')!.root.children[0];
+      expect(ghost.children[0].name).toBe('2 tile');
+      click(1);
+      expect(carry.held).toBeNull();
+      expect(items).toEqual([null, tile(2)]);
+    });
+
+    it('returns an item already carried before it holds the new one', () => {
+      const { carry, click, slots, returns } = setup([tile(1, 'a'), null]);
+      click(0);
+      carry.hold(tile(1, 'b'), slots[1]);
+      expect(returns).toEqual([[tile(1, 'a'), 0, 'cancel']]);
+      expect(carry.held).toEqual(tile(1, 'b'));
+    });
+
+    it('gives a held item to onReturn with the slot it names', () => {
+      const { carry, key, slots, returns } = setup([null, null]);
+      carry.hold(tile(), slots[1]);
+      key('Escape');
+      expect(returns).toEqual([[tile(), 1, 'cancel']]);
+    });
+  });
+
   describe('returning', () => {
     it('returns the item on Escape before the nodes get the key', () => {
       const { carry, key, click, menu, returns } = setup([tile()]);

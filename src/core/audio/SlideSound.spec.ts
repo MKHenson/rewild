@@ -1,5 +1,5 @@
 import type { Bed, BedSpec, PlayOptions } from 'rewild-audio';
-import { SLIDE_MAX_SPEED } from '../routing/utils/Sliding';
+import { SLIDE_MAX_SPEED } from '../routing/player/Sliding';
 import { Footsteps, FootstepsDef } from './Footsteps';
 import {
   DEBRIS_FAR,

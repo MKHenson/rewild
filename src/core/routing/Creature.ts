@@ -214,6 +214,23 @@ export class Creature extends SkinnedAsset implements Damageable {
     return this.vitals?.dead ?? false;
   }
 
+  /** True while its dead body lies in the world, for the player to take. */
+  get bodyLies(): boolean {
+    const vitals = this.vitals;
+    return !!vitals?.dead && !vitals.gone;
+  }
+
+  /**
+   * Takes the dead body out of the world, as the player picks it up. The
+   * spawner removes it on its next update. False while it lives.
+   */
+  takeBody(): boolean {
+    if (!this.bodyLies) return false;
+    this.vitals!.gone = true;
+    this.skinned.visible = false;
+    return true;
+  }
+
   /** Breaks the surface now and then near the player, and as it takes
    *  fright. */
   updateSplash(dt: number): void {

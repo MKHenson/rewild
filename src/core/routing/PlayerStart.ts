@@ -3,7 +3,7 @@ import { Asset3D } from './Asset3D';
 import { StateMachine } from 'rewild-routing';
 import { StateMachineData } from './Types';
 import { PropValueObject, Vector3 } from 'models';
-import { Player } from './Player';
+import { Player } from './player/Player';
 
 export class PlayerStart extends Asset3D {
   constructor() {
@@ -26,29 +26,16 @@ export class PlayerStart extends Asset3D {
     const upPos = (camPos?.up as Vector3) || [0, 1, 0];
 
     // Ensure player physics objects exist before attempting to move them
-    if (player?.capsuleBody) {
-      // Claim the spawn so the Player's terrain-surface fallback (used by
-      // levels that have no PlayerStart) leaves this position alone.
-      player.spawnResolved = true;
-      player.grounded = false;
-      player.verticalVelocity = 0.0;
-      player.stopMotion();
+    // Compute capsule body center so that the camera (center + 1.8) matches desired start Y.
+    let bodyY = startPos[1] - 1.8;
 
-      // Compute capsule body center so that the camera (center + 1.8) matches desired start Y.
-      let bodyY = startPos[1] - 1.8;
+    // Keep the capsule bottom (center - 0.95) above ground (>= 0). Minimum center.y is 0.95.
+    if (bodyY < 0.95) bodyY = 0.95;
 
-      // Keep the capsule bottom (center - 0.95) above ground (>= 0). Minimum center.y is 0.95.
-      if (bodyY < 0.95) bodyY = 0.95;
-
-      player.capsuleBody.setTranslation(
-        {
-          x: startPos[0],
-          y: bodyY,
-          z: startPos[2],
-        },
-        true
-      );
-    }
+    // Claim the spawn so the Player's terrain-surface fallback (used by
+    // levels that have no PlayerStart) leaves this position alone.
+    if (player?.teleport(startPos[0], bodyY, startPos[2]))
+      player.movement.ground.spawnResolved = true;
 
     sm.data?.renderer.camera.camera.transform.position.fromArray(startPos);
     sm.data?.renderer.camera.camera.transform.up.fromArray(upPos);
