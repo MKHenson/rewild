@@ -2,6 +2,7 @@ import { Box3, Vector3 } from 'rewild-common';
 import { Renderer } from '../..';
 import { GltfModel, GltfNode, GltfPrimitive } from '../../core/GltfLoader';
 import { Geometry } from '../../geometry/Geometry';
+import { Transform } from '../../core/Transform';
 import { SkinnedInstancedPass } from '../../materials/SkinnedInstancedPass';
 import { createStandardPass } from '../../managers/MaterialManager';
 import { ChainLayer } from './ChainLayer';
@@ -37,10 +38,19 @@ export class SkinnedModel {
    *  bind pose's radius about the origin. */
   readonly localBounds = new Box3();
   jointBuffer: GPUBuffer | null = null;
+  /**
+   * The joint matrices as `jointBuffer` held them at the end of the previous
+   * frame, for motion vectors. Slots are last frame's slots. Replaced when
+   * `jointBuffer` grows.
+   */
+  previousJointBuffer: GPUBuffer | null = null;
   /** Changes when `jointBuffer` is replaced, so bind groups on it rebuild. */
   bufferRevision = 0;
 
   private bufferCapacity = 0;
+  /** Whether `previousJointBuffer` equals `jointBuffer`. */
+  private previousInSync = false;
+  private preparedFrame = -1;
 
   constructor(renderer: Renderer, model: GltfModel) {
     if (!model.skeleton) throw new Error('Skinned model has no skeleton.');
@@ -87,7 +97,13 @@ export class SkinnedModel {
     const { poses } = this;
     if (poses.count === 0) return false;
 
+    if (this.preparedFrame !== Transform.frame) {
+      this.preparedFrame = Transform.frame;
+      this.keepPreviousJoints(renderer);
+    }
+
     const grew = this.ensureBuffer(renderer);
+    if (grew) this.previousInSync = false;
     poses.update();
 
     if (poses.jointsChanged || grew) {
@@ -102,6 +118,7 @@ export class SkinnedModel {
           from * size,
           (to - from) * size
         );
+      if (to > from) this.previousInSync = false;
       poses.clearJointsChanged();
     }
 
@@ -112,6 +129,48 @@ export class SkinnedModel {
     for (const { pass } of this.primitives) pass.dispose();
     this.jointBuffer?.destroy();
     this.jointBuffer = null;
+    this.previousJointBuffer?.destroy();
+    this.previousJointBuffer = null;
+    this.previousInSync = false;
+  }
+
+  /**
+   * Copies `jointBuffer` into `previousJointBuffer` before the first upload of
+   * a frame, when it changed last frame. The copy has its own submit: a
+   * queue.writeBuffer runs before command buffers submitted after it, so a copy
+   * in the frame's encoder reads the new joints.
+   */
+  private keepPreviousJoints(renderer: Renderer): void {
+    const current = this.jointBuffer;
+    if (!current) return;
+    const { device } = renderer;
+    if (
+      !this.previousJointBuffer ||
+      this.previousJointBuffer.size !== current.size
+    ) {
+      this.previousJointBuffer?.destroy();
+      this.previousJointBuffer = device.createBuffer({
+        label: 'skinned previous joint matrices',
+        size: current.size,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      });
+      this.previousInSync = false;
+      this.bufferRevision++;
+    }
+    if (this.previousInSync) return;
+
+    const encoder = device.createCommandEncoder({
+      label: 'skinned previous joints',
+    });
+    encoder.copyBufferToBuffer(
+      current,
+      0,
+      this.previousJointBuffer,
+      0,
+      current.size
+    );
+    device.queue.submit([encoder.finish()]);
+    this.previousInSync = true;
   }
 
   /** Sizes the buffer to the pose capacity. True if it was replaced. */
@@ -123,7 +182,10 @@ export class SkinnedModel {
     this.jointBuffer = renderer.device.createBuffer({
       label: 'skinned joint matrices',
       size: capacity * jointCount * MATRIX_BYTES,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      usage:
+        GPUBufferUsage.STORAGE |
+        GPUBufferUsage.COPY_DST |
+        GPUBufferUsage.COPY_SRC,
     });
     this.bufferCapacity = capacity;
     this.bufferRevision++;

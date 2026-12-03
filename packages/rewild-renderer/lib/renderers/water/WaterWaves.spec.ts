@@ -13,7 +13,12 @@ import {
   lakeRunup,
 } from './ShoreWaves';
 import { OCEAN_LOOP_SECONDS } from './OceanSpectrum';
-import { WAVE_UNIFORM_FLOATS, WaterWaves, WaveFrame } from './WaterWaves';
+import {
+  WAVE_PREVIOUS_OFFSET,
+  WAVE_UNIFORM_FLOATS,
+  WaterWaves,
+  WaveFrame,
+} from './WaterWaves';
 
 const PALETTE = [OCEAN, LAKE];
 
@@ -86,9 +91,9 @@ describe('WaterWaves', () => {
       }),
       out
     );
-    // Seven vec4 of header, two arrays of four vec4, two of the shore, then
-    // the swash.
-    expect(out.byteLength).toBe(112 + 64 + 64 + 32 + 16 + 48);
+    // Seven vec4 of header, two arrays of four vec4, two of the shore, the
+    // swash, the lapping, then the previous shore phases.
+    expect(out.byteLength).toBe(112 + 64 + 64 + 32 + 16 + 48 + 16);
     expect(Array.from(out.subarray(68, 72))).toEqual([0.5, 2, 0, 0]);
     expect(out[60]).toBeCloseTo(SHORE_OMEGAS[0], 6);
     expect(out[62]).toBeCloseTo(SHORE_OMEGAS[0] * 3, 5);
@@ -118,7 +123,7 @@ describe('WaterWaves', () => {
     const out = new Float32Array(WAVE_UNIFORM_FLOATS);
     waves.pack(frame({ windSpeed: 10, time: 5 }), out);
     waves.pack(frame({ windSpeed: 10, time: 5.1 }), out);
-    const lake = WAVE_UNIFORM_FLOATS - 12;
+    const lake = WAVE_PREVIOUS_OFFSET - 12;
     expect(out[lake]).toBeCloseTo(lakeLapOmega(10), 6);
     expect(out[lake + 1]).toBeCloseTo(lakeLapOmega(10) * 0.1, 4);
     expect(out[lake + 2]).toBeCloseTo(lakeRunup(10), 6);
@@ -126,6 +131,29 @@ describe('WaterWaves', () => {
     expect(Array.from(out.subarray(lake + 4, lake + 8))).toEqual([0, 1, 0, 0]);
     expect(out[lake + 8]).toBeCloseTo(OCEAN.shoreFoamWidth, 6);
     expect(out[lake + 9]).toBeCloseTo(LAKE.shoreFoamWidth, 6);
+  });
+});
+
+describe('previous shore phases', () => {
+  it('match the current phases on the first pack', () => {
+    const waves = new WaterWaves();
+    waves.update(PALETTE);
+    const out = new Float32Array(WAVE_UNIFORM_FLOATS);
+    waves.pack(frame({ time: 3 }), out);
+    expect(out[WAVE_PREVIOUS_OFFSET]).toBe(out[62]);
+    expect(out[WAVE_PREVIOUS_OFFSET + 1]).toBe(out[63]);
+  });
+
+  it('hold the phases the previous pack wrote', () => {
+    const waves = new WaterWaves();
+    waves.update(PALETTE);
+    const out = new Float32Array(WAVE_UNIFORM_FLOATS);
+    waves.pack(frame({ time: 3 }), out);
+    const before = [out[62], out[63]];
+    waves.pack(frame({ time: 3.1 }), out);
+    expect(out[WAVE_PREVIOUS_OFFSET]).toBe(before[0]);
+    expect(out[WAVE_PREVIOUS_OFFSET + 1]).toBe(before[1]);
+    expect(out[62]).not.toBe(before[0]);
   });
 });
 

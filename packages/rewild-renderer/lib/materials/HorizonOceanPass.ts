@@ -38,7 +38,7 @@ export class HorizonOceanPass implements IMaterialPass {
       new EnvironmentUniforms(environmentGroupIndex, true, false, false, true),
     ]);
     this.perMeshTracker = new PerMeshTracker(this, () => [
-      new ProjModelView(0),
+      new ProjModelView(0, true),
     ]);
   }
 
@@ -70,7 +70,12 @@ export class HorizonOceanPass implements IMaterialPass {
       fragment: {
         entryPoint: 'fs',
         module,
-        targets: renderer.sceneTargets({ format: sceneColorFormat }),
+        // Opaque, so it writes the motion, but not the indirect target.
+        targets: renderer.sceneTargets(
+          { format: sceneColorFormat },
+          false,
+          true
+        ),
       },
       multisample: { count: renderer.sampleCount },
       // Seen from above or, for an underwater camera, from below.

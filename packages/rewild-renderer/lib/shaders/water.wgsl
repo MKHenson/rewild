@@ -30,6 +30,7 @@ const HAS_FOLIAGE_SHADING: bool = false;
 #include "./shader-lib/under-water.wgsl"
 #include "./shader-lib/water-fog.wgsl"
 #include "./shader-lib/lod-fade.wgsl"
+#include "./shader-lib/motion.wgsl"
 
 // Air to water at normal incidence.
 const WATER_F0: f32 = 0.02;
@@ -154,10 +155,14 @@ const SHEET_GRAZING_HIGH: f32 = 0.1;
 const SWASH_FOAM_EDGE: f32 = 0.06;
 const SWASH_FOAM_AMOUNT: f32 = 0.9;
 
+// ProjModelView with motion. `selected` is unused here. It keeps
+// previousModelViewMatrix at byte 192.
 struct Uniforms {
   normalMatrix: mat3x3f,
   projMatrix : mat4x4f,
   modelViewMatrix : mat4x4<f32>,
+  selected : f32,
+  previousModelViewMatrix : mat4x4f,
 }
 
 struct WaterParams {
@@ -194,9 +199,25 @@ struct VertexOutput {
   @location(2) rest : vec2f,
   // Metres the waves lift the surface above its rest height.
   @location(3) height : f32,
+  // Unjittered clip positions now and last frame, for fs_depth's motion.
+  @location(4) motionClip : vec4f,
+  @location(5) motionPreviousClip : vec4f,
 }
 
+// fs_depth writes the motion and the reactive mask of the nearest layer. The
+// colour and indirect targets have a zero write mask in that pipeline.
+struct WaterMotionOutput {
+  @location(2) motion : vec2f,
+  @location(3) reactive : vec4f,
+}
+
+// How far the temporal upscale may not trust the water's history. The
+// motion carries the surface, but crests, glints and foam travel faster than
+// the water under them, so a long history smears them.
+const WATER_REACTIVE: f32 = 0.75;
+
 @group(0) @binding(0) var<uniform> uniforms : Uniforms;
+@group(0) @binding(1) var<uniform> frameMotion : FrameMotion;
 @group(1) @binding(0) var surfaceSampler : sampler;
 // (level, terrain height, coverage, _) relative to the base level, which the
 // mesh transform carries.
@@ -218,6 +239,9 @@ struct VertexOutput {
 // foam) and slopes (dDy/dx, dDy/dz, dDx/dx, dDz/dz). The slopes are bound for
 // the absorb and light draws.
 @group(1) @binding(8) var oceanDisplacement : texture_2d_array<f32>;
+// oceanDisplacement as the previous frame drew with it. Only vs_motion reads
+// it, so only the depth draw binds it.
+@group(1) @binding(14) var oceanPreviousDisplacement : texture_2d_array<f32>;
 @group(1) @binding(9) var oceanSlopes : texture_2d_array<f32>;
 @group(1) @binding(10) var oceanSampler : sampler;
 // Tiling foam (WaterTextures) with the repeating linear sampler. Bound for the
@@ -472,8 +496,17 @@ fn waterFresnel(NoV: f32) -> f32 {
   return WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - NoV, 5.0);
 }
 
-@vertex
-fn vs(input: VertexInput) -> VertexOutput {
+// What waterVertex leaves for vs_motion: the inputs to the waves at the
+// vertex, and its height before the waves (the level plus the swash's lift).
+var<private> vertexRest: vec2f;
+var<private> vertexDepth: f32;
+var<private> vertexWeights: vec4f;
+var<private> vertexSpacing: f32;
+var<private> vertexStill: f32;
+
+// The vertex as all three draws place it. Its previous clip position is the
+// current one: only vs_motion computes the real one.
+fn waterVertex(input: VertexInput) -> VertexOutput {
   let suv = surfaceUV(input.uv);
   let surface = textureSampleLevel(surfaceMap, surfaceSampler, suv, 0.0);
   let weights = normalizeWeights(textureSampleLevel(typeMap, surfaceSampler, suv, 0.0));
@@ -499,12 +532,54 @@ fn vs(input: VertexInput) -> VertexOutput {
   );
   let viewPosition = uniforms.modelViewMatrix * local;
 
+  vertexRest = rest;
+  vertexDepth = depth;
+  vertexWeights = weights;
+  vertexSpacing = spacing;
+  vertexStill = surface.r + surfaceMove.lift;
+
+  let clip = uniforms.projMatrix * viewPosition;
   var out: VertexOutput;
-  out.Position = uniforms.projMatrix * viewPosition;
+  out.Position = motionJitter(clip);
+  out.motionClip = clip;
+  out.motionPreviousClip = clip;
   out.uv = input.uv;
   out.viewPosition = viewPosition.xyz;
   out.rest = rest;
   out.height = displacement.y;
+  return out;
+}
+
+// The absorb and light draws. They do not write motion.
+@vertex
+fn vs(input: VertexInput) -> VertexOutput {
+  return waterVertex(input);
+}
+
+// The depth draw, which writes the motion. Its position comes from the same
+// function as vs, so the @invariant position agrees exactly.
+//
+// The previous position evaluates the waves again with the previous frame's
+// inputs: the ocean's previous displacement and the shore trains' previous
+// phases. The motion then follows the surface as it heaves. Crests travel by
+// phase faster than the water moves, so the shading pattern does not follow
+// this motion. A temporal resolve treats the water's shading as reactive.
+//
+// The swash lift stays at its current value. The swash map changes slowly,
+// and keeping its previous frame costs a texture copy.
+@vertex
+fn vs_motion(input: VertexInput) -> VertexOutput {
+  var out = waterVertex(input);
+  shorePrevious = true;
+  let previous = waveDisplacement(oceanPreviousDisplacement, vertexRest, vertexDepth, vertexWeights, vertexSpacing);
+  shorePrevious = false;
+  let previousLocal = vec4f(
+    input.position.x + previous.x,
+    vertexStill + previous.y,
+    input.position.z + previous.z,
+    1.0
+  );
+  out.motionPreviousClip = motionPreviousClip((uniforms.previousModelViewMatrix * previousLocal).xyz);
   return out;
 }
 
@@ -520,13 +595,17 @@ fn facesCamera(front: bool, viewPosition: vec3f) -> bool {
 // chunk leaves the pixel to the horizon ring, which the shading draws then
 // skip for want of the depth.
 @fragment
-fn fs_depth(input: VertexOutput, @builtin(front_facing) front: bool) {
+fn fs_depth(input: VertexOutput, @builtin(front_facing) front: bool) -> WaterMotionOutput {
   if (textureSample(surfaceMap, surfaceSampler, surfaceUV(input.uv)).b <= 0.0 || !facesCamera(front, input.viewPosition)) {
     discard;
   }
   if (fadePattern(input.Position.xy) >= params.fade) {
     discard;
   }
+  return WaterMotionOutput(
+    motionVector(input.motionClip, input.motionPreviousClip),
+    vec4f(WATER_REACTIVE, 0.0, 0.0, 0.0)
+  );
 }
 
 // Sunlight through a wave's crest. It needs the viewer to face the sun across
@@ -571,9 +650,10 @@ fn waterFoam(ocean: OceanPixel, footprint: f32, water: WaterSample) -> f32 {
   return max(max(mix(shown, coverage, far), mix(shore, ocean.shoreFoam, far)), ocean.lakeFoam) * FOAM_OPACITY;
 }
 
-// Where a view-space point lands on screen, in 0..1 texture space.
+// Where a view-space point lands on screen, in 0..1 texture space. The
+// capture was drawn with this frame's jitter, so the point gets it too.
 fn screenUV(viewPosition: vec3f) -> vec2f {
-  let clip = uniforms.projMatrix * vec4f(viewPosition, 1.0);
+  let clip = motionJitter(uniforms.projMatrix * vec4f(viewPosition, 1.0));
   let ndc = clip.xy / clip.w;
   return vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
 }
@@ -673,8 +753,9 @@ fn screenReflection(viewPosition: vec3f, N: vec3f, fragCoord: vec2f, roughness: 
   // Clip w is the view depth, so its reciprocal interpolates linearly on
   // screen and the depth along the ray is one over it.
   let size = vec2f(textureDimensions(refraction));
-  let h0 = uniforms.projMatrix * vec4f(viewPosition, 1.0);
-  let h1 = uniforms.projMatrix * vec4f(viewPosition + R * reach, 1.0);
+  // The capture was drawn with this frame's jitter, so the march uses it too.
+  let h0 = motionJitter(uniforms.projMatrix * vec4f(viewPosition, 1.0));
+  let h1 = motionJitter(uniforms.projMatrix * vec4f(viewPosition + R * reach, 1.0));
   let k0 = 1.0 / h0.w;
   let k1 = 1.0 / h1.w;
   let s0 = capturePixel(h0.xy * k0, size);

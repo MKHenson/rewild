@@ -164,7 +164,12 @@ fn vsPatch(
 
   var output: VertexOutput;
   let mvPosition = uniforms.modelViewMatrix * vec4f(position, 1.0);
-  output.Position = uniforms.projMatrix * mvPosition;
+  let clip = uniforms.projMatrix * mvPosition;
+  output.Position = motionJitter(clip);
+  // The displacement fades with distance from the eye, so it changes as the
+  // eye moves. That change is small, and the motion leaves it out.
+  output.motionClip = clip;
+  output.motionPreviousClip = motionPreviousClip((uniforms.previousModelViewMatrix * vec4f(position, 1.0)).xyz);
   output.viewPosition = (uniforms.modelViewMatrix * vec4f(ground.position, 1.0)).xyz;
   output.surfaceOffset = mvPosition.xyz - output.viewPosition;
   output.fragUV = ground.uv;

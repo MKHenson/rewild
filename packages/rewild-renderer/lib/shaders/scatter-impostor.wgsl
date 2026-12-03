@@ -28,6 +28,7 @@ const HAS_FOLIAGE_SHADING: bool = false;
 #include "./shader-lib/pbr-lighting.wgsl"
 #include "./shader-lib/ibl.wgsl"
 #include "./shader-lib/scene-output.wgsl"
+#include "./shader-lib/motion.wgsl"
 #include "./shader-lib/water-light.wgsl"
 #include "./shader-lib/rain-wet.wgsl"
 #include "./shader-lib/caustics.wgsl"
@@ -61,6 +62,15 @@ struct Uniforms {
   // xy = the chunk's world origin, so the wind field is read in world space;
   // zw = metres the gust field has drifted.
   windOrigin : vec4f,
+  // Unused here: the mesh tiers' water ceiling. Kept so the members after it
+  // line up with scatter-instanced.wgsl.
+  ceiling : vec4f,
+  // The chunk's model-view, wind, windParams and windOrigin as the previous
+  // frame drew with them, for motion vectors.
+  previousModelViewMatrix : mat4x4f,
+  previousWind : vec4f,
+  previousWindParams : vec4f,
+  previousWindOrigin : vec4f,
 }
 
 const TIER_TINTS = array<vec3f, 4>(
@@ -90,6 +100,8 @@ struct VertexOutput {
   @location(4) fade : vec2f,
   // The billboard's half-edge in metres, for the shadow receiver offset.
   @location(5) @interpolate(flat) reach : f32,
+  @location(6) motionClip : vec4f,
+  @location(7) motionPreviousClip : vec4f,
 }
 
 @group(0) @binding(0) var atlasSampler : sampler;
@@ -99,6 +111,7 @@ struct VertexOutput {
 
 @group(1) @binding(0) var<uniform> uniforms : Uniforms;
 @group(1) @binding(1) var<storage, read> instances : array<ScatterInstance>;
+@group(1) @binding(2) var<uniform> frameMotion : FrameMotion;
 
 @group(2) @binding(0) var<storage, read> lighting : LightingUniforms;
 
@@ -167,7 +180,7 @@ fn vs(
   let up = impostorUp(octDir, right);
   let radius = impostor.centre.w * scale;
   let corner = (right * position.x + up * position.y) * radius;
-  var chunkPosition = centre + rotateByQuat(q, corner);
+  let restPosition = centre + rotateByQuat(q, corner);
 
   // The quad's foot is the model's, so it stays planted like a trunk, and the
   // lean grows linearly to the head: the weight is square-rooted because the
@@ -176,18 +189,35 @@ fn vs(
   // against each other; a flat sheet has only its shear, and the same metres
   // are a pixel at this range. No flutter: a leaf's own motion is under one.
   let bend = sqrt((position.y + 1.0) * 0.5);
-  chunkPosition += scatterWindOffset(
+  let chunkPosition = restPosition + scatterWindOffset(
     uniforms.wind,
     uniforms.windParams,
     uniforms.windOrigin,
     vec4f(bend, 0.0, 0.0, 1.0),
     instance.params.x,
     scale,
-    chunkPosition
+    restPosition
+  ) * IMPOSTOR_SWAY_GAIN;
+  // The same sway with the previous frame's wind, for motion vectors. The
+  // quad keeps its current framing: its turn toward the camera is not motion
+  // of the tree.
+  let previousChunkPosition = restPosition + scatterWindOffset(
+    uniforms.previousWind,
+    uniforms.previousWindParams,
+    uniforms.previousWindOrigin,
+    vec4f(bend, 0.0, 0.0, 1.0),
+    instance.params.x,
+    scale,
+    restPosition
   ) * IMPOSTOR_SWAY_GAIN;
 
   let mvPosition = uniforms.modelViewMatrix * vec4f(chunkPosition, 1.0);
-  output.Position = uniforms.projMatrix * mvPosition;
+  let clip = uniforms.projMatrix * mvPosition;
+  output.Position = motionJitter(clip);
+  output.motionClip = clip;
+  output.motionPreviousClip = motionPreviousClip(
+    (uniforms.previousModelViewMatrix * vec4f(previousChunkPosition, 1.0)).xyz
+  );
   output.viewPosition = mvPosition.xyz;
   output.uv = uv;
   output.octDir = octDir;
@@ -214,8 +244,11 @@ fn fs(
   @location(3) @interpolate(flat) rotation : vec4f,
   @location(4) fade : vec2f,
   @location(5) @interpolate(flat) reach : f32,
+  @location(6) motionClip : vec4f,
+  @location(7) motionPreviousClip : vec4f,
   @builtin(position) fragCoord : vec4f
 ) -> SceneFragment {
+  sceneMotion = motionVector(motionClip, motionPreviousClip);
   if (!lodFadeKeeps(fragCoord.xy, fade)) {
     discard;
   }

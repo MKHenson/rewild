@@ -76,13 +76,15 @@ export class WaterUniforms implements ISharedUniformBuffer {
   private _fade = 1;
 
   /** `refracts`: bind the renderer's refraction capture. `shades`: bind the
-   *  ocean's slopes and the foam texture. Each is for the
+   *  ocean's slopes and the foam texture. `motion`: bind the ocean's previous
+   *  displacement. Each is for the
    *  pipelines whose shader reads it: one built with `layout: 'auto'` rejects a
    *  binding it does not use. */
   constructor(
     group: number,
     readonly refracts = false,
-    readonly shades = false
+    readonly shades = false,
+    readonly motion = false
   ) {
     this.group = group;
   }
@@ -185,6 +187,15 @@ export class WaterUniforms implements ISharedUniformBuffer {
       },
       { binding: 10, resource: ocean.sampler }
     );
+    // Only the depth draw's vertex stage (water.wgsl vs_motion) reads the
+    // previous displacement.
+    if (this.motion)
+      entries.push({
+        binding: 14,
+        resource: ocean.previousDisplacement.createView({
+          dimension: '2d-array',
+        }),
+      });
     if (this.shades) {
       entries.push(
         {

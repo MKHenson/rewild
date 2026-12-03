@@ -137,7 +137,8 @@ export class SwimInstancedPass extends StandardPassBase {
       mesh.writeFrameUniforms(
         renderer,
         projection,
-        mesh.transform.modelViewMatrix.elements
+        mesh.transform.modelViewMatrix.elements,
+        mesh.transform.previousModelViewMatrix.elements
       );
 
       pass.setBindGroup(instanceGroupIndex, bindGroup);

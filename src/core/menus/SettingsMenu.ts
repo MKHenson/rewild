@@ -30,6 +30,7 @@ import {
   QualityOverrides,
   RenderQuality,
   RenderScale,
+  Upscaler,
 } from 'rewild-renderer/lib/utils/RenderQuality';
 import { audioSettings } from '../audio/audio';
 import {
@@ -41,6 +42,9 @@ import {
   SCALE_OPTIONS,
   THEME_DESCRIPTION,
   THEME_OPTIONS,
+  UPSCALER_DESCRIPTION,
+  UPSCALER_OPTIONS,
+  UPSCALING_TITLE,
   VOLUMES,
 } from './settingsOptions';
 
@@ -82,6 +86,7 @@ export class SettingsMenu {
   private readonly selects: Select[] = [];
   private readonly level: Select;
   private readonly scale: Select;
+  private readonly upscaler: Select;
   private readonly aspects = new Map<string, Select>();
   private readonly volumes = new Map<
     VolumeSetting,
@@ -96,6 +101,7 @@ export class SettingsMenu {
     level: RenderQuality;
     overrides: QualityOverrides;
     scale: RenderScale;
+    upscaler: Upscaler;
   };
 
   constructor(private ui: UIRenderer, private options: SettingsMenuOptions) {
@@ -125,6 +131,9 @@ export class SettingsMenu {
     });
     this.scale = select(SCALE_OPTIONS, (value) => {
       this.draft.scale = Number(value) as RenderScale;
+    });
+    this.upscaler = select(UPSCALER_OPTIONS, (value) => {
+      this.draft.upscaler = value as Upscaler;
     });
     const aspectFields = QUALITY_ASPECTS.map((aspect) => {
       const control = select(QUALITY_OPTIONS, (value) => {
@@ -183,6 +192,13 @@ export class SettingsMenu {
               style: TAB_CONTENT,
               children: [
                 field('Render Quality', this.level, RENDER_QUALITY_DESCRIPTION),
+                new Divider(),
+                new Label({
+                  name: 'upscaling',
+                  text: UPSCALING_TITLE,
+                  style: { fontSize: 18, fontWeight: 'bold' },
+                }),
+                field('Upscaler', this.upscaler, UPSCALER_DESCRIPTION),
                 field('Render Scale', this.scale, RENDER_SCALE_DESCRIPTION),
                 new Divider(),
                 ...aspectFields,
@@ -288,6 +304,7 @@ export class SettingsMenu {
     const { quality } = this.options;
     quality.apply(this.draft.level, this.draft.overrides);
     quality.renderScale = this.draft.scale;
+    quality.upscaler = this.draft.upscaler;
     this.dismiss();
   }
 
@@ -314,6 +331,7 @@ export class SettingsMenu {
       level: quality.level,
       overrides: { ...quality.overrides },
       scale: quality.renderScale,
+      upscaler: quality.upscaler,
     };
   }
 
@@ -322,6 +340,7 @@ export class SettingsMenu {
     this.draft = this.readDraft();
     this.showDraft();
     this.scale.value = String(this.draft.scale);
+    this.upscaler.value = this.draft.upscaler;
     for (const [setting, { slider, percent }] of this.volumes) {
       slider.value = Math.round(audioSettings.volume(setting) * 100);
       percent.text = `${slider.value}%`;

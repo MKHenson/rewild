@@ -5,6 +5,7 @@ const HAS_FOLIAGE_SHADING: bool = false;
 
 #include "./shader-lib/total-lighting.wgsl"
 #include "./shader-lib/scene-output.wgsl"
+#include "./shader-lib/motion.wgsl"
 #include "./shader-lib/cloud-shadow.wgsl"
 #include "./shader-lib/pcf.wgsl"
 #include "./shader-lib/directional-shadow.wgsl"
@@ -17,6 +18,8 @@ struct Uniforms {
 struct Transform {
     modelViewMatrix : mat4x4<f32>,
     normalMatrix : mat3x3<f32>,
+    // Last frame's model-view matrix, in the current view space.
+    previousModelViewMatrix : mat4x4<f32>,
 };
 
 struct VertexInput {
@@ -31,6 +34,8 @@ struct VertexOutput {
   @location(0) fragUV : vec2f,
   @location(1) normal : vec3f,
   @location(2) viewPosition : vec3f,
+  @location(3) motionClip : vec4f,
+  @location(4) motionPreviousClip : vec4f,
 }
 
 @group(0) @binding(0) var mySampler: sampler;
@@ -38,6 +43,7 @@ struct VertexOutput {
 
 @group(1) @binding(0) var<uniform> uniforms : Uniforms;
 @group(1) @binding(1) var<storage, read> transforms : array<Transform>;
+@group(1) @binding(2) var<uniform> frameMotion : FrameMotion;
 
 @group(2) @binding(0) var<storage, read> lighting : LightingUniforms;
 
@@ -58,7 +64,12 @@ fn vs(input: VertexInput) -> VertexOutput {
 
   var mvPosition = vec4<f32>(input.position.xyz, 1.0);
   mvPosition = modelViewMatrix * mvPosition;
-  output.Position = uniforms.projMatrix * mvPosition;
+  let clip = uniforms.projMatrix * mvPosition;
+  output.Position = motionJitter(clip);
+  output.motionClip = clip;
+  output.motionPreviousClip = motionPreviousClip(
+    (transform.previousModelViewMatrix * vec4f(input.position.xyz, 1.0)).xyz
+  );
   output.viewPosition = mvPosition.xyz;
   output.normal = transform.normalMatrix * input.normal;
   output.fragUV = input.uv;
@@ -69,8 +80,11 @@ fn vs(input: VertexInput) -> VertexOutput {
 fn fs(
   @location(0) fragUV: vec2f,
   @location(1) normal: vec3f,
-  @location(2) viewPosition: vec3f
+  @location(2) viewPosition: vec3f,
+  @location(3) motionClip: vec4f,
+  @location(4) motionPreviousClip: vec4f
 ) -> SceneFragment {
+  sceneMotion = motionVector(motionClip, motionPreviousClip);
   let normalizedNormal = normalize(normal);
 
   #include "./shader-lib/total-lighting.frag.wgsl"

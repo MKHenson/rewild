@@ -6,6 +6,7 @@ import {
   SWIM_STRIDE,
   SwimBatch,
   writeBodyUniforms,
+  writePreviousMembers,
   writeQuaternionYXZ,
 } from './SwimBatch';
 import { SwimModel, measureBody } from './SwimModel';
@@ -199,5 +200,47 @@ describe('SwimBatch', () => {
     batch.dispose();
     expect(release).toHaveBeenCalledWith('sardine');
     expect(batch.meshes).toHaveLength(0);
+  });
+});
+
+describe('writePreviousMembers', () => {
+  function members(places: [number, number, number, number][]): Float32Array {
+    const out = new Float32Array(places.length * SWIM_STRIDE);
+    places.forEach(([x, y, z, phase], i) => {
+      const o = i * SWIM_STRIDE;
+      out.set([x, y, z, 1], o);
+      out[o + 8] = phase;
+    });
+    return out;
+  }
+
+  it('takes last frame\'s entry for a member that stayed near', () => {
+    const current = members([[0.1, 0, 0, 2]]);
+    const drawn = members([[0, 0, 0, 1]]);
+    const out = new Float32Array(SWIM_STRIDE);
+    writePreviousMembers(current, 1, drawn, 1, 0.5, out);
+    expect(out[0]).toBeCloseTo(0);
+    expect(out[8]).toBeCloseTo(1);
+  });
+
+  it('takes the current entry for a member past the step limit', () => {
+    const current = members([[5, 0, 0, 2]]);
+    const drawn = members([[0, 0, 0, 1]]);
+    const out = new Float32Array(SWIM_STRIDE);
+    writePreviousMembers(current, 1, drawn, 1, 0.5, out);
+    expect(out[0]).toBeCloseTo(5);
+    expect(out[8]).toBeCloseTo(2);
+  });
+
+  it('takes the current entry for a member not drawn last frame', () => {
+    const current = members([
+      [0, 0, 0, 1],
+      [1, 0, 0, 3],
+    ]);
+    const drawn = members([[0, 0, 0, 0.5]]);
+    const out = new Float32Array(2 * SWIM_STRIDE);
+    writePreviousMembers(current, 2, drawn, 1, 0.5, out);
+    expect(out[8]).toBeCloseTo(0.5);
+    expect(out[SWIM_STRIDE + 8]).toBeCloseTo(3);
   });
 });

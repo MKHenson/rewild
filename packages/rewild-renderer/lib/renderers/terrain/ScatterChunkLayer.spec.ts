@@ -191,6 +191,7 @@ describe('instanceStorageBuffer', () => {
     const uploads: unknown[][] = [];
 
     const renderer = {
+      frameMotion: { buffer: { label: 'frame motion' } },
       device: {
         createBuffer(desc: { label?: string }) {
           buffers.push(desc);

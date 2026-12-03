@@ -1,14 +1,17 @@
 import {
   DEFAULT_RENDER_QUALITY,
   DEFAULT_RENDER_SCALE,
+  DEFAULT_UPSCALER,
   isQualityAspect,
   isRenderQuality,
   isRenderScale,
+  isUpscaler,
   QUALITY_ASPECTS,
   QualityAspect,
   QualityOverrides,
   RenderQuality,
   RenderScale,
+  Upscaler,
 } from './RenderQuality';
 
 /** localStorage key holding the chosen tier. */
@@ -19,6 +22,9 @@ const OVERRIDES_STORAGE_KEY = 'rewild.render.quality.overrides';
 
 /** localStorage key holding the render scale. */
 const SCALE_STORAGE_KEY = 'rewild.render.scale';
+
+/** localStorage key holding the upscaler. */
+const UPSCALER_STORAGE_KEY = 'rewild.render.upscaler';
 
 /**
  * The app-wide render-quality setting.
@@ -40,12 +46,29 @@ export class QualitySettings {
   private _overrides: QualityOverrides;
   private _revision: number;
   private _renderScale: RenderScale;
+  private _upscaler: Upscaler;
 
   constructor(fallback: RenderQuality = DEFAULT_RENDER_QUALITY) {
     this._level = readStoredQuality() ?? fallback;
     this._overrides = readStoredOverrides();
     this._revision = 0;
     this._renderScale = readStoredScale() ?? DEFAULT_RENDER_SCALE;
+    this._upscaler = readStoredUpscaler() ?? DEFAULT_UPSCALER;
+  }
+
+  /**
+   * How the scene gets from the render scale to the screen. Like the render
+   * scale, the quality level does not change it, and a change does not bump
+   * `revision`: the renderer follows it on the next frame.
+   */
+  get upscaler(): Upscaler {
+    return this._upscaler;
+  }
+
+  set upscaler(value: Upscaler) {
+    if (value === this._upscaler) return;
+    this._upscaler = value;
+    writeStored(UPSCALER_STORAGE_KEY, value);
   }
 
   /**
@@ -151,6 +174,23 @@ function readStoredScale(): RenderScale | null {
     return isRenderScale(stored) ? stored : null;
   } catch {
     return null;
+  }
+}
+
+function readStoredUpscaler(): Upscaler | null {
+  try {
+    const stored = localStorage.getItem(UPSCALER_STORAGE_KEY);
+    return isUpscaler(stored) ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Storage full or blocked. The setting still applies for this session.
   }
 }
 

@@ -4,6 +4,22 @@ import { ISharedUniformBuffer } from '../../../types/IUniformBuffer';
 import { Camera } from '../../core/Camera';
 import { Mesh } from '../../core/Mesh';
 
+/**
+ * Floats per instance: modelViewMatrix (16), normalMatrix (12, mat3x3f with
+ * padded columns), previousModelViewMatrix (16). Mirrors the `Transform`
+ * struct of lambert-instanced.wgsl and standard-instanced.wgsl.
+ */
+const FLOATS_PER_INSTANCE = 44;
+
+/**
+ * The projection matrix and the per-instance matrices of an instanced scene
+ * pass. Binding 2 of the group is the renderer's FrameMotion uniform
+ * (shader-lib/motion.wgsl).
+ *
+ * Each instance is a mesh with its own Transform, so the previous model-view
+ * matrix comes from Transform.previousModelViewMatrix. It stays correct when
+ * instances are added, removed or reordered.
+ */
 export class ProjectionAndInstances implements ISharedUniformBuffer {
   private projBuffer: GPUBuffer;
   private transformsBuffer: GPUBuffer;
@@ -42,8 +58,9 @@ export class ProjectionAndInstances implements ISharedUniformBuffer {
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
 
-    const floatsPerInstance = 28;
-    this.transforms = new Float32Array(floatsPerInstance * Math.max(1, this.numInstances));
+    this.transforms = new Float32Array(
+      FLOATS_PER_INSTANCE * Math.max(1, this.numInstances)
+    );
     this.transformsBuffer = device.createBuffer({
       label: 'instance transforms',
       size: this.transforms.byteLength,
@@ -56,6 +73,7 @@ export class ProjectionAndInstances implements ISharedUniformBuffer {
       entries: [
         { binding: 0, resource: { buffer: this.projBuffer } },
         { binding: 1, resource: { buffer: this.transformsBuffer } },
+        { binding: 2, resource: { buffer: renderer.frameMotion.buffer! } },
       ],
     });
   }
@@ -74,13 +92,13 @@ export class ProjectionAndInstances implements ISharedUniformBuffer {
     if (this.numInstances === 0) return;
 
     const transforms = this.transforms;
-    const floatsPerInstance = 28;
     for (let i = 0, l = meshes.length; i < l; i++) {
-      const mesh = meshes[i];
-      const offset = i * floatsPerInstance;
-      transforms.set(mesh.transform.modelViewMatrix.elements, offset);
-      this._normalMatrix.getNormalMatrix(mesh.transform.modelViewMatrix);
+      const transform = meshes[i].transform;
+      const offset = i * FLOATS_PER_INSTANCE;
+      transforms.set(transform.modelViewMatrix.elements, offset);
+      this._normalMatrix.getNormalMatrix(transform.modelViewMatrix);
       transforms.set(this._normalMatrix.elements, offset + 16);
+      transforms.set(transform.previousModelViewMatrix.elements, offset + 28);
     }
 
     device.queue.writeBuffer(

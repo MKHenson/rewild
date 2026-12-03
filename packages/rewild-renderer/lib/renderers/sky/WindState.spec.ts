@@ -145,3 +145,32 @@ describe('WindState', () => {
     expect(Array.from(wind.cirrusAnchor)).toEqual(before);
   });
 });
+
+describe('WindState previous frame', () => {
+  // Foliage motion vectors compare the sway with these inputs against the
+  // current ones. Nothing drew before the first update, so it has no motion.
+  it('equals the current values after the first update', () => {
+    const wind = new WindState();
+    wind.update(1, 0, 0.8, 0, 0.5);
+    expect(Array.from(wind.previousVec)).toEqual(Array.from(wind.vec));
+    expect(Array.from(wind.previousGustDrift)).toEqual(
+      Array.from(wind.gustDrift)
+    );
+    expect(wind.previousSwellClock).toBe(wind.swellClock);
+  });
+
+  it('holds the values from before the latest update', () => {
+    const wind = new WindState();
+    wind.update(1, 0, 0.8, 0, 0.5);
+    const vec = Array.from(wind.vec);
+    const drift = Array.from(wind.gustDrift);
+    const swell = wind.swellClock;
+
+    wind.update(0, 1, 0.4, 0, 0.5);
+
+    expect(Array.from(wind.previousVec)).toEqual(vec);
+    expect(Array.from(wind.previousGustDrift)).toEqual(drift);
+    expect(wind.previousSwellClock).toBe(swell);
+    expect(wind.vec[3]).toBeGreaterThan(vec[3]);
+  });
+});

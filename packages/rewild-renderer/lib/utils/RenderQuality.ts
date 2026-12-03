@@ -40,13 +40,33 @@ export type RenderScale = 0.5 | 0.75 | 0.9 | 1;
 /** Every render scale, smallest first. */
 export const RENDER_SCALES: readonly RenderScale[] = [0.5, 0.75, 0.9, 1];
 
-export const DEFAULT_RENDER_SCALE: RenderScale = 1;
+export const DEFAULT_RENDER_SCALE: RenderScale = 0.75;
 
 /** Narrows an untrusted value, such as a stored setting, to a render scale. */
 export function isRenderScale(value: unknown): value is RenderScale {
   return (
     typeof value === 'number' &&
     (RENDER_SCALES as readonly number[]).includes(value)
+  );
+}
+
+/**
+ * How the scene gets from the render scale to the screen. `off` stretches it
+ * with a bilinear filter. `taau` rebuilds it at twice its size from jittered
+ * frames (TemporalUpscalePass), then stretches the rest of the way.
+ */
+export type Upscaler = 'off' | 'taau';
+
+/** Every upscaler, in the order the settings list them. */
+export const UPSCALERS: readonly Upscaler[] = ['off', 'taau'];
+
+export const DEFAULT_UPSCALER: Upscaler = 'taau';
+
+/** Narrows an untrusted value, such as a stored setting, to an upscaler. */
+export function isUpscaler(value: unknown): value is Upscaler {
+  return (
+    typeof value === 'string' &&
+    (UPSCALERS as readonly string[]).includes(value)
   );
 }
 

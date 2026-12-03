@@ -23,8 +23,9 @@ const lightingGroup = 2;
 const environmentGroup = 3;
 
 // projMatrix + modelViewMatrix + nodeMatrix + band + debug + wind + windParams
-// + windOrigin + ceiling.
-export const SCATTER_UNIFORM_BYTES = 64 * 3 + 96;
+// + windOrigin + ceiling, then for motion vectors previousModelViewMatrix +
+// previousWind + previousWindParams + previousWindOrigin.
+export const SCATTER_UNIFORM_BYTES = 64 * 4 + 144;
 
 // posScale + rotation + params, matching ScatterInstance in the shader.
 export const SCATTER_GPU_STRIDE = 12;

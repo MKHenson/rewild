@@ -28,6 +28,7 @@ const HAS_FOLIAGE_SHADING: bool = false;
 #include "./shader-lib/horizon-ground.wgsl"
 #include "./shader-lib/lod-fade.wgsl"
 #include "./sky/atmosphere-uniforms.wgsl"
+#include "./shader-lib/motion.wgsl"
 
 const WATER_F0: f32 = 0.02;
 const LAND_F0: f32 = 0.04;
@@ -45,10 +46,14 @@ const DETAIL_BROAD_SCALE: f32 = 4.3;
 const DETAIL_BROAD_WEIGHT: f32 = 0.6;
 const DETAIL_BROAD_ROTATION: mat2x2f = mat2x2f(0.7986, 0.6018, -0.6018, 0.7986);
 
+// ProjModelView with motion. `selected` is unused here. It keeps
+// previousModelViewMatrix at byte 192.
 struct Uniforms {
   normalMatrix: mat3x3f,
   projMatrix : mat4x4f,
   modelViewMatrix : mat4x4<f32>,
+  selected : f32,
+  previousModelViewMatrix : mat4x4f,
 }
 
 struct VertexInput {
@@ -62,9 +67,13 @@ struct VertexOutput {
   // Homogeneous world position, so the last edge can sit at infinity.
   @location(0) world : vec4f,
   @location(1) view : vec4f,
+  // Unjittered clip positions now and last frame.
+  @location(2) motionClip : vec4f,
+  @location(3) motionPreviousClip : vec4f,
 }
 
 @group(0) @binding(0) var<uniform> uniforms : Uniforms;
+@group(0) @binding(1) var<uniform> frameMotion : FrameMotion;
 // Far maps. Weights hold the palette weights, channels 0-3 in layer 0 and 4-7
 // in layer 1; ground holds the height in metres and the continent value.
 @group(1) @binding(0) var farSampler : sampler;
@@ -136,7 +145,11 @@ fn vs(input: VertexInput) -> VertexOutput {
   clip.z = clip.w * FAR_GROUND_DEPTH;
 
   var out: VertexOutput;
-  out.Position = clip;
+  out.Position = motionJitter(clip);
+  out.motionClip = clip;
+  // The ring is static, so only the camera moves it. The edge at infinity has
+  // w = 0, so this uses the homogeneous position, not motionPreviousClip.
+  out.motionPreviousClip = frameMotion.reprojection * (uniforms.previousModelViewMatrix * world);
   out.world = world;
   out.view = view;
   return out;
@@ -198,6 +211,7 @@ fn oceanWeight(c: f32) -> f32 {
 
 struct FragmentOutput {
   @location(0) color : vec4f,
+  @location(2) motion : vec2f,
   @builtin(frag_depth) depth : f32,
 }
 
@@ -269,6 +283,7 @@ fn fs(input: VertexOutput) -> FragmentOutput {
 
   var out: FragmentOutput;
   out.color = vec4f(color, 1.0);
+  out.motion = motionVector(input.motionClip, input.motionPreviousClip);
   out.depth = FAR_GROUND_DEPTH;
   return out;
 }

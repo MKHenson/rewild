@@ -22,6 +22,9 @@ struct OutputUniforms {
   bloomScale: f32,
   // TONE_MAP_CURVES index: 0 ACES raw, 1 ACES sRGB, 2 AgX, 3 PBR Neutral, 4 AgX Punchy.
   curve: f32,
+  // Contrast-adaptive sharpening, 0 (off) to 1. Set while the temporal
+  // upscale is on.
+  sharpness: f32,
 };
 
 struct VSOut {
@@ -51,7 +54,10 @@ struct VSOut {
 
   // The HDR scene target is the same size as this pass's target, so this is
   // an exact 1:1 fetch.
-  let sceneHDR = textureLoad(sceneTexture, texel, 0).rgb;
+  var sceneHDR = textureLoad(sceneTexture, texel, 0).rgb;
+  if (uniforms.sharpness > 0.0) {
+    sceneHDR = sharpen(texel, sceneHDR, uniforms.sharpness);
+  }
 
   // Bloom is generated at a reduced resolution, so it is sampled rather than
   // fetched. Added before the tone curve so the ACES shoulder compresses
@@ -74,6 +80,35 @@ struct VSOut {
   // proportion to where they sit between levels, so the eye integrates the steps
   // back into a gradient.
   return vec4f(color + triangularDither(in.position.xy), 1.0);
+}
+
+// Contrast-adaptive sharpening (after AMD's CAS) on the cross of 4 neighbours.
+// It works on exposed colour over (1 + luma), which is in 0..1 as CAS needs,
+// and sharpens less where the neighbourhood already has high contrast, so
+// edges do not ring. Exposure takes the colour to the tone curve's scale
+// first. `amount` runs from 0 to 1.
+fn sharpen(texel: vec2i, centre: vec3f, amount: f32) -> vec3f {
+  let last = vec2i(textureDimensions(sceneTexture)) - 1;
+  let exposure = uniforms.exposure;
+  let c = compressColour(centre * exposure);
+  let n = compressColour(textureLoad(sceneTexture, clamp(texel + vec2i(0, -1), vec2i(0), last), 0).rgb * exposure);
+  let s = compressColour(textureLoad(sceneTexture, clamp(texel + vec2i(0, 1), vec2i(0), last), 0).rgb * exposure);
+  let e = compressColour(textureLoad(sceneTexture, clamp(texel + vec2i(1, 0), vec2i(0), last), 0).rgb * exposure);
+  let w = compressColour(textureLoad(sceneTexture, clamp(texel + vec2i(-1, 0), vec2i(0), last), 0).rgb * exposure);
+  let lo = min(c, min(min(n, s), min(e, w)));
+  let hi = max(c, max(max(n, s), max(e, w)));
+  let headroom = sqrt(saturate(min(lo, 1.0 - hi) / max(hi, vec3f(1e-4))));
+  let weight = -headroom / mix(8.0, 5.0, saturate(amount));
+  let sharpened = saturate((c + weight * (n + s + e + w)) / (1.0 + 4.0 * weight));
+  return expandColour(sharpened) / exposure;
+}
+
+fn compressColour(c: vec3f) -> vec3f {
+  return c / (1.0 + dot(c, vec3f(0.2126, 0.7152, 0.0722)));
+}
+
+fn expandColour(c: vec3f) -> vec3f {
+  return c / max(1.0 - dot(c, vec3f(0.2126, 0.7152, 0.0722)), 1e-4);
 }
 
 // Triangular-PDF dither in units of one 8-bit level. Two independent uniform

@@ -36,7 +36,7 @@ export class BloomPass implements IPostProcess {
 
   renderTarget: GPUTexture; // temporally stabilised HDR bloom (consumed by composite)
   manager: PostProcessManager;
-  sourceTexture: GPUTexture | null; // set to renderer.sceneColorTarget before init()
+  sourceTexture: GPUTexture | null; // set to renderer.postColorTarget before init()
 
   /** Scales the HDR highlight added to clouds before tonemapping.
    *  Range 0–3; default 1.2. Higher = brighter glow. */
@@ -107,6 +107,8 @@ export class BloomPass implements IPostProcess {
       throw new Error('BloomPass: sourceTexture must be set before init()');
 
     const scale = bloomScale(this.quality);
+    // Sized from the scene, not the post size: the glow is a wide blur, so the
+    // upscale adds nothing to it. The source can be larger, since it is sampled.
     this.bw = Math.max(1, Math.floor(renderer.sceneWidth * scale));
     this.bh = Math.max(1, Math.floor(renderer.sceneHeight * scale));
     const { bw, bh } = this;
@@ -158,7 +160,7 @@ export class BloomPass implements IPostProcess {
 
     // Both passes share one pipeline, so both bind groups must supply the depth
     // texture even though only the H pass reads it (V gets coverage from alpha).
-    const depthView = renderer.depthTexture.createView();
+    const depthView = renderer.postDepthTexture.createView();
 
     this.hBindGroup = device.createBindGroup({
       label: 'bloom H bind group',

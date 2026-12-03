@@ -28,6 +28,7 @@ const HAS_TERRAIN_FADE: bool = ${ HAS_TERRAIN_FADE };
 #include "./shader-lib/pbr-lighting.wgsl"
 #include "./shader-lib/ibl.wgsl"
 #include "./shader-lib/scene-output.wgsl"
+#include "./shader-lib/motion.wgsl"
 #include "./shader-lib/material-debug.wgsl"
 #include "./shader-lib/tbn.frag.wgsl"
 #include "./shader-lib/cloud-shadow.wgsl"
@@ -44,6 +45,9 @@ struct Uniforms {
   normalMatrix: mat3x3f,
   projMatrix : mat4x4f,
   modelViewMatrix : mat4x4<f32>,
+  // Written by ProjModelView. Terrain is never selected.
+  selected: f32,
+  previousModelViewMatrix: mat4x4f,
 }
 
 // One material the splat map can select. `layerIndex` is the palette
@@ -156,9 +160,12 @@ struct VertexOutput {
   // View-space displacement from the surface `viewPosition` sits on. Shadows
   // look up from the undisplaced surface, which is what the shadow map holds.
   @location(6) surfaceOffset : vec3f,
+  @location(7) motionClip : vec4f,
+  @location(8) motionPreviousClip : vec4f,
 }
 
 @group(0) @binding(0) var<uniform> uniforms : Uniforms;
+@group(0) @binding(1) var<uniform> frameMotion : FrameMotion;
 @group(1) @binding(0) var splatSampler: sampler;
 @group(1) @binding(1) var splatMap: texture_2d<f32>;
 @group(1) @binding(2) var albedoArray: texture_2d_array<f32>;
@@ -525,7 +532,10 @@ fn vs(input: VertexInput) -> VertexOutput {
   }
   var mvPosition = vec4<f32>(position, 1.0);
   mvPosition = uniforms.modelViewMatrix * mvPosition;
-  output.Position = uniforms.projMatrix * mvPosition;
+  let clip = uniforms.projMatrix * mvPosition;
+  output.Position = motionJitter(clip);
+  output.motionClip = clip;
+  output.motionPreviousClip = motionPreviousClip((uniforms.previousModelViewMatrix * vec4f(position, 1.0)).xyz);
   output.viewPosition = mvPosition.xyz;
   output.fragUV = input.uv;
   output.normal = uniforms.normalMatrix * input.normal;
@@ -547,8 +557,11 @@ fn fs(
   @location(4) objectHeight: f32,
   @location(5) reliefDepth: f32,
   @location(6) surfaceOffset: vec3f,
+  @location(7) motionClip: vec4f,
+  @location(8) motionPreviousClip: vec4f,
   @builtin(position) fragCoord: vec4f
 ) -> SceneFragment {
+  sceneMotion = motionVector(motionClip, motionPreviousClip);
   // The horizon ring draws the pixels a fading chunk leaves.
   if (HAS_TERRAIN_FADE) {
     if (fadePattern(fragCoord.xy) >= terrainParams.fade) {

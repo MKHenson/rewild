@@ -46,6 +46,12 @@ import { AmbientOcclusion } from './renderers/ao/AmbientOcclusion';
 import { QualitySettings } from './utils/QualitySettings';
 import { sortFrontToBack } from './utils/frontToBack';
 import { assetUrls } from './managers/AssetUrls';
+import { FrameMotion } from './renderers/motion/FrameMotion';
+import { MotionDebugRenderer } from './renderers/motion/MotionDebugRenderer';
+import {
+  TemporalUpscalePass,
+  UPSCALE_FACTOR,
+} from './post-processes/TemporalUpscalePass';
 
 const _projScreenMatrix = new Matrix4();
 const _uiViewProjection = new Matrix4();
@@ -101,6 +107,34 @@ export class Renderer {
   sceneIndirectFormat: GPUTextureFormat = 'rgba16float';
 
   /**
+   * Format of the scene pass's third target, the screen motion since the
+   * previous frame in UV units (scene-output.wgsl, motion.wgsl).
+   */
+  readonly sceneMotionFormat: GPUTextureFormat = 'rg16float';
+
+  /**
+   * Format of the scene pass's fourth target, the reactive mask: how far the
+   * temporal upscale may not trust a pixel's history, 0 to 1. Water and
+   * see-through surfaces write it, since their shading moves in ways their
+   * motion vectors do not carry (scene-output.wgsl).
+   */
+  readonly sceneReactiveFormat: GPUTextureFormat = 'r8unorm';
+
+  /**
+   * Motion vectors and temporal jitter. Scene shaders bind `frameMotion.buffer`.
+   * Set `frameMotion.jitterEnabled` to jitter the scene raster.
+   */
+  readonly frameMotion = new FrameMotion();
+  /** Shows the motion target over the frame. See MotionDebugRenderer. */
+  readonly motionDebug = new MotionDebugRenderer();
+  /**
+   * Temporal upscale (TAAU). Off draws the whole frame at the scene size. On
+   * upscales the scene after the sky composite, and every later pass draws
+   * at the post size. Follows `quality.upscaler`.
+   */
+  readonly temporalUpscale = new TemporalUpscalePass();
+
+  /**
    * App-wide render quality. Every subsystem that scales with quality — sky,
    * clouds, bloom, and materials in future — reads its tier from here. Set
    * `renderer.quality.level` and each one rebuilds on its next frame.
@@ -119,6 +153,17 @@ export class Renderer {
   sceneWidth = 1;
   sceneHeight = 1;
 
+  /**
+   * Size of the targets the passes after the temporal upscale draw into: the
+   * scene size times UPSCALE_FACTOR, at most the canvas size, while
+   * `temporalUpscale` is on. The scene size while it is off. Bloom, the tone
+   * map, frame effects, the water lens, rain, lightning, world UI and
+   * overlays draw at this size, into `postColorTarget` and with
+   * `postDepthTexture`.
+   */
+  postWidth = 1;
+  postHeight = 1;
+
   private context: GPUCanvasContext;
   disposed: boolean;
   /** HDR colour target the scene pass renders into. */
@@ -126,6 +171,13 @@ export class Renderer {
   private sceneColorView: GPUTextureView | undefined;
   private sceneIndirectTexture: GPUTexture | undefined;
   private sceneIndirectView: GPUTextureView | undefined;
+  private sceneMotionTexture: GPUTexture | undefined;
+  private sceneMotionView: GPUTextureView | undefined;
+  private sceneReactiveTexture: GPUTexture | undefined;
+  private sceneReactiveView: GPUTextureView | undefined;
+  /** The post size the post-size passes were last built for. */
+  private builtPostWidth = 0;
+  private builtPostHeight = 0;
   /** Bloom + whole-frame tone curve; turns the HDR frame into the displayed image. */
   frameCompositor: FrameCompositor;
   /** The tone-mapped frame, when the scene size differs from the canvas size. */
@@ -321,15 +373,26 @@ export class Renderer {
   }
 
   /**
-   * Colour targets for a pipeline drawn in the scene or water pass, which both
-   * carry the indirect target in slot 1. Every opaque pipeline passes
-   * `writesIndirect` and returns SceneFragment (scene-output.wgsl), even with
-   * no ambient to occlude, or it would keep what a surface behind it wrote.
-   * Pipelines drawn in the water pass leave it false.
+   * Colour targets for a pipeline drawn in the scene, water or see-through
+   * pass, which all carry the indirect target in slot 1 and the motion target
+   * in slot 2. Every opaque pipeline passes `writesIndirect` and returns
+   * SceneFragment (scene-output.wgsl), even with no ambient to occlude, or it
+   * would keep what a surface behind it wrote. Pipelines drawn in the water
+   * pass leave it false.
+   *
+   * `writesMotion` follows `writesIndirect` unless given. A pipeline that
+   * writes motion sets `sceneMotion` (motion.wgsl). One that does not leaves
+   * the motion of the surface behind it.
+   *
+   * Slot 3 is the reactive mask. A pipeline that `writesReactive` sets
+   * `sceneReactive`, and the target keeps the larger of it and what is there,
+   * so a see-through surface marks what shows through it too.
    */
   sceneTargets(
     color: GPUColorTargetState,
-    writesIndirect = false
+    writesIndirect = false,
+    writesMotion = writesIndirect,
+    writesReactive = false
   ): GPUColorTargetState[] {
     return [
       color,
@@ -337,7 +400,63 @@ export class Renderer {
         format: this.sceneIndirectFormat,
         writeMask: writesIndirect ? GPUColorWrite.ALL : 0,
       },
+      {
+        format: this.sceneMotionFormat,
+        writeMask: writesMotion ? GPUColorWrite.ALL : 0,
+      },
+      {
+        format: this.sceneReactiveFormat,
+        writeMask: writesReactive ? GPUColorWrite.RED : 0,
+        blend: {
+          color: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
+          alpha: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
+        },
+      },
     ];
+  }
+
+  /**
+   * The HDR target the passes after the temporal upscale draw into, at the
+   * post size. The scene colour target while the upscale is off.
+   */
+  get postColorTarget(): GPUTexture {
+    return this.temporalUpscale.colorTexture ?? this.sceneColorTexture!;
+  }
+
+  get postColorView(): GPUTextureView {
+    return this.temporalUpscale.colorView ?? this.sceneColorView!;
+  }
+
+  /**
+   * Depth at the post size, for the passes after the temporal upscale. A
+   * nearest-texel copy of the scene depth while the upscale is on, the scene
+   * depth itself while it is off.
+   */
+  get postDepthTexture(): GPUTexture {
+    return this.temporalUpscale.depthTexture ?? this.depthTexture;
+  }
+
+  /**
+   * The screen motion since the previous frame, in UV units, at the scene size.
+   * Where nothing was drawn (the sky) it holds zero. Recreated on resize.
+   */
+  get sceneMotionTarget(): GPUTexture {
+    return this.sceneMotionTexture!;
+  }
+
+  /** The reactive mask at the scene size. Zero where nothing marked it. */
+  get sceneReactiveTarget(): GPUTexture {
+    return this.sceneReactiveTexture!;
+  }
+
+  /** The motion attachment for a pass that draws over the scene pass's motion. */
+  private loadMotionAttachment(): GPURenderPassColorAttachment {
+    return { view: this.sceneMotionView!, loadOp: 'load', storeOp: 'store' };
+  }
+
+  /** The reactive attachment for a pass that draws over the scene pass. */
+  private loadReactiveAttachment(): GPURenderPassColorAttachment {
+    return { view: this.sceneReactiveView!, loadOp: 'load', storeOp: 'store' };
   }
 
   constructor() {
@@ -430,6 +549,7 @@ export class Renderer {
     this.initialized = true;
     this.context = context;
     this.device = device;
+    this.frameMotion.init(device);
 
     this.sceneGpuTimer.init(device, [
       'shadow',
@@ -520,6 +640,11 @@ export class Renderer {
     this.initialized = false;
     this.sceneColorTexture?.destroy();
     this.sceneIndirectTexture?.destroy();
+    this.sceneMotionTexture?.destroy();
+    this.sceneReactiveTexture?.destroy();
+    this.frameMotion.dispose();
+    this.temporalUpscale.dispose();
+    this.motionDebug.dispose();
     this.depthTexture?.destroy();
     this.device.destroy();
     this.renderGroups.length = 0; // Clear the render groups
@@ -568,6 +693,17 @@ export class Renderer {
       1,
       Math.round((canvas.clientHeight || canvas.height) * scale)
     );
+    this.temporalUpscale.enabled = this.quality.upscaler === 'taau';
+    if (this.temporalUpscale.enabled) {
+      this.postWidth = Math.min(canvas.width, this.sceneWidth * UPSCALE_FACTOR);
+      this.postHeight = Math.min(
+        canvas.height,
+        this.sceneHeight * UPSCALE_FACTOR
+      );
+    } else {
+      this.postWidth = this.sceneWidth;
+      this.postHeight = this.sceneHeight;
+    }
   }
 
   /**
@@ -580,8 +716,8 @@ export class Renderer {
 
   private get upscaling(): boolean {
     return (
-      this.sceneWidth !== this.canvas.width ||
-      this.sceneHeight !== this.canvas.height
+      this.postWidth !== this.canvas.width ||
+      this.postHeight !== this.canvas.height
     );
   }
 
@@ -631,6 +767,28 @@ export class Renderer {
         GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     });
     this.sceneIndirectView = this.sceneIndirectTexture.createView();
+
+    this.sceneMotionTexture?.destroy();
+    this.sceneMotionTexture = device.createTexture({
+      label: 'scene-motion',
+      size: [currentWidth, currentHeight],
+      sampleCount: this.sampleCount,
+      format: this.sceneMotionFormat,
+      usage:
+        GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.sceneMotionView = this.sceneMotionTexture.createView();
+
+    this.sceneReactiveTexture?.destroy();
+    this.sceneReactiveTexture = device.createTexture({
+      label: 'scene-reactive',
+      size: [currentWidth, currentHeight],
+      sampleCount: this.sampleCount,
+      format: this.sceneReactiveFormat,
+      usage:
+        GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.sceneReactiveView = this.sceneReactiveTexture.createView();
 
     if (this.depthTexture) this.depthTexture.destroy();
 
@@ -815,6 +973,8 @@ export class Renderer {
           loadOp: 'clear',
           storeOp: 'discard',
         },
+        this.loadMotionAttachment(),
+        this.loadReactiveAttachment(),
       ],
       depthStencilAttachment: {
         view: this.depthTexture.createView(),
@@ -1152,6 +1312,14 @@ export class Renderer {
         pCamera.camera.matrixWorldInverse,
         transform.matrixWorld
       );
+      const previousWorld = transform.previousWorld();
+      if (previousWorld === transform.matrixWorld)
+        transform.previousModelViewMatrix.copy(transform.modelViewMatrix);
+      else
+        transform.previousModelViewMatrix.multiplyMatrices(
+          pCamera.camera.matrixWorldInverse,
+          previousWorld
+        );
 
       transform.normalMatrix.getNormalMatrix(transform.modelViewMatrix);
     }
@@ -1192,10 +1360,26 @@ export class Renderer {
 
     // The canvas or the render scale may have changed since the last frame.
     this.updateSceneSize();
+    const postResized =
+      this.postWidth !== this.builtPostWidth ||
+      this.postHeight !== this.builtPostHeight;
+    this.temporalUpscale.prepare(this);
     if (this.sceneSizeWatcher.hasResized()) {
       this.resizeRenderTargets();
+    } else if (postResized) {
+      // Bloom sizes itself from the post target.
+      this.frameCompositor.init(this);
     }
+    this.builtPostWidth = this.postWidth;
+    this.builtPostHeight = this.postHeight;
     this.frameUpscale.prepare(this, this.upscaling);
+    this.frameMotion.update(
+      this.device,
+      pCamera.camera,
+      this.sceneWidth,
+      this.sceneHeight,
+      this.temporalUpscale.enabled
+    );
 
     const device = this.device;
     const context = this.context;
@@ -1246,6 +1430,18 @@ export class Renderer {
           },
           {
             view: this.sceneIndirectView!,
+            clearValue: [0.0, 0.0, 0.0, 0.0],
+            loadOp: 'clear',
+            storeOp: 'store',
+          },
+          {
+            view: this.sceneMotionView!,
+            clearValue: [0.0, 0.0, 0.0, 0.0],
+            loadOp: 'clear',
+            storeOp: 'store',
+          },
+          {
+            view: this.sceneReactiveView!,
             clearValue: [0.0, 0.0, 0.0, 0.0],
             loadOp: 'clear',
             storeOp: 'store',
@@ -1323,6 +1519,8 @@ export class Renderer {
               loadOp: 'clear',
               storeOp: 'discard',
             },
+            this.loadMotionAttachment(),
+            this.loadReactiveAttachment(),
           ],
           depthStencilAttachment: {
             view: this.depthTexture.createView(),
@@ -1404,12 +1602,17 @@ export class Renderer {
 
       device.queue.submit([postProcessingEncoder.finish()]);
 
+      // From here on every pass draws at the post size, into the post targets.
+      this.temporalUpscale.render(this, camera.camera);
+      const postColorTarget = this.postColorTarget;
+      const postColorView = this.postColorView;
+
       for (let i = 0; i < this.frameEffects.length; i++)
         this.frameEffects[i].render(
           this,
           camera.camera,
-          this.sceneColorTexture!,
-          sceneColorView
+          postColorTarget,
+          postColorView
         );
 
       // Water on the lens blurs and bends the composited frame, so bloom and
@@ -1417,8 +1620,8 @@ export class Renderer {
       this.terrainRenderer.renderLens(
         this,
         camera.camera,
-        this.sceneColorTexture!,
-        sceneColorView
+        postColorTarget,
+        postColorView
       );
 
       // Bloom + whole-frame tonemap. Runs after the composite has been submitted
@@ -1435,9 +1638,9 @@ export class Renderer {
       });
       this.ui.renderWorld(worldUIEncoder, {
         view: frameView,
-        depthView: this.depthTexture.createView(),
-        width: this.sceneWidth,
-        height: this.sceneHeight,
+        depthView: this.postDepthTexture.createView(),
+        width: this.postWidth,
+        height: this.postHeight,
         viewProjection: _uiViewProjection.multiplyMatrices(
           camera.camera.projectionMatrix,
           camera.camera.matrixWorldInverse
@@ -1471,7 +1674,7 @@ export class Renderer {
             },
           ],
           depthStencilAttachment: {
-            view: this.depthTexture.createView(),
+            view: this.postDepthTexture.createView(),
             depthClearValue: 1.0,
             depthLoadOp: 'load',
             depthStoreOp: 'store',
@@ -1493,7 +1696,7 @@ export class Renderer {
       const uiEncoder = device.createCommandEncoder({ label: 'ui encoder' });
       // Glass blurs the HDR scene, with the same exposure as the tone map.
       this.ui.backdrop = {
-        texture: this.sceneColorTarget,
+        texture: this.postColorTarget,
         exposure: camera.camera.exposure,
       };
       this.ui.render(uiEncoder, context.getCurrentTexture().createView(), {
@@ -1513,9 +1716,15 @@ export class Renderer {
       this.sky.skyRenderer.cubeDebugRenderer.render(this);
 
       this.ambientOcclusion.renderDebug(this);
+      this.motionDebug.render(this);
     }
 
     metrics.end('cpu.encode');
     metrics.end('frame.cpu');
+
+    // Start the next frame for previous-pose tracking here, not at the top of
+    // render(): game code that moves transforms between frames belongs to the
+    // next frame, so the first such move must record this frame's pose.
+    Transform.frame++;
   }
 }

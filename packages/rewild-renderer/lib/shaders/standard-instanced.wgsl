@@ -25,6 +25,7 @@ const HAS_FOLIAGE_NORMAL_MAP: bool = ${ HAS_FOLIAGE_NORMAL_MAP };
 #include "./shader-lib/parallax.frag.wgsl"
 #include "./shader-lib/ibl.wgsl"
 #include "./shader-lib/scene-output.wgsl"
+#include "./shader-lib/motion.wgsl"
 #include "./shader-lib/water-light.wgsl"
 #include "./shader-lib/rain-wet.wgsl"
 #include "./shader-lib/caustics.wgsl"
@@ -44,6 +45,8 @@ struct Uniforms {
 struct Transform {
     modelViewMatrix : mat4x4<f32>,
     normalMatrix : mat3x3<f32>,
+    // Last frame's model-view matrix, in the current view space.
+    previousModelViewMatrix : mat4x4<f32>,
 };
 
 struct VertexInput {
@@ -85,6 +88,8 @@ struct VertexOutput {
   @location(2) viewPosition : vec3f,
   @location(3) color : vec4f,
   @location(4) tangent : vec4f,
+  @location(5) motionClip : vec4f,
+  @location(6) motionPreviousClip : vec4f,
 }
 
 // The placeholder the entry points without the attribute pass along; never read,
@@ -106,6 +111,7 @@ const NO_TANGENT = vec4f(1.0, 0.0, 0.0, 0.0);
 
 @group(1) @binding(0) var<uniform> uniforms : Uniforms;
 @group(1) @binding(1) var<storage, read> transforms : array<Transform>;
+@group(1) @binding(2) var<uniform> frameMotion : FrameMotion;
 
 @group(2) @binding(0) var<storage, read> lighting : LightingUniforms;
 
@@ -143,7 +149,12 @@ fn transformVertex(
 
   var mvPosition = vec4<f32>(position, 1.0);
   mvPosition = transform.modelViewMatrix * mvPosition;
-  output.Position = uniforms.projMatrix * mvPosition;
+  let clip = uniforms.projMatrix * mvPosition;
+  output.Position = motionJitter(clip);
+  output.motionClip = clip;
+  output.motionPreviousClip = motionPreviousClip(
+    (transform.previousModelViewMatrix * vec4f(position, 1.0)).xyz
+  );
   output.viewPosition = mvPosition.xyz;
   output.fragUV = uv;
   output.normal = transform.normalMatrix * normal;
@@ -199,8 +210,11 @@ fn fs(
   @location(2) viewPosition: vec3f,
   @location(3) vertexColor: vec4f,
   @location(4) tangent: vec4f,
+  @location(5) motionClip: vec4f,
+  @location(6) motionPreviousClip: vec4f,
   @builtin(front_facing) isFrontFacing: bool
 ) -> SceneFragment {
+  sceneMotion = motionVector(motionClip, motionPreviousClip);
 
   #include "./shader-lib/cloud-shadow.frag.wgsl"
   #include "./shader-lib/directional-shadow.frag.wgsl"

@@ -43,6 +43,9 @@ struct Waves {
   lakeTypes : vec4f,
   // Per palette type: metres of depth over which edge foam shows.
   lakeFoamWidth : vec4f,
+  // xy: the shore trains' phases the previous frame drew with, for motion
+  // vectors. See shorePrevious in shore-waves.wgsl.
+  previous : vec4f,
 }
 
 // 0..1: the share of the sea's height water `depth` metres deep holds, for

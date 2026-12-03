@@ -28,7 +28,7 @@ export class WireframePass implements IMaterialPass {
       this.wireframeUniforms,
     ]);
     this.perMeshTracker = new PerMeshTracker(this, () => [
-      new ProjModelView(projectionIndex),
+      new ProjModelView(projectionIndex, true),
     ]);
   }
 

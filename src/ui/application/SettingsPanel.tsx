@@ -19,6 +19,7 @@ import {
   QualityOverrides,
   RenderQuality,
   RenderScale,
+  Upscaler,
 } from 'rewild-renderer/lib/utils/RenderQuality';
 import { getQualitySettings } from '../utils/getQualitySettings';
 import { VOLUME_SETTINGS, VolumeSetting } from 'rewild-audio';
@@ -34,6 +35,9 @@ import {
   SCALE_OPTIONS,
   THEME_DESCRIPTION,
   THEME_OPTIONS,
+  UPSCALER_DESCRIPTION,
+  UPSCALER_OPTIONS,
+  UPSCALING_TITLE,
   VOLUMES,
 } from '../../core/menus/settingsOptions';
 
@@ -86,6 +90,7 @@ export class SettingsPanel extends Component<Props> {
     const [renderScale, setRenderScale] = this.useState<RenderScale>(
       settings.renderScale
     );
+    const [upscaler, setUpscaler] = this.useState<Upscaler>(settings.upscaler);
     const [tabIndex, setTabIndex] = this.useState(0);
     const [uiTheme, setUiThemeState] = this.useState<UiTheme>(getUiTheme());
 
@@ -110,6 +115,7 @@ export class SettingsPanel extends Component<Props> {
       const settings = getQualitySettings();
       settings.apply(level(), overrides());
       settings.renderScale = renderScale();
+      settings.upscaler = upscaler();
     };
 
     return () => {
@@ -139,6 +145,21 @@ export class SettingsPanel extends Component<Props> {
                 <Typography variant="light">
                   {RENDER_QUALITY_DESCRIPTION}
                 </Typography>
+              </div>
+
+              <Divider />
+
+              <Typography variant="h3">{UPSCALING_TITLE}</Typography>
+
+              <div class="section upscaler">
+                <Field label="Upscaler">
+                  <Select
+                    value={upscaler()}
+                    options={UPSCALER_OPTIONS}
+                    onChange={(value) => setUpscaler(value as Upscaler)}
+                  />
+                </Field>
+                <Typography variant="light">{UPSCALER_DESCRIPTION}</Typography>
               </div>
 
               <div class="section render-scale">

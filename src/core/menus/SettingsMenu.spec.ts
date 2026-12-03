@@ -62,6 +62,7 @@ function setup(options: Partial<SettingsMenuOptions> = {}) {
 const controls = (menu: SettingsMenu) => ({
   level: menu['level'],
   scale: menu['scale'],
+  upscaler: menu['upscaler'],
   clouds: menu['aspects'].get('clouds')!,
   master: menu['volumes'].get('master')!,
   mute: menu['mute'],
@@ -84,7 +85,8 @@ describe('SettingsMenu', () => {
   it('shows the stored settings when it opens', () => {
     const stored = new QualitySettings();
     stored.apply('low', { clouds: 'ultra' });
-    stored.renderScale = 0.75;
+    stored.renderScale = 0.9;
+    stored.upscaler = 'off';
     audioSettings.setVolume('master', 0.4);
     audioSettings.muteInBackground = false;
 
@@ -93,7 +95,8 @@ describe('SettingsMenu', () => {
     expect(menu.isOpen).toBe(true);
     expect(c.level.value).toBe('low');
     expect(c.clouds.value).toBe('ultra');
-    expect(c.scale.value).toBe('0.75');
+    expect(c.scale.value).toBe('0.9');
+    expect(c.upscaler.value).toBe('off');
     expect(c.master.slider.value).toBe(40);
     expect(c.master.percent.text).toBe('40%');
     expect(c.mute.checked).toBe(false);
@@ -105,12 +108,15 @@ describe('SettingsMenu', () => {
     const c = controls(menu);
     c.level.onChange!('low');
     c.scale.onChange!('0.5');
+    c.upscaler.onChange!('off');
     expect(quality.level).toBe('high');
-    expect(quality.renderScale).toBe(1);
+    expect(quality.renderScale).toBe(0.75);
+    expect(quality.upscaler).toBe('taau');
 
     click(button(menu, 'apply'));
     expect(quality.level).toBe('low');
     expect(quality.renderScale).toBe(0.5);
+    expect(quality.upscaler).toBe('off');
     expect(menu.isOpen).toBe(false);
     expect(onClose).toHaveBeenCalledTimes(1);
   });

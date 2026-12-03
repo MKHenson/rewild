@@ -95,10 +95,15 @@ fn shoreState(shore: vec4f, rest: vec2f, depth: f32) -> ShoreState {
   return out;
 }
 
+// True while a host evaluates the waves as the previous frame drew them
+// (water.wgsl vs_motion). shorePhase then reads the previous phases.
+var<private> shorePrevious: bool;
+
 // Train `i`'s phase at a point `seconds` from deep water with crest bend
 // `wobble`: its crest passes at 0 mod 2π.
 fn shorePhase(i: i32, seconds: f32, wobble: f32) -> f32 {
-  return waves.shore[i + 2] - waves.shore[i] * seconds + wobble;
+  let now = select(waves.shore[i + 2], waves.previous[i], shorePrevious);
+  return now - waves.shore[i] * seconds + wobble;
 }
 
 // Swash: after a shore wave breaks, a sheet of water runs up the beach and

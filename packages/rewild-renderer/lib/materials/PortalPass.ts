@@ -50,7 +50,7 @@ export class PortalPass implements IMaterialPass {
     this.portal = new PortalUniforms(portalGroupIndex);
     this.sharedUniformsTracker = new SharedUniformsTracker(this, [this.portal]);
     this.perMeshTracker = new PerMeshTracker(this, () => [
-      new ProjModelView(0),
+      new ProjModelView(0, true),
     ]);
   }
 

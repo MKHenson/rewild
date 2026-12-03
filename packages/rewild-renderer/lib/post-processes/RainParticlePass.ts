@@ -112,6 +112,8 @@ export class RainParticlePass {
       entries: [
         { binding: 0, resource: { buffer: this.particleBuffer } },
         { binding: 1, resource: { buffer: this.computeUniformBuf } },
+        // simulate() runs in the sky pass, before the temporal upscale, so it
+        // reads the scene depth. The collision test reads depth by UV.
         { binding: 2, resource: renderer.depthTexture.createView({ aspect: 'depth-only' }) },
       ],
     });
@@ -214,7 +216,7 @@ export class RainParticlePass {
         storeOp: 'store',
       }],
       depthStencilAttachment: {
-        view:         renderer.depthTexture.createView(),
+        view:         renderer.postDepthTexture.createView(),
         depthLoadOp:  'load',
         depthStoreOp: 'store',
       },

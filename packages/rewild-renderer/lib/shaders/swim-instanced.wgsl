@@ -28,6 +28,7 @@ const HAS_FIN_MASK: bool = ${ HAS_FIN_MASK };
 #include "./shader-lib/parallax.frag.wgsl"
 #include "./shader-lib/ibl.wgsl"
 #include "./shader-lib/scene-output.wgsl"
+#include "./shader-lib/motion.wgsl"
 #include "./shader-lib/water-light.wgsl"
 #include "./shader-lib/rain-wet.wgsl"
 #include "./shader-lib/caustics.wgsl"
@@ -51,6 +52,8 @@ struct Uniforms {
   body : vec4f,
   // x = stiff, y = head, z = fin flutter in radians, w = fin beats per tail beat.
   shape : vec4f,
+  // Last frame's model-view of the batch, in the current view space.
+  previousModelViewMatrix : mat4x4f,
 }
 
 const TWO_PI = 6.28318530718;
@@ -107,6 +110,8 @@ struct VertexOutput {
   @location(2) viewPosition : vec3f,
   @location(3) color : vec4f,
   @location(4) tangent : vec4f,
+  @location(5) motionClip : vec4f,
+  @location(6) motionPreviousClip : vec4f,
 }
 
 const NO_TANGENT = vec4f(1.0, 0.0, 0.0, 0.0);
@@ -122,6 +127,9 @@ const NO_TANGENT = vec4f(1.0, 0.0, 0.0, 0.0);
 
 @group(1) @binding(0) var<uniform> uniforms : Uniforms;
 @group(1) @binding(1) var<storage, read> instances : array<SwimInstance>;
+// Each member as drawn last frame, or its current entry when that is unknown.
+@group(1) @binding(2) var<storage, read> previousInstances : array<SwimInstance>;
+@group(1) @binding(3) var<uniform> frameMotion : FrameMotion;
 
 @group(2) @binding(0) var<storage, read> lighting : LightingUniforms;
 
@@ -171,6 +179,37 @@ fn rotateByQuat(q: vec4f, v: vec3f) -> vec3f {
   return v + q.w * t + cross(q.xyz, t);
 }
 
+// Where a vertex sits in the batch, with the body bent by `instance`'s wave.
+// `rest` is the vertex after nodeMatrix. `mask` is the fin mask, used only
+// with HAS_FIN_MASK.
+fn bentBatchPosition(rest: vec3f, mask: f32, instance: SwimInstance) -> vec3f {
+  let wave = instance.wave;
+  let nose = uniforms.body.x;
+  let bodyLength = uniforms.body.y;
+  let pivot = uniforms.body.z;
+  let s = clamp((nose - rest.z) / bodyLength, 0.0, 1.0);
+
+  // The spine point at `s`, from the pivot, walked toward the tail.
+  var spine = vec2f(0.0);
+  let ds = (s - pivot) / f32(BEND_STEPS);
+  for (var i = 0; i < BEND_STEPS; i++) {
+    let a = spineAngle(pivot + (f32(i) + 0.5) * ds, wave);
+    spine += vec2f(-sin(a), -cos(a)) * ds * bodyLength;
+  }
+
+  // Where the vertex sits off the spine: sideways, up, and along it past the
+  // end of the body.
+  var offset = vec3f(rest.x, rest.y, rest.z - (nose - s * bodyLength));
+  if (HAS_FIN_MASK) {
+    offset = turnFin(offset, s, mask, wave);
+  }
+
+  let angle = spineAngle(s, wave);
+  let pivotZ = nose - pivot * bodyLength;
+  let bent = vec3f(spine.x, 0.0, pivotZ + spine.y) + turnY(offset, cos(angle), sin(angle));
+  return instance.posScale.xyz + rotateByQuat(instance.rotation, bent * instance.posScale.w);
+}
+
 fn transformVertex(
   instanceIndex: u32,
   position: vec3f,
@@ -189,28 +228,12 @@ fn transformVertex(
     uniforms.nodeMatrix[2].xyz
   );
 
-  let nose = uniforms.body.x;
-  let bodyLength = uniforms.body.y;
-  let pivot = uniforms.body.z;
-
   let rest = (uniforms.nodeMatrix * vec4f(position, 1.0)).xyz;
-  let s = clamp((nose - rest.z) / bodyLength, 0.0, 1.0);
+  let s = clamp((uniforms.body.x - rest.z) / uniforms.body.y, 0.0, 1.0);
 
-  // The spine point at `s`, from the pivot, walked toward the tail.
-  var spine = vec2f(0.0);
-  let ds = (s - pivot) / f32(BEND_STEPS);
-  for (var i = 0; i < BEND_STEPS; i++) {
-    let a = spineAngle(pivot + (f32(i) + 0.5) * ds, wave);
-    spine += vec2f(-sin(a), -cos(a)) * ds * bodyLength;
-  }
-
-  // Where the vertex sits off the spine: sideways, up, and along it past the
-  // end of the body.
-  var offset = vec3f(rest.x, rest.y, rest.z - (nose - s * bodyLength));
   var localNormal = node3 * normal;
   var localTangent = node3 * tangent.xyz;
   if (HAS_FIN_MASK) {
-    offset = turnFin(offset, s, color.r, wave);
     localNormal = turnFin(localNormal, s, color.r, wave);
     localTangent = turnFin(localTangent, s, color.r, wave);
   }
@@ -218,15 +241,17 @@ fn transformVertex(
   let angle = spineAngle(s, wave);
   let c = cos(angle);
   let n = sin(angle);
-  let pivotZ = nose - pivot * bodyLength;
-  let bent = vec3f(spine.x, 0.0, pivotZ + spine.y) + turnY(offset, c, n);
 
-  let batchPosition =
-    instance.posScale.xyz +
-    rotateByQuat(instance.rotation, bent * instance.posScale.w);
+  let batchPosition = bentBatchPosition(rest, color.r, instance);
   let mvPosition = uniforms.modelViewMatrix * vec4f(batchPosition, 1.0);
 
-  output.Position = uniforms.projMatrix * mvPosition;
+  let clip = uniforms.projMatrix * mvPosition;
+  output.Position = motionJitter(clip);
+  output.motionClip = clip;
+  let previousBatchPosition = bentBatchPosition(rest, color.r, previousInstances[instanceIndex]);
+  output.motionPreviousClip = motionPreviousClip(
+    (uniforms.previousModelViewMatrix * vec4f(previousBatchPosition, 1.0)).xyz
+  );
   output.viewPosition = mvPosition.xyz;
   output.fragUV = uv;
   // COLOR_0 is a fin mask or a tint, never both.
@@ -285,9 +310,12 @@ fn fs(
   @location(2) viewPosition: vec3f,
   @location(3) vertexColor: vec4f,
   @location(4) tangent: vec4f,
+  @location(5) motionClip: vec4f,
+  @location(6) motionPreviousClip: vec4f,
   @builtin(front_facing) isFrontFacing: bool,
   @builtin(position) fragCoord: vec4f
 ) -> SceneFragment {
+  sceneMotion = motionVector(motionClip, motionPreviousClip);
   #include "./shader-lib/cloud-shadow.frag.wgsl"
   #include "./shader-lib/directional-shadow.frag.wgsl"
   #include "./shader-lib/spot-light-shadow.frag.wgsl"
