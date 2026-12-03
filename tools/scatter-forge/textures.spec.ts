@@ -6,11 +6,11 @@
 // asserts anything a larger atlas would say differently.
 
 import { resolveParams, type Params, type RawConfig } from './lib/params.ts';
-import { cellPixels, columnPixels, gutterFor, insetRect, leafCellPixels, type PixelRect } from './lib/atlas.ts';
+import { cellPixels, columnPixels, gutterForCell, insetRect, layoutGutter, leafCellPixels, type PixelRect } from './lib/atlas.ts';
 import { compositeCluster } from './lib/cluster.ts';
 import { srgbToLinear } from './lib/colour.ts';
 import { atlasLayoutFor, type LeafSource, type LeafStamp } from './lib/sources.ts';
-import { buildBarkCanvas, buildCrownCanvases, buildFrondCanvas, buildLeafCanvas, type Canvas } from './lib/textures.ts';
+import { buildBarkCanvas, buildBladeCanvas, buildCrownCanvases, buildFrondCanvas, buildLeafCanvas, type Canvas } from './lib/textures.ts';
 
 const SIZE = '128';
 
@@ -216,16 +216,47 @@ function sourceOf(lengthMetres: number, ...stamps: LeafStamp[]): LeafSource {
   return { names: ['test'], directories: ['memory'], lengthMetres, depthMetres: null, stamps };
 }
 
+describe('clump assembly', () => {
+  // A wide tuft and a tall one. In a square cell fitted to the widest, the tall
+  // one filled under half its height and the cards were blank above it.
+  const params = resolveParams({ type: 'clump', name: 'test-clump', textureSize: '256' });
+  const size = params.textureSize;
+  const source = sourceOf(1, stampOf(80, 40, 72), stampOf(40, 80, 24));
+  const canvas = buildBladeCanvas(params, source);
+  const layout = atlasLayoutFor(params, source, []);
+  const gutter = layoutGutter(size, layout);
+  const rects = cellPixels(size, layout).slice(0, layout.cells);
+
+  it('fills each cell with its own stamp, top to bottom, and keeps the gutters clear', () => {
+    for (const rect of rects) {
+      const inner = insetRect(rect, gutter);
+      let top = Infinity;
+      let bottom = -Infinity;
+      let inGutter = 0;
+      for (let y = rect.y; y < rect.y + rect.height; y++)
+        for (let x = rect.x; x < rect.x + rect.width; x++) {
+          if (canvas.alpha[y * canvas.width + x] <= 0) continue;
+          const inside = x >= inner.x && x < inner.x + inner.width && y >= inner.y && y < inner.y + inner.height;
+          if (!inside) inGutter++;
+          top = Math.min(top, y);
+          bottom = Math.max(bottom, y);
+        }
+      expect(inGutter).toBe(0);
+      expect(bottom - top + 1).toBeGreaterThan(inner.height * 0.9);
+    }
+  });
+});
+
 describe('leaf assembly', () => {
   const params = paramsFor();
   const size = params.textureSize;
-  const gutter = gutterFor(size);
 
   it('composites a spray into every cell of a derived grid and keeps the gutters clear', () => {
     // A tenth of a metre on a one metre card is the cluster case, so the
     // grid is the full four by four and every cell gets its own spray.
     const canvas = buildLeafCanvas(params, sourceOf(0.25, stampOf(16, 32, 6)));
     const cells = leafCellPixels(size, 4);
+    const gutter = gutterForCell(size / 4);
 
     for (const rect of cells) {
       const inner = insetRect(rect, gutter);
@@ -251,7 +282,7 @@ describe('leaf assembly', () => {
   it('pins one leaf per card at the bottom-middle and gives it the whole cell', () => {
     // A leaf as long as its card is the frond case: one cell, no grid.
     const canvas = buildLeafCanvas(params, sourceOf(1, stampOf(16, 32, 6)));
-    const inner = insetRect({ x: 0, y: 0, width: size, height: size }, gutter);
+    const inner = insetRect({ x: 0, y: 0, width: size, height: size }, gutterForCell(size));
     const stemX = Math.floor(inner.x + inner.width / 2);
 
     // Covered just above the stem, and nowhere near the top gutter's far side.
@@ -313,7 +344,7 @@ describe('frond atlas', () => {
   it('paints every frond inside the column its card samples, and nothing outside it', () => {
     const layout = atlasLayoutFor(params, null, []);
     const rects = cellPixels(params.textureSize, layout).slice(0, layout.cells);
-    const gutter = gutterFor(params.textureSize);
+    const gutter = layoutGutter(params.textureSize, layout);
 
     for (const rect of rects) {
       const inner = insetRect(rect, gutter);
@@ -346,7 +377,7 @@ describe('accent cells', () => {
   const accent = sourceOf(0.2, stampOf(16, 32, 6), stampOf(16, 32, 4));
   const canvas = buildLeafCanvas(params, sourceOf(1, stampOf(16, 32, 6)), [accent]);
   const size = params.textureSize;
-  const gutter = gutterFor(size);
+  const gutter = gutterForCell(size / 2);
   const rects = leafCellPixels(size, 2);
 
   const covered = (rect: PixelRect): number => {

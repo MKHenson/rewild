@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { atlasExtent, cellColumns, cellInnerPx, cellUvs, columnOf, gutterFor, layoutAtlas, leafCellPixels, leafCells, packStrips } from './lib/atlas.ts';
+import { atlasExtent, cellColumns, cellInnerPx, cellUvs, columnOf, gutterForCell, layoutAtlas, leafCellPixels, leafCells, packStrips } from './lib/atlas.ts';
 import { writeGlb, type GlbTextureSet } from './lib/glb.ts';
 import {
   boundsOf,
@@ -966,9 +966,14 @@ describe('bark uvs', () => {
 
 describe('atlas', () => {
   it('packs strips of their own aspect, as tall as the image allows', () => {
-    const g = gutterFor(512);
     const reed = packStrips(512, [0.25, 0.25, 0.25]);
-    expect(reed.map((rect) => rect.height)).toEqual([512, 512, 512]);
+    const g = gutterForCell(reed[0].height);
+    // One row, as tall as fits once each strip carries its gutter across too.
+    expect(new Set(reed.map((rect) => rect.height)).size).toBe(1);
+    expect(reed.every((rect) => rect.y === 0)).toBe(true);
+    const used = reed[2].x + reed[2].width;
+    expect(used).toBeLessThanOrEqual(512);
+    expect(used).toBeGreaterThan(512 - 4);
     for (const rect of reed) expect((rect.width - 2 * g) / (rect.height - 2 * g)).toBeCloseTo(0.25, 2);
 
     // Square strips are the square grid.
@@ -992,10 +997,11 @@ describe('atlas', () => {
     const grid = layoutAtlas(3, [1]);
     expect(grid.aspects).toBeUndefined();
     expect(cellUvs(1024, grid)).toEqual(leafCells(1024, 2));
-    expect(cellInnerPx(1024, grid)).toBe(512 - 2 * gutterFor(1024));
+    expect(cellInnerPx(1024, grid)).toBe(512 - 2 * gutterForCell(512));
 
     const strips = layoutAtlas(2, [1], [0.25, 0.25, 0.25]);
-    expect(cellInnerPx(512, strips)).toBe(512 - 2 * gutterFor(512));
+    const stripHeight = packStrips(512, [0.25, 0.25, 0.25])[0].height;
+    expect(cellInnerPx(512, strips)).toBe(stripHeight - 2 * gutterForCell(stripHeight));
     expect(() => layoutAtlas(2, [1], [0.25])).toThrow(/one aspect per cell/);
   });
 
@@ -1030,7 +1036,10 @@ describe('atlas', () => {
     const [cell] = cellUvs(512, single);
     expect(cell.u0).toBeGreaterThan(0);
     expect(cell.u1).toBeLessThan(1);
-    expect(cell.u1 - cell.u0).toBeGreaterThan(0.9);
+    // The cell spans the cropped image less a gutter of a sixteenth of its
+    // height at each side.
+    const g = gutterForCell(512);
+    expect(cell.u1 - cell.u0).toBeCloseTo((width - 2 * g) / width, 6);
     expect(cellColumns(512, single, 0.5)[0].u1 - cellColumns(512, single, 0.5)[0].u0).toBeCloseTo(cell.u1 - cell.u0, 2);
 
     expect(atlasExtent(512, layoutAtlas(4, []))).toEqual({ width: 512, height: 512 });
@@ -1688,14 +1697,20 @@ describe('clump', () => {
     expect(phases.size).toBe(clumpParams().cardsPerTuft);
   });
 
-  it('cuts authored blades into strips of the card and keeps generated ones on the grid', () => {
+  it('cuts authored blades into strips of their own shape and keeps generated ones on the grid', () => {
     const params = clumpParams({ cardAspect: 0.5 });
-    const source = { stamps: new Array(2) } as never;
+    // A tall stamp and a wide one at half its declared height.
+    const stamp = (width: number, height: number, lengthMetres: number) => ({
+      extent: { left: 0, right: width - 1, top: 0, bottom: height - 1 },
+      lengthMetres,
+    });
+    const source = { lengthMetres: 1, stamps: [stamp(50, 100, 1), stamp(200, 100, 0.5)] } as never;
     expect(atlasLayoutFor(params, null, []).aspects).toBeUndefined();
 
     const layout = atlasLayoutFor(params, source, []);
-    expect(layout.aspects).toEqual([0.5, 0.5]);
-    expect(cellInnerPx(params.textureSize, layout)).toBeGreaterThan(cellInnerPx(params.textureSize, layoutAtlas(2, [])));
+    // Each strip is its stamp's shape, not the card's, so the tuft fills it.
+    expect(layout.aspects).toEqual([0.5, 2]);
+    expect(layout.lengths).toEqual([1, 0.5]);
 
     const { uvs, vertexCount } = buildClump(params, layout).mesh.pieces[0].attributes;
     const strips = cellUvs(params.textureSize, layout);

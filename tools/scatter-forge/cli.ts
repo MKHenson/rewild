@@ -328,7 +328,8 @@ function layoutFromManifest(params: Params, painted: SetManifest, directory: str
             `Lower it, or re-run the config that writes the set.`
         );
     };
-    if (painted.cells) tooWide(params.cardAspect, 0, 'cardAspect');
+    // A sourced clump's cards take their strip's own aspect, not cardAspect.
+    if (painted.cells && !painted.lengths) tooWide(params.cardAspect, 0, 'cardAspect');
     params.accents.forEach((spec, index) => tooWide(spec.aspect, accents[index].offset, `accent ${index} aspect`));
   }
 
@@ -337,6 +338,7 @@ function layoutFromManifest(params: Params, painted: SetManifest, directory: str
     cells: painted.cells ?? painted.leafGrid * painted.leafGrid,
     accents,
     ...(aspects ? { aspects } : {}),
+    ...(painted.lengths ? { lengths: painted.lengths } : {}),
   };
 }
 
@@ -472,6 +474,7 @@ async function generate(params: Params, writeTemplate: string | null, previous?:
         cells: range.count,
       })),
       ...(layout.aspects ? { aspects: layout.aspects } : {}),
+      ...(layout.lengths ? { lengths: layout.lengths } : {}),
     });
   }
 
