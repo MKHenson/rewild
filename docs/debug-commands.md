@@ -533,7 +533,7 @@ setBodyTemperature('weather'); // lets it follow the weather again
 inventory(); // the pack, each slot, the quick slots, and the weight against the capacity
 giveItem('apple', 5); // adds to the pack; what has no room drops in front of the player
 setBaseCarry(0); // kilograms carried with no pack, default 20; 0 makes the player overweight sooner
-resetInventory(); // the small pack, 2 apples and a sandwich, as a new game starts
+resetInventory(); // the small pack, 2 apples, a sandwich and 2 spears, as a new game starts
 ```
 
 Health, stamina and oxygen carry on from the value set: health regenerates, stamina and oxygen

@@ -13,53 +13,32 @@ function setup() {
 }
 
 describe('QuickBar', () => {
-  it('hides while every quick slot is empty', () => {
-    const { bar } = setup();
-    expect(bar.shown).toBe(false);
-  });
-
-  it('shows every slot once one is filled, the empty ones faint', () => {
+  it('shows every slot, the empty ones faint', () => {
     const { bar, fill } = setup();
-    fill(2);
-    expect(bar.shown).toBe(true);
     expect(bar.node.children).toHaveLength(4);
+    fill(2);
     expect(bar.node.children[0].style.opacity).toBeLessThan(1);
     expect(bar.node.children[2].style.opacity).toBe(1);
   });
 
-  it('selects the only filled slot', () => {
-    const { bar, fill } = setup();
-    fill(2);
-    expect(bar.selected).toBe(2);
-  });
-
-  it('moves the selection past empty slots, round the end', () => {
+  it('moves the selection through empty slots, round the end', () => {
     const { bar, fill } = setup();
     fill(0);
-    fill(3);
     bar.select(0);
     bar.move(1);
-    expect(bar.selected).toBe(3);
-    bar.move(1);
-    expect(bar.selected).toBe(0);
+    expect(bar.selected).toBe(1);
+    bar.move(-1);
     bar.move(-1);
     expect(bar.selected).toBe(3);
   });
 
-  it('stays put when no other slot is filled', () => {
-    const { bar, fill } = setup();
-    fill(1);
-    bar.move(1);
-    expect(bar.selected).toBe(1);
-  });
-
-  it('selects the nearest filled slot when the selected one empties', () => {
+  it('keeps the selection when its slot empties', () => {
     const { bar, fill, empty } = setup();
     fill(0);
     fill(2);
     bar.select(2);
     empty(2);
-    expect(bar.selected).toBe(0);
+    expect(bar.selected).toBe(2);
   });
 
   it('hides the number keys while the gamepad plays', () => {

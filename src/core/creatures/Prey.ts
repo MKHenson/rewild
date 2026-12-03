@@ -21,6 +21,18 @@ export interface Prey {
   centre(out: Vector3): boolean;
   /** A blow to member `i`. True when it kills it. */
   damage(i: number, amount: number, source: DamageSource): boolean;
+  /** Metres from a member's place to the edge of its body, or a bound on it
+   *  when `hit` tests the body itself. Left out, 0. */
+  readonly radius?: number;
+  /**
+   * How far along the stroke from `a` to `b`, 0 to 1, it first comes within
+   * `reach` metres of member `i`'s body, or −1 when it misses. Left out, the
+   * body is the sphere of `radius`.
+   */
+  hit?(i: number, a: Vector3, b: Vector3, reach: number): number;
+  /** Takes dead member `i`'s body out of the world, as the player keeps it.
+   *  False when there is none to take. */
+  take?(i: number): boolean;
 }
 
 /** How keen a predator is on each kind: it notices prey within its reach ×
@@ -88,6 +100,15 @@ export class PreyField {
   remove(prey: Prey): void {
     const index = this.prey.indexOf(prey);
     if (index > -1) this.prey.splice(index, 1);
+  }
+
+  get size(): number {
+    return this.prey.length;
+  }
+
+  /** The `i`th prey registered. */
+  at(i: number): Prey {
+    return this.prey[i];
   }
 
   /**

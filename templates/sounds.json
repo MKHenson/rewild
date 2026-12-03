@@ -909,6 +909,70 @@
       "gain": [0.9, 1],
       "source": "Soundly: water mix",
       "license": "soundly"
+    },
+    {
+      "name": "bag-open",
+      "files": ["audio/items/bag-open.ogg"],
+      "pitch": [0.95, 1.05],
+      "gain": [0.7, 0.8],
+      "source": "Soundly: items mix",
+      "license": "soundly"
+    },
+    {
+      "name": "bag-close",
+      "files": ["audio/items/bag-close.ogg"],
+      "pitch": [0.95, 1.05],
+      "gain": [0.7, 0.8],
+      "source": "Soundly: items mix",
+      "license": "soundly"
+    },
+    {
+      "name": "spear-thrust",
+      "files": ["audio/items/spear-thrust.ogg"],
+      "pitch": [0.92, 1.08],
+      "gain": [0.8, 1],
+      "source": "Soundly: items mix",
+      "license": "soundly"
+    },
+    {
+      "name": "spear-throw",
+      "files": ["audio/items/spear-throw.ogg"],
+      "pitch": [0.92, 1.08],
+      "gain": [0.85, 1],
+      "source": "Soundly: items mix",
+      "license": "soundly"
+    },
+    {
+      "name": "spear-hit",
+      "files": ["audio/items/spear-hit.ogg"],
+      "pitch": [0.92, 1.08],
+      "gain": [0.85, 1],
+      "source": "Soundly: items mix",
+      "license": "soundly"
+    },
+    {
+      "name": "item-pick-up",
+      "files": ["audio/items/item-pick-up.ogg", "audio/items/item-pick-up-2.ogg"],
+      "pitch": [0.95, 1.05],
+      "gain": [0.8, 0.9],
+      "source": "Soundly: items mix",
+      "license": "soundly"
+    },
+    {
+      "name": "equip",
+      "files": ["audio/items/equip.ogg"],
+      "pitch": [0.95, 1.05],
+      "gain": [0.8, 0.9],
+      "source": "Soundly: items mix",
+      "license": "soundly"
+    },
+    {
+      "name": "unequip",
+      "files": ["audio/items/unequip.ogg"],
+      "pitch": [0.95, 1.05],
+      "gain": [0.8, 0.9],
+      "source": "Soundly: items mix",
+      "license": "soundly"
     }
   ]
 }

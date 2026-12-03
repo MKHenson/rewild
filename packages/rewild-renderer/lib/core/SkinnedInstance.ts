@@ -2,8 +2,18 @@ import { Matrix4, Vector3 } from 'rewild-common';
 import { Renderer } from '../Renderer';
 import { ChainShape } from '../renderers/skinning/ChainLayer';
 import { SkinnedModel } from '../renderers/skinning/SkinnedModel';
+import {
+  CAPSULE_STRIDE,
+  closest,
+  segmentsClosest,
+} from '../renderers/skinning/HitCapsules';
 import { SkinnedMesh } from './SkinnedMesh';
 import { Transform } from './Transform';
+
+const _joint = new Matrix4();
+const _skin = new Matrix4();
+const _start = new Vector3();
+const _end = new Vector3();
 
 /**
  * One placed copy of a skinned glTF model: its pose, and a SkinnedMesh per
@@ -110,6 +120,37 @@ export class SkinnedInstance {
    */
   jointMatrix(joint: number, out: Matrix4): Matrix4 {
     return this.model.poses.jointModelMatrix(this.slot, joint, out);
+  }
+
+  /**
+   * How far along the world stroke from `a` to `b`, 0 to 1, it first comes within
+   * `reach` metres of the body, or −1 when it misses. The body is a capsule
+   * per bone, in the pose the renderer last built.
+   */
+  strokeHit(a: Vector3, b: Vector3, reach: number): number {
+    const capsules = this.model.hitCapsules;
+    const { jointMatrices, jointCount } = this.model.poses;
+    const base = this.slot * jointCount * 16;
+    const world = this.transform.matrixWorld;
+    let best = Infinity;
+    for (let j = 0; j < jointCount; j++) {
+      const c = j * CAPSULE_STRIDE;
+      const radius = capsules[c + 6];
+      if (radius <= 0) continue;
+      _skin.multiplyMatrices(
+        world,
+        _joint.fromArray(jointMatrices, base + j * 16)
+      );
+      _start.set(capsules[c], capsules[c + 1], capsules[c + 2]);
+      _end.set(capsules[c + 3], capsules[c + 4], capsules[c + 5]);
+      _start.applyMatrix4(_skin);
+      _end.applyMatrix4(_skin);
+      const touch = radius * _skin.getMaxScaleOnAxis() + reach;
+      segmentsClosest(a, b, _start, _end);
+      if (closest.distanceSq <= touch * touch && closest.s < best)
+        best = closest.s;
+    }
+    return best < Infinity ? best : -1;
   }
 
   /** Names the bones the body wave bends, parent first. One chain per model. */

@@ -31,10 +31,10 @@ const SLOT: UIStyle = {
 };
 
 /**
- * The quick slots on the HUD, in a row. It hides while every slot is empty.
- * Otherwise each slot shows, the empty ones faint, so a slot keeps its place
- * and its key. One slot is selected: the gamepad moves the selection and
- * uses it, and a number key selects a slot and uses it at once.
+ * The quick slots on the HUD, in a row. Every slot shows, the empty ones
+ * faint, so a slot keeps its place and its key. One slot is selected, empty
+ * or not: the gamepad moves the selection and uses it, and a number key
+ * selects a slot and uses it at once.
  */
 export class QuickBar {
   readonly node: UINode;
@@ -47,7 +47,7 @@ export class QuickBar {
   constructor(private readonly inventory: Inventory) {
     this.node = new UINode({
       name: 'quick bar',
-      style: { gap: 8, display: 'none' },
+      style: { gap: 8 },
     });
     this.refresh();
   }
@@ -55,11 +55,6 @@ export class QuickBar {
   /** The selected quick slot. */
   get selected(): number {
     return this._selected;
-  }
-
-  /** True while the bar shows, with at least one slot filled. */
-  get shown(): boolean {
-    return this.node.style.display !== 'none';
   }
 
   /** Shows the number keys on the slots, or hides them while the gamepad plays. */
@@ -76,19 +71,10 @@ export class QuickBar {
     this.refresh();
   }
 
-  /**
-   * Moves the selection to the next filled slot in `step`'s direction, -1 or
-   * 1, round past the end. It stays put when no other slot is filled.
-   */
+  /** Moves the selection to the next slot in `step`'s direction, -1 or 1, round past the end. */
   move(step: -1 | 1): void {
     const n = this.inventory.quickSize;
-    for (let k = 1; k < n; k++) {
-      const j = (((this._selected + step * k) % n) + n) % n;
-      if (this.inventory.quick(j)) {
-        this.select(j);
-        return;
-      }
-    }
+    this.select((((this._selected + step) % n) + n) % n);
   }
 
   /** Lights quick slot `j` at once, then fades it, as it is used. */
@@ -119,23 +105,8 @@ export class QuickBar {
     const n = inventory.quickSize;
     while (this.slots.length < n) this.slots.push(this.makeSlot());
     while (this.slots.length > n) this.slots.pop()!.remove();
-    let any = false;
-    for (let j = 0; j < n; j++) if (inventory.quick(j)) any = true;
-    this.node.style.display = any ? 'flex' : 'none';
-    if (!any) return;
-    if (!inventory.quick(this._selected)) this.selectNearest();
+    if (this._selected >= n) this._selected = n - 1;
     for (let j = 0; j < n; j++) this.draw(j);
-  }
-
-  // Selects the filled slot nearest the selected one, the left one first.
-  private selectNearest(): void {
-    const n = this.inventory.quickSize;
-    for (let d = 1; d < n; d++)
-      for (const j of [this._selected - d, this._selected + d])
-        if (j >= 0 && j < n && this.inventory.quick(j)) {
-          this._selected = j;
-          return;
-        }
   }
 
   private makeSlot(): UINode {
@@ -150,7 +121,7 @@ export class QuickBar {
   private draw(j: number): void {
     const node = this.slots[j];
     const stack = this.inventory.quick(j);
-    const selected = !!stack && j === this._selected;
+    const selected = j === this._selected;
     node.style.opacity = stack ? 1 : EMPTY_OPACITY;
     node.style.borderColor = selected ? SELECTED_BORDER : 'glassEdge';
     const children: UINode[] = [];

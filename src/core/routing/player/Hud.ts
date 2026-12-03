@@ -159,6 +159,8 @@ export class Hud {
   private prompt: UINode;
   private promptRow: UINode;
   private note: UINode;
+  private aimRow: UINode;
+  private aimRing: UINode;
   // Seconds the note shows for.
   private noteLeft = 0;
   private foot: UINode;
@@ -273,7 +275,38 @@ export class Hud {
       },
     });
 
-    this.root.append(foot, this.gaugePlate, this.promptRow, this.note);
+    this.aimRing = new UINode({
+      name: 'aim-ring',
+      style: {
+        width: 0,
+        height: 0,
+        borderWidth: 1.5,
+        borderColor: '#ffffffb0',
+        boxShadow: { blur: 3, color: '#00000080' },
+      },
+    });
+    this.aimRow = new UINode({
+      name: 'aim',
+      style: {
+        position: 'absolute',
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        justifyContent: 'center',
+        alignItems: 'center',
+        display: 'none',
+      },
+    });
+    this.aimRow.append(this.aimRing);
+
+    this.root.append(
+      foot,
+      this.gaugePlate,
+      this.promptRow,
+      this.note,
+      this.aimRow
+    );
     surface.root.append(this.root);
     this.refresh();
   }
@@ -305,6 +338,16 @@ export class Hud {
   }
 
   /** Shows `node` centred above the bars, such as the quick bar. */
+  /** Shows a ring `size` pixels across in the centre of the screen, or hides it. */
+  setAim(size: number | null): void {
+    this.aimRow.style.display = size === null ? 'none' : 'flex';
+    if (size === null) return;
+    const ring = this.aimRing.style;
+    ring.width = size;
+    ring.height = size;
+    ring.borderRadius = size / 2;
+  }
+
   showAboveBars(node: UINode): void {
     this.foot.insertBefore(node, this.plate);
   }

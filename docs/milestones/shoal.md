@@ -357,16 +357,16 @@ The player wears a backpack. Press **I** to open it. The pack's image shows open
   - A dropped item.
   - A scatter instance the player takes whole: plants such as the cardinal flower now, and rocks and other things later. A harvest table maps its scatter layer to the item it gives. Scatter has no collider, so the view goes through it. Each instance counts as an upright column from its base to its model's top, at its scale, and the column the view passes closest within 20 cm wins.
   - A dead creature the player takes whole, such as a trout. A second table maps its template to the item.
-- **Keeping what is taken.** The same rule for everything: the stack goes onto stacks of the same item, in the pack and the quick slots, and a line such as "+1 Trout" shows. What does not fit opens the pack with it carried, so the player places it. A stack that has no room when the pack closes drops again.
+- **Keeping what is taken.** The same rule for everything, and a line such as "+1 Trout" shows. The stack goes into the selected quick slot when it is empty and last held that item, so a thrown spear picked up comes back to hand. Then onto stacks of the same item, in the pack and the quick slots, then into the empty quick slots, then the pack's empty slots. Only what does not fit opens the pack with it carried, so the player places it. A stack that has no room when the pack closes drops again.
 - **Taken scatter does not come back.** The level's saved picks belong to the editor, so the game keeps its own list for the play session. The terrain forgets a chunk's picks when the chunk streams out, so the list adds them back as the chunk loads again. A new game puts them all back.
 - **Later.** Extracting: using a tool on a body or a scatter instance to get something from it, and leaving it in the world.
-- **Quick slots.** Four more slots, in a row under the pack. They hold items as the pack does, and count to the weight. Pickups fill the pack, not the quick slots. The player fills them in the open pack: by pick and place, or by highlighting a stack and pressing its number. Clothes can add quick slots later.
-- **Quick bar.** The quick slots show on the HUD above the bars. The bar hides while every quick slot is empty. Otherwise each slot shows, the empty ones faint, so a slot keeps its place and its key. One filled slot is selected.
+- **Quick slots.** Four more slots, in a row under the pack. They hold items as the pack does, and count to the weight. Pickups fill them before the pack. The player fills them in the open pack: by pick and place, or by highlighting a stack and pressing its number. Clothes can add quick slots later.
+- **Quick bar.** The quick slots show on the HUD above the bars, always, the empty ones faint, so a slot keeps its place and its key. One slot is selected, empty or not. The mouse wheel steps the selection, as the D-pad does, without using the slot. Q drops the selected slot's stack, as it does in the open pack. The selected slot's item is held when it can be: selecting another slot puts the held item away.
   - Keyboard: **1–4** select a slot and use it at once, as **E** does in the open pack. **E** keeps its own job: world-panel buttons and picking up.
-  - Gamepad: D-pad left and right move the selection past empty slots, round the end. D-pad up uses the selected slot. The bar shows the number keys only while the keyboard plays.
+  - Gamepad: D-pad left and right move the selection, round the end. D-pad up uses the selected slot. The bar shows the number keys only while the keyboard plays.
   - A used slot flashes. The slot hides its item when the last one is used.
-- **A new game** starts with the small pack, two apples and a sandwich. An apple adds 10 hunger, a sandwich 30. An apple drops as a red sphere, a sandwich as a white box.
-- **Taken items.** A cardinal flower adds 10 health. A trout adds 25 hunger, eaten raw until there is cooking.
+- **A new game** starts with the small pack, two apples and a sandwich, and two spears in the first quick slot. An apple adds 10 hunger, a sandwich 30. An apple drops as a red sphere, a sandwich as a white box.
+- **Taken items.** A cardinal flower adds 10 health. A trout or a crab adds 6 hunger, and a sardine or a minnow 3, eaten raw until there is cooking. Minnows share the sardine's icon and model.
 
 No crafting or trading yet. The spear goes in a quick slot: using its slot arms or disarms it. The land and air docs, and later gameplay, build on this.
 
@@ -386,13 +386,27 @@ Inventory is not a CPU or GPU question. The data is tiny and lives on the CPU ei
 
 ### Spear
 
-- **Thrust.** Click to thrust. A short reach hit test along the view against creatures and school members. School members live in flat arrays, so the test checks those too. It works on land, wading and under water.
-- **Hit.** Damage to the creature, with the player as the source.
-- **Catch.** A small fish dies in one hit and goes in the inventory. A large one takes more hits.
-- **Fight.** A speared shark may fight back. Hitting a shark during its run turns it away.
-- **Later.** Throwing, and picking the spear back up.
+The spear is an item with a model. The player carries spears in a stack, and a new game starts with two in the first quick slot.
 
-The spear needs a first-person view model and a thrust clip. The engine has no view model path yet, so Stage 3 builds one: a held model drawn in front of the camera, with its own clips. Later tools use it too.
+**Held items.** An item with a `held` definition is held, not used: selecting its quick slot holds it, and using the slot again puts it away or holds it again. Selecting another slot, empty or not, puts it away. A held slot that empties stays held, so the same item put back comes up again. A new game starts with it put away. The held item is drawn in front of the camera with no hands, so any item can be held the same way.
+
+- **Poses.** Each held item names poses in the eye's space: `rest` standing still, `tuck` moving fast, and one per action, such as `thrust` and `aim`. Code blends them: it tucks the item in as the player speeds up, bobs it with each step, sways it a little at rest, and blends to an action's pose. No clips, so the model can be static.
+- **Raising.** A new item comes up from below the view. The thrust keeps the grip and the butt below the view. Switching lowers the old one first. The personal assistant lowers it while open. It casts no shadow.
+- **Model.** The item's model, its origin at the grip and pointing along −Z. A bone or node named `tip` marks the tip. A model not loaded yet shows its `standIn` shape, here a long box.
+
+**Thrust.** Click, or the right trigger. The spear draws back, reaches out fast, holds at full reach, and comes back, and the next thrust waits a second. While it reaches out, the stroke of the tip since the last frame is tested against creatures and school members. It hits the first it meets, once a thrust. A hit stops the thrust for a moment and kicks the view down, and it springs back.
+
+- **Hitting the body.** A lone creature is tested against its skeleton: a capsule per bone, round the vertices that bone drives most, built once per model and posed each frame. A sphere round its pivot rules it out first. A school member is a small sphere. A thrust counts as the player moving, so it startles fish that startle at movement.
+
+**Throw.** Hold the right button, or the left trigger, to lift the spear over the shoulder. Let go once it is up to throw it, or sooner to lower it. The throw aims for a point in the centre of the screen, 20 m out. After a steady second, the aim starts to wander: a ring in the centre of the screen grows, the view wobbles, and the throw lands at a random point within the ring. One spear leaves the stack, and the next comes up.
+
+- **Flight.** It falls under gravity in air, and slows and sinks in water. It strikes the first creature its tip meets, then falls short. Where its tip meets the ground or a collider, such as a trunk, it sticks in, and stays there as an item to pick up again. A catch falls to the ground below. A spear that flies 30 seconds lies on the ground under it.
+
+**Damage and catch.** A thrust deals 35 and a throw 60, with the player as the source, so a hurt creature flees. A small fish a blow kills is kept: one a thrust kills goes in the inventory, and one a throw kills lands beside the spear. The body table gives the item: a trout, a crab, a sardine or a minnow. A large creature takes several blows, and its body stays to take.
+
+**Later.** A shark that fights back.
+
+**Files.** `src/core/routing/player`: `PlayerTools.ts` (arming, the thrust, the throw, the aim ring and the wobble), `HeldItem.ts` (the held item and its poses), `SpearAction.ts` (the spear's timing), `SpearHit.ts` (the stroke's hit test) and `ThrownSpears.ts` (spears in flight). `src/core/inventory/ItemModels.ts` builds the models to hold and throw.
 
 ---
 
@@ -474,6 +488,8 @@ Susurrus plays the sounds. Each stage lists the files to make when it is ready, 
 
 Until their own files are made, these reuse the step splash and plunge files at other pitches.
 
+`ItemSound`, in `PlayerSounds`, plays the bag and the spear on the player bus, in 2D: the bag opening and closing (`bag-open`, `bag-close`), taking an item, a scatter pick or a body from the world (`item-pick-up`), arming and putting away a held item (`equip`, `unequip`), the thrust's swing (`spear-thrust`), the throw (`spear-throw`) and a spear meeting a body (`spear-hit`). A thrown spear's hit plays where it struck, in 3D on the effects bus.
+
 ---
 
 ## Quality and performance
@@ -506,7 +522,7 @@ Until their own files are made, these reuse the step splash and plunge files at 
 - **Schools go down.** Yes, by predators and the spear. They refill slowly while the player is away.
 - **Player death.** The game ends, through the existing game over flow.
 - **Inventory saving.** Not saved. In memory for one play session.
-- **View model.** New work, in Stage 3.
+- **View model.** Held items are drawn alone, with no hands. The arms are the personal assistant's.
 - **Trout.** Loners that hover in place, then move on. Tuna keep moving as a group.
 - **Shadows.** Water creatures cast none.
 - **Death.** No death clip. Belly up, limp and drifting.
@@ -583,27 +599,27 @@ Each TODO is one GitHub ticket in the Shoal milestone. The order follows the dep
   - Scope: the shared threat query. The hunt mode. Attacks as action clips with `hitAt`. The shark. Jellyfish stings. Schools lose members and refill.
   - Expect: a shark circles a school and kills members. A shark can bite the player. A jellyfish stings on contact.
 
-- [ ] **12. Stage 1 and 2 sounds**
+- [x] **12. Stage 1 and 2 sounds**
 
   - Scope: the sounds for Stages 1 and 2. See Sound.
   - Expect: fish splash, flail, bite and sting with sound.
 
 ### Stage 3: spear and catch
 
-- [ ] **13. Basic inventory**
+- [x] **13. Basic inventory**
 
   - Scope: inventory data apart from its view. Backpacks with slots on their image and a carry weight. Overweight slows the player. An item library with stacks, uses and models. Use, drop and pick up. The open pack drawn with the UI framework. Starting items. Console commands.
   - Expect: the player opens the pack with I, eats an apple with E, drops the sandwich, and picks it up again into the pack.
 
-- [ ] **14. View model**
+- [x] **14. View model**
 
-  - Scope: a held model in the scene, attached to the camera, with its own clips.
-  - Expect: the player holds a spear in view, and it plays a thrust.
+  - Scope: the player's arms, a skinned model at the eye with its own clips.
+  - Expect: the arms raise the watch for the personal assistant.
 
 - [ ] **15. Spear**
 
-  - Scope: the thrust, the hit test against creatures and school members, damage, catching into the inventory. The spear sits in a quick slot, and using the slot arms or disarms it. Spear sounds.
-  - Expect: the player spears a trout or a sardine and it goes in the inventory. A speared shark turns away or fights back.
+  - Scope: held items in front of the camera, with code-driven poses. Arming and putting away from a quick slot. The thrust, its hit test against creatures and school members, damage, catching into the inventory. The throw: aim, spread, flight, landing and picking it up again. Spear sounds.
+  - Expect: the player holds a spear in view and thrusts. The player spears a trout or a sardine and it goes in the inventory. A thrown spear lands and can be picked up. A long aim wanders. A speared shark turns away.
 
 ### Stage 4: orcas and the deep
 

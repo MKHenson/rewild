@@ -162,6 +162,16 @@ describe('Inventory', () => {
       expect(inventory.take(0)).toBeNull();
     });
 
+    it('takes one', () => {
+      const inventory = new Inventory(SMALL_PACK);
+      inventory.put(0, apples(2));
+      expect(inventory.takeOne(0)).toBe(true);
+      expect(inventory.slots[0]).toEqual(apples(1));
+      expect(inventory.takeOne(0)).toBe(true);
+      expect(inventory.slots[0]).toBeNull();
+      expect(inventory.takeOne(0)).toBe(false);
+    });
+
     it('merges a stack up to the stack size, and gives the rest', () => {
       const inventory = new Inventory(SMALL_PACK);
       inventory.put(0, sandwiches(3));

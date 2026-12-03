@@ -242,6 +242,10 @@
     "type": "gltf",
     "url": "models/first-person-arms.glb"
   },
+  "spear": {
+    "type": "gltf",
+    "url": "models/spear.glb"
+  },
   "kelp-01": {
     "type": "gltf",
     "url": "nature/kelp/kelp-giant/kelp-01.glb"
