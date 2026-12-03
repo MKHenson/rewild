@@ -468,10 +468,10 @@ describe('leaf fit', () => {
 
   it('measures the texels a stamp lands with against the texels it has', () => {
     const fit = fitLeaves(oak, 1, 1024);
-    // A 1024 image on a 4x4 grid is 256 a cell, 240 inside the gutter, and a
+    // A 1024 image on a 4x4 grid is 256 a cell, 224 inside the gutter, and a
     // tenth of that per leaf.
     expect(fit.grid).toBe(4);
-    expect(fit.placedPx).toBeCloseTo(24, 6);
+    expect(fit.placedPx).toBeCloseTo(22.4, 6);
     expect(fit.sourcePx).toBe(64);
     expect(fit.bumpStrength).toBeNull();
 

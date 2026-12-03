@@ -9,7 +9,7 @@
 import { mkdir, readFile, writeFile } from 'fs/promises';
 import { join } from 'path';
 import sharp from 'sharp';
-import { atlasExtent, cellPixels, columnPixels, gutterFor, insetRect, leafCellPixels, type AtlasLayout, type PixelRect } from './atlas.ts';
+import { atlasExtent, cellPixels, columnPixels, insetRect, layoutGutter, leafCellPixels, type AtlasLayout, type PixelRect } from './atlas.ts';
 import {
   atlasLayoutFor,
   fitBark,
@@ -18,11 +18,12 @@ import {
   fitLeaves,
   gradientGain,
   normalStrength,
+  stampLengthPx,
   type BarkSource,
   type LeafSource,
 } from './sources.ts';
 import { woodAt } from './wood.ts';
-import { clusterFor, compositeCluster } from './cluster.ts';
+import { aspectOf, clusterFor, compositeCluster, type Placement } from './cluster.ts';
 import { fbm, signedFbm, warp } from './noise.ts';
 import { createRng, type Rng } from './rng.ts';
 import { barkCanvasSize, barkTextureSize, type Params } from './params.ts';
@@ -725,7 +726,7 @@ export function buildBarkCanvas(params: Params, authored?: BarkSource | null): C
  */
 function paintAccents(canvas: Canvas, params: Params, layout: AtlasLayout, accents: LeafSource[]): void {
   const size = params.textureSize;
-  const gutter = gutterFor(size);
+  const gutter = layoutGutter(size, layout);
   const rects = cellPixels(size, layout);
 
   accents.forEach((source, index) => {
@@ -743,8 +744,8 @@ function paintAccents(canvas: Canvas, params: Params, layout: AtlasLayout, accen
 /** `accents` are the stamps of each accent the config lists, in its order. */
 export function buildLeafCanvas(params: Params, source: LeafSource | null = null, accents: LeafSource[] = []): Canvas {
   const size = params.textureSize;
-  const gutter = gutterFor(size);
   const layout = atlasLayoutFor(params, source, accents);
+  const gutter = layoutGutter(size, layout);
 
   if (source) {
     const fit = fitLeaves(source, params.leafSize, size, params.leafGrid, layout.grid);
@@ -854,8 +855,8 @@ const bladeStyle: StyleFor = (params, rng, rect, variant) => ({
  */
 export function buildBladeCanvas(params: Params, source: LeafSource | null = null, accents: LeafSource[] = []): Canvas {
   const size = params.textureSize;
-  const gutter = gutterFor(size);
   const layout = atlasLayoutFor(params, source, accents);
+  const gutter = layoutGutter(size, layout);
   const rects = cellPixels(size, layout).slice(0, layout.cells);
 
   if (source) {
@@ -863,13 +864,11 @@ export function buildBladeCanvas(params: Params, source: LeafSource | null = nul
     const { width, height } = atlasExtent(size, layout);
     const canvas = createCanvas(width, height, gradientGainFor(source, params, fit.cellPx));
 
+    // Stamp k in cell k, upright, filling the cell: the strip is the stamp's
+    // own shape (atlasLayoutFor), so the card that samples it is all tuft.
     rects.forEach((rect, index) => {
       const inner = insetRect(rect, gutter);
-      const rng = createRng((params.seed ^ 0x51a7e3c9) + index * 7919);
-      // One stamp per cell, pinned at the bottom-middle and fitted to the cell.
-      // `clusterFor` already does exactly that below two stamps per cell, which
-      // is the case a clump always is.
-      compositeCluster(canvas, inner, source, clusterFor(rng, inner, source, 1, index));
+      compositeCluster(canvas, inner, source, [clumpPlacement(inner, source, index)]);
     });
 
     // No curvature pass, for the same reason the sourced bark skips it.
@@ -891,6 +890,29 @@ export function buildBladeCanvas(params: Params, source: LeafSource | null = nul
   paintAccents(canvas, params, layout, accents);
 
   return canvas;
+}
+
+/**
+ * Stamp `index` standing in `inner` and filling it. The stamp pivots on its
+ * image's bottom-middle, so the placement shifts it by the distance from
+ * there to the middle of its painted extent, which centres the tuft in the
+ * cell instead of clipping the side it leans to.
+ */
+function clumpPlacement(inner: PixelRect, source: LeafSource, index: number): Placement {
+  const stamp = source.stamps[index];
+  const length = Math.min(inner.height, inner.width / aspectOf(stamp));
+  const scale = length / stampLengthPx(stamp);
+  const offset = ((stamp.extent.left + stamp.extent.right + 1) / 2 - stamp.columns / 2) * scale;
+  return {
+    stamp: index,
+    x: inner.x + inner.width / 2 - offset,
+    y: inner.y + inner.height,
+    dirX: 0,
+    dirY: -1,
+    length,
+    mirror: false,
+    shade: 1,
+  };
 }
 
 /** The gain a clump's composited height needs, where its folders declare one. */
@@ -992,8 +1014,8 @@ const frondStyle: StyleFor = (params, rng, rect, variant) => ({
  */
 export function buildFrondCanvas(params: Params, source: LeafSource | null = null, accents: LeafSource[] = []): Canvas {
   const size = params.textureSize;
-  const gutter = gutterFor(size);
   const layout = atlasLayoutFor(params, source, accents);
+  const gutter = layoutGutter(size, layout);
   const rects = cellPixels(size, layout).slice(0, layout.cells);
   const extent = atlasExtent(size, layout);
 
@@ -1144,6 +1166,8 @@ export interface SetManifest {
   accents?: ManifestAccent[];
   /** Width over height of every cell, where the set was cut into strips. */
   aspects?: number[];
+  /** A sourced clump's per-cell card lengths. See AtlasLayout.lengths. */
+  lengths?: number[];
 }
 
 function manifestPath(directory: string, textureSet: string): string {

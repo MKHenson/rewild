@@ -49,7 +49,8 @@ const DEG = Math.PI / 180;
 const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 
-function aspectOf(stamp: LeafStamp): number {
+/** A stamp's painted width over its painted length, from its alpha extent. */
+export function aspectOf(stamp: LeafStamp): number {
   return (stamp.extent.right - stamp.extent.left + 1) / stampLengthPx(stamp);
 }
 

@@ -119,6 +119,7 @@ function buildTuft(
   rng: Rng,
   cells: number,
   uvCells: UvRect[],
+  atlas: AtlasLayout,
   tuft: number,
   origin: Vec3,
   tuftYaw: number,
@@ -140,8 +141,16 @@ function buildTuft(
     // Card 0 is always full length, so the tuft lands exactly on the height it
     // was cut for. The rest fall short, so the tuft comes to a ragged top
     // rather than a flat one.
-    const cardLength = reach * (card === 0 ? 1 : rng.range(0.55, 0.95));
-    const halfWidth = (cardLength * heightFactor(params) * params.cardAspect) / 2;
+    // The cell first: a sourced clump's card takes its cell's shape and the
+    // stamp's share of the tuft's length (AtlasLayout.lengths).
+    const key = tuft * 131 + card;
+    const cellIndex = Math.floor(hash2(params.seed, key * 977) * cells) % cells;
+    const cell = uvCells[cellIndex];
+    const aspect = atlas.lengths ? atlas.aspects![cellIndex] : params.cardAspect;
+    const share = atlas.lengths?.[cellIndex] ?? 1;
+
+    const cardLength = reach * share * (card === 0 ? 1 : rng.range(0.55, 0.95));
+    const halfWidth = (cardLength * heightFactor(params) * aspect) / 2;
 
     const base = add(origin, scale(outward, params.cardSpread * tuftHeight * rng.range(0.4, 1)));
 
@@ -149,9 +158,7 @@ function buildTuft(
     // sways as one mass. A patch that phased per card alone would sway as one
     // rigid slab, which is far more obvious at three metres across than a
     // single stiff tuft ever was.
-    const key = tuft * 131 + card;
     const phase = hash2(params.seed ^ 0x51ed270b, key);
-    const cell = uvCells[Math.floor(hash2(params.seed, key * 977) * cells) % cells];
 
     // Walked rather than solved, so the card's length is its arc length and a
     // strongly curved blade does not come out short.
@@ -213,7 +220,7 @@ function buildBlades(params: Params, atlas: AtlasLayout): MeshAttributes {
     // meaning the model's height however many tufts share it. They still vary,
     // or a patch reads as a row of clones whatever their yaw does.
     const tuftHeight = params.height * (tuft === 0 ? 1 : rng.range(0.62, 0.98));
-    buildTuft(params, out, rng, cells, uvCells, tuft, origin, rng() * TWO_PI, tuftHeight);
+    buildTuft(params, out, rng, cells, uvCells, atlas, tuft, origin, rng() * TWO_PI, tuftHeight);
 
     // An accent leaves the tuft's centre, inside the ring its cards leave from.
     // A patch phases per tuft here for the reason its blades phase per card.

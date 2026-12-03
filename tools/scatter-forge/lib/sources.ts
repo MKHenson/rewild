@@ -14,7 +14,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
-import { cellInnerPx, gutterFor, layoutAtlas, type AtlasLayout } from './atlas.ts';
+import { cellInnerPx, gutterForCell, layoutAtlas, type AtlasLayout } from './atlas.ts';
+import { aspectOf } from './cluster.ts';
 import type { Params } from './params.ts';
 import { srgbToLinear } from './colour.ts';
 
@@ -777,12 +778,20 @@ export function atlasLayoutFor(params: Params, host: LeafSource | null, accents:
   if (params.type !== 'crown' && params.type !== 'kelp' && !(params.type === 'clump' && host))
     return layoutAtlas(cells, accentCells);
 
+  // A sourced clump's strip is its stamp's own shape, so the tuft fills it.
+  // A square strip fitted every stamp to the widest one, and left the top
+  // half of the cell and the card blank above a tuft twice as wide as tall.
+  const clump = params.type === 'clump' && host;
+  const hostAspects = clump ? host.stamps.map(aspectOf) : Array<number>(cells).fill(params.cardAspect);
+
   // Strips of the cards that sample them.
   const aspects = [
-    ...Array<number>(cells).fill(params.cardAspect),
+    ...hostAspects,
     ...accentCells.flatMap((count, index) => Array<number>(count).fill(params.accents[index].aspect)),
   ];
-  return layoutAtlas(cells, accentCells, aspects);
+  const layout = layoutAtlas(cells, accentCells, aspects);
+  if (!clump) return layout;
+  return { ...layout, lengths: host.stamps.map((stamp) => stamp.lengthMetres / host.lengthMetres) };
 }
 
 /**
@@ -848,7 +857,8 @@ export function fitLeaves(
 ): LeafFit {
   const grid = leafGrid(source, leafSize, override);
   const perCell = stampsPerCell(source, leafSize);
-  const inner = textureSize / (imageGrid ?? grid) - 2 * gutterFor(textureSize);
+  const cellPx = textureSize / (imageGrid ?? grid);
+  const inner = cellPx - 2 * gutterForCell(cellPx);
 
   // Each stamp lands at its own declared length; the one stretched furthest
   // past its texels is the one worth reporting.

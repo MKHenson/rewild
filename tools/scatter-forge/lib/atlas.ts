@@ -13,13 +13,28 @@
 // see leafGrid in sources.ts — and the mesh has to be handed the same number,
 // or its cards address cells that were never drawn.
 
-// Texels kept clear at every cell edge. Bilinear filtering reaches half a texel
-// past a UV and the mip chain reaches much further, so without this a cell
-// bleeds into the one beside it.
-const GUTTER_TEXELS = 8;
+// The share of a cell's height kept clear at each edge. Bilinear filtering
+// reaches half a texel past a UV and the mip chain reaches much further, so
+// without a gutter a cell bleeds into the one beside it, or across the image's
+// edge, since the renderer's sampler repeats.
+//
+// A share of the cell, not of the image: the mip a card is drawn at follows
+// how many texels its cell spans per screen pixel, so a cell of any size
+// reaches the same mip at the same size on screen. At 1/16, two neighbours
+// stay apart until the cell is about 8 pixels tall on screen. An 8-texel
+// gutter on a 1024 cell gave way near 64 pixels, which drew a neighbour's
+// stems along every grass card's top edge from mid distance on.
+const GUTTER_SHARE = 1 / 16;
 
-export function gutterFor(size: number): number {
-  return Math.max(2, Math.round((size / 1024) * GUTTER_TEXELS));
+/** Texels kept clear at each edge of a cell `cellPx` texels tall. */
+export function gutterForCell(cellPx: number): number {
+  return Math.max(2, Math.round(cellPx * GUTTER_SHARE));
+}
+
+/** The gutter of every cell in a layout. Its cells are all one height. */
+export function layoutGutter(size: number, layout: AtlasLayout): number {
+  if (layout.aspects) return gutterForCell(packStrips(size, layout.aspects)[0].height);
+  return gutterForCell(size / layout.grid);
 }
 
 /** A rectangle in UV space. */
@@ -82,6 +97,13 @@ export interface AtlasLayout {
    * packStrips. Absent, they are the square grid.
    */
   aspects?: number[];
+  /**
+   * A sourced clump's own cells: each stamp's declared height over the
+   * tallest's. A card that samples the cell is that much of the tuft's
+   * length, so a short stamp stands short without blank texels above it.
+   * Absent, every card is full length.
+   */
+  lengths?: number[];
 }
 
 export function layoutAtlas(cells: number, accentCells: number[], aspects?: number[]): AtlasLayout {
@@ -107,8 +129,10 @@ export function layoutAtlas(cells: number, accentCells: number[], aspects?: numb
  * so the column a card samples is the whole of it.
  */
 export function packStrips(size: number, aspects: number[]): PixelRect[] {
-  const g = gutterFor(size);
-  const widthAt = (height: number, aspect: number) => Math.min(size, Math.round((height - 2 * g) * aspect) + 2 * g);
+  const widthAt = (height: number, aspect: number) => {
+    const g = gutterForCell(height);
+    return Math.min(size, Math.round((height - 2 * g) * aspect) + 2 * g);
+  };
 
   const pack = (height: number): PixelRect[] | null => {
     const rects: PixelRect[] = [];
@@ -127,7 +151,7 @@ export function packStrips(size: number, aspects: number[]): PixelRect[] {
     return rects;
   };
 
-  let low = 2 * g + 1;
+  let low = 2 * gutterForCell(1) + 1;
   let high = size;
   let best = pack(low);
   if (!best) throw new Error(`${aspects.length} strips do not fit a ${size}px image.`);
@@ -163,7 +187,7 @@ export function atlasExtent(size: number, layout: AtlasLayout): { width: number;
 
 /** Every cell in UV space, inset by the gutter. */
 export function cellUvs(size: number, layout: AtlasLayout): UvRect[] {
-  const g = gutterFor(size);
+  const g = layoutGutter(size, layout);
   const { width, height } = atlasExtent(size, layout);
   return cellPixels(size, layout).map((rect) => ({
     u0: (rect.x + g) / width,
@@ -175,8 +199,8 @@ export function cellUvs(size: number, layout: AtlasLayout): UvRect[] {
 
 /** Texels along a cell's height inside its gutter: what a stamp is fitted to. */
 export function cellInnerPx(size: number, layout: AtlasLayout): number {
-  if (layout.aspects) return packStrips(size, layout.aspects)[0].height - 2 * gutterFor(size);
-  return size / layout.grid - 2 * gutterFor(size);
+  if (layout.aspects) return packStrips(size, layout.aspects)[0].height - 2 * layoutGutter(size, layout);
+  return size / layout.grid - 2 * layoutGutter(size, layout);
 }
 
 /** The column of every cell that a card of `aspect` samples, in UV space. */
@@ -193,7 +217,7 @@ export function accentCells(size: number, layout: AtlasLayout, index: number, as
 
 /** The leaf cells in UV space, inset by the gutter. */
 export function leafCells(size: number, grid: number): UvRect[] {
-  const g = gutterFor(size);
+  const g = gutterForCell(size / grid);
   const cells: UvRect[] = [];
 
   for (let cy = 0; cy < grid; cy++)
