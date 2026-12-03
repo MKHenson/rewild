@@ -28,6 +28,8 @@ export const MEMBER_SPLASH_RATE = 0.005;
 /** Seconds between a school's splashes, at least. */
 const SCHOOL_SPLASH_GAP = 0.15;
 
+/** Metres from a member's place to the edge of its body, for blows that touch it. */
+const MEMBER_RADIUS = 0.06;
 const TWO_PI = Math.PI * 2;
 const _forward = new Vector3();
 const _bounds = new Box3();
@@ -53,6 +55,8 @@ export class SchoolAsset extends Asset3D implements Prey {
   school: School | null = null;
   /** Its template's name, which predators hunt it by. */
   kind = '';
+  /** Metres from a member's place to the edge of its body. */
+  readonly radius = MEMBER_RADIUS;
   /** The home it swims round. Null makes one where it stands, drifting as
    *  its preset says. */
   home: HerdHome | null = null;
@@ -193,6 +197,11 @@ export class SchoolAsset extends Asset3D implements Prey {
   damage(i: number): boolean {
     if (!this.school || i >= this.school.count) return false;
     this.school.kill(i);
+    return true;
+  }
+
+  /** A member killed is gone already, so its body is kept. */
+  take(): boolean {
     return true;
   }
 

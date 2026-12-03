@@ -8,6 +8,7 @@ import { createStandardPass } from '../../managers/MaterialManager';
 import { ChainLayer } from './ChainLayer';
 import { ClipPlayer } from './ClipPlayer';
 import { FootIKLayer } from './FootIKLayer';
+import { buildHitCapsules } from './HitCapsules';
 import { LookAtLayer } from './LookAtLayer';
 import { PoseSchedule } from './PoseSchedule';
 import { PoseStore } from './PoseStore';
@@ -48,9 +49,18 @@ export class SkinnedModel {
   bufferRevision = 0;
 
   private bufferCapacity = 0;
+  private capsules: Float32Array | null = null;
   /** Whether `previousJointBuffer` equals `jointBuffer`. */
   private previousInSync = false;
   private preparedFrame = -1;
+
+  /** A capsule per joint round the body it drives, in bind space. See buildHitCapsules. */
+  get hitCapsules(): Float32Array {
+    return (this.capsules ??= buildHitCapsules(
+      this.poses.skeleton,
+      this.primitives.map((p) => p.geometry)
+    ));
+  }
 
   constructor(renderer: Renderer, model: GltfModel) {
     if (!model.skeleton) throw new Error('Skinned model has no skeleton.');

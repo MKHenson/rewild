@@ -4,6 +4,7 @@ import { BodySound } from './BodySound';
 import { DripSound } from './DripSound';
 import { FallSound } from './FallSound';
 import { Footsteps, FootstepsDef } from './Footsteps';
+import { ItemSound } from './ItemSound';
 import { SLIDING_FROM, SlideInput, SlideSound } from './SlideSound';
 import { SwimSound } from './SwimSound';
 import { UnderWaterSound } from './UnderWaterSound';
@@ -88,13 +89,15 @@ function createState(): PlayerSoundState {
 
 /**
  * Every sound the player makes: footsteps, the jump and landings, falling,
- * sliding, swimming, dripping, the under-water mix, the flashlight, and the breath and
- * voice. The player fills in
+ * sliding, swimming, dripping, the under-water mix, the flashlight, the
+ * items in hand and in the bag, and the breath and voice. The player fills in
  * `state` each frame and calls `update`; events such as a jump are calls of
  * their own. Everything plays in the player's scope.
  */
 export class PlayerSounds {
   readonly state = createState();
+  /** The bag and the items the player uses. */
+  readonly items: ItemSound;
 
   private readonly _underWater: UnderWaterSound;
   private readonly _footsteps: Footsteps | null;
@@ -122,6 +125,7 @@ export class PlayerSounds {
     this._drips = new DripSound(scope);
     this._slide = new SlideSound(scope, this._footsteps);
     this._fall = new FallSound(scope);
+    this.items = new ItemSound(scope);
     this._voice = voice ? createVoice(voice, scope) : null;
     VoiceSound.current = this._voice;
   }

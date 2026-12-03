@@ -15,6 +15,8 @@ const MOUSE_SENSITIVITY = 0.002;
 const PAD_LOOK_SPEED = 3.0;
 const LOOK_SPIKE_MIN = 250;
 const LOOK_SPIKE_RATIO = 8;
+/** Wheel pixels that step the quick slot selection once. */
+const WHEEL_STEP = 50;
 // The keys that select and use each quick slot.
 const QUICK_KEYS = [
   'Digit1',
@@ -70,6 +72,12 @@ export class PlayerInput {
   padDown = false;
   padUp = false;
   jumpRequested = false;
+  /** The main button or the right trigger asked the held tool to strike. */
+  thrustRequested = false;
+  /** The right button holds the tool's aim. */
+  aimMouse = false;
+  /** The left trigger holds the tool's aim, while a tool is held. */
+  aimPad = false;
   /** Whether the mouse is locked to the game. */
   locked = false;
   /** True when the gamepad, not the keyboard or mouse, was used last. */
@@ -82,6 +90,8 @@ export class PlayerInput {
   /** The look-at pointer, for the buttons of world panels. */
   look: UILookPointer | null = null;
   private _lastLookDelta: f32 = 0;
+  /** Wheel pixels not yet turned into a quick slot step. */
+  private _wheel = 0;
   private _canvas: HTMLCanvasElement | null = null;
   private _lookRay: Ray | null = null;
 
@@ -97,6 +107,11 @@ export class PlayerInput {
       this.padMoveX !== 0 ||
       this.padMoveY !== 0
     );
+  }
+
+  /** True while the mouse or the gamepad holds the tool's aim. */
+  get aiming(): boolean {
+    return this.aimMouse || this.aimPad;
   }
 
   /** True while the keys or the gamepad ask to sprint. */
@@ -131,6 +146,7 @@ export class PlayerInput {
     document.addEventListener('pointerlockchange', this.onPointerlockChange);
     document.addEventListener('keydown', this.onKeyDown);
     document.addEventListener('keyup', this.onKeyUp);
+    document.addEventListener('wheel', this.onWheel, { passive: true });
     canvas.addEventListener('click', this.onCanvasClick);
   }
 
@@ -141,6 +157,7 @@ export class PlayerInput {
     document.removeEventListener('pointerlockchange', this.onPointerlockChange);
     document.removeEventListener('keydown', this.onKeyDown);
     document.removeEventListener('keyup', this.onKeyUp);
+    document.removeEventListener('wheel', this.onWheel);
     this._canvas?.removeEventListener('click', this.onCanvasClick);
     this._canvas = null;
     this.look?.stop();
@@ -156,6 +173,8 @@ export class PlayerInput {
     this.downHeld = false;
     this.upHeld = false;
     this.jumpRequested = false;
+    this.thrustRequested = false;
+    this.aimMouse = false;
   }
 
   /** Takes the yaw and the pitch from a camera's rotation. */
@@ -171,7 +190,9 @@ export class PlayerInput {
    * crosshair, or else jumps and rises in water. B crouches and dives, the
    * left stick's click or the left trigger sprints, Y toggles the
    * flashlight, X picks up and Back opens the backpack. The D-pad's left
-   * and right select a quick slot, and up uses it.
+   * and right select a quick slot, and up uses it. While a tool is held,
+   * the right trigger strikes and the left trigger aims instead of
+   * sprinting.
    */
   readGamepad(gameManager: GameManager | undefined, delta: f32): void {
     const pad = gameManager?.gamepad;
@@ -186,6 +207,7 @@ export class PlayerInput {
       this.padSprint = false;
       this.padDown = false;
       this.padUp = false;
+      this.aimPad = false;
       this.look?.release('pad');
       return;
     }
@@ -197,8 +219,13 @@ export class PlayerInput {
     this.pitch = Math.max(-PI_HALF, Math.min(PI_HALF, this.pitch));
     this.padMoveX = move.x;
     this.padMoveY = move.y;
+    const tool = this.player.tools.armedSlot >= 0;
+    const leftTrigger = pad.held(GamepadButton.LeftTrigger);
     this.padSprint =
-      pad.held(GamepadButton.LeftStick) || pad.held(GamepadButton.LeftTrigger);
+      pad.held(GamepadButton.LeftStick) || (leftTrigger && !tool);
+    this.aimPad = leftTrigger && tool;
+    if (tool && pad.pressed(GamepadButton.RightTrigger))
+      this.thrustRequested = true;
     const pointer = this.look;
     if (pad.pressed(GamepadButton.A) && !pointer?.press('pad'))
       this.jumpRequested = true;
@@ -300,13 +327,35 @@ export class PlayerInput {
     this.pitch = Math.max(-PI_HALF, Math.min(PI_HALF, this.pitch));
   };
 
-  // The main button clicks the node under the crosshair, while the mouse looks round.
+  // The main button clicks the node under the crosshair, or else strikes
+  // with the held tool. The right button holds its aim.
   private onMouseDown = (e: MouseEvent): void => {
-    if (this.locked && e.button === 0) this.look?.press('mouse');
+    if (!this.locked) return;
+    if (e.button === 0 && !this.look?.press('mouse'))
+      this.thrustRequested = true;
+    else if (e.button === 2) this.aimMouse = true;
   };
 
   private onMouseUp = (e: MouseEvent): void => {
     if (e.button === 0) this.look?.release('mouse');
+    else if (e.button === 2) this.aimMouse = false;
+  };
+
+  // The wheel steps the quick slot selection, down to the next, up to the
+  // last. A notch steps once; a touchpad's small scrolls add up to a step.
+  private onWheel = (e: WheelEvent): void => {
+    const player = this.player;
+    if (!this.locked || player.dead || player.mouseFree || e.deltaY === 0)
+      return;
+    const notch =
+      e.deltaMode !== WheelEvent.DOM_DELTA_PIXEL ||
+      Math.abs(e.deltaY) >= WHEEL_STEP;
+    this._wheel = notch
+      ? Math.sign(e.deltaY) * WHEEL_STEP
+      : this._wheel + e.deltaY;
+    if (Math.abs(this._wheel) < WHEEL_STEP) return;
+    player.items.moveQuick(this._wheel > 0 ? 1 : -1);
+    this._wheel = 0;
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -319,6 +368,8 @@ export class PlayerInput {
     } else if (e.code === 'KeyE') {
       // E clicks the node under the crosshair, or else picks up the item aimed at.
       if (!e.repeat && !this.look?.press('key')) player.items.takeAimed();
+    } else if (e.code === 'KeyQ') {
+      if (!e.repeat && !player.mouseFree) player.items.dropSelectedQuick();
     } else if (e.code === 'KeyW') this.movingForward = true;
     else if (e.code === 'KeyS') this.movingBackward = true;
     else if (e.code === 'KeyA') this.movingLeft = true;
@@ -353,6 +404,7 @@ export class PlayerInput {
   private onPointerlockChange = (): void => {
     this.locked = !!document.pointerLockElement;
     this._lastLookDelta = 0;
+    if (!this.locked) this.aimMouse = false;
   };
 
   private onCanvasClick = (): void => {

@@ -130,6 +130,11 @@ export class Creature extends SkinnedAsset implements Damageable {
         this.damage(amount, source);
         return this.dead;
       },
+      get radius() {
+        return self.bodyRadius;
+      },
+      hit: (_i, a, b, reach) => this.skinned.strokeHit(a, b, reach),
+      take: () => this.takeBody(),
     };
 
     const chain = animation.bones?.lookAt;
@@ -212,6 +217,12 @@ export class Creature extends SkinnedAsset implements Damageable {
 
   get dead(): boolean {
     return this.vitals?.dead ?? false;
+  }
+
+  /** Metres from its pivot to the furthest point of its body, in any pose. */
+  get bodyRadius(): number {
+    const reach = this.skinned.meshes[0]?.localBounds.max.x ?? 0;
+    return reach * this.transform.scale.x;
   }
 
   /** True while its dead body lies in the world, for the player to take. */

@@ -125,6 +125,16 @@ export class Inventory {
     return { id: stack.id, count };
   }
 
+  /** Takes one of slot `i`'s stack. False when it is empty. */
+  takeOne(i: number): boolean {
+    const stack = this._slots[i];
+    if (!stack) return false;
+    this._slots[i] =
+      stack.count > 1 ? { id: stack.id, count: stack.count - 1 } : null;
+    this.changed();
+    return true;
+  }
+
   /**
    * Puts the stack, or one of it, in slot `i`. A stack of the same item
    * merges up to the item's stack size. Another item swaps with it, unless
@@ -221,3 +231,6 @@ export const STARTING_ITEMS: readonly ItemStack[] = [
   { id: 'apple', count: 2 },
   { id: 'sandwich', count: 1 },
 ];
+
+/** The quick slots a new game starts with, in order. */
+export const STARTING_QUICK: readonly ItemStack[] = [{ id: 'spear', count: 2 }];

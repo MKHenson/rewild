@@ -231,7 +231,13 @@ export class PlayerMovement {
         roll += floatRock(this._sinceDeath) * share;
       }
     }
-    _euler.set(pitch, input.yaw, roll, EulerRotationOrder.YXZ);
+    const { tools } = this.player;
+    _euler.set(
+      pitch + tools.swayPitch,
+      input.yaw + tools.swayYaw,
+      roll,
+      EulerRotationOrder.YXZ
+    );
     this.player.cameraController.camera.transform.quaternion.setFromEuler(
       _euler,
       true

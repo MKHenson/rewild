@@ -41,6 +41,8 @@ export interface GltfModel {
   radius: number;
   /** Metres its origin sits above the ground as it lies. */
   rest: number;
+  /** Drawn instead while the model is not loaded. */
+  standIn?: ShapeModel;
 }
 
 /** The shape a dropped item takes in the world. */
@@ -49,6 +51,30 @@ export type ItemModel = ShapeModel | GltfModel;
 export function isGltfModel(model: ItemModel): model is GltfModel {
   return 'geometryId' in model;
 }
+
+/** A place and a turn in the eye's space: +X right, +Y up, −Z ahead. */
+export interface HeldPose {
+  /** Metres. */
+  position: [number, number, number];
+  /** Radians about X, then Y, then Z. */
+  rotation: [number, number, number];
+}
+
+/**
+ * How an item shows in front of the camera while the player holds it. The
+ * model's origin is its grip, and it points along −Z.
+ */
+export interface HeldDef {
+  /** Standing still. */
+  rest: HeldPose;
+  /** Moving fast: tucked in to the body. */
+  tuck: HeldPose;
+  /** Poses the item's actions move it to, by name. */
+  actions?: Readonly<Record<string, HeldPose>>;
+}
+
+/** What an item does while held, beyond showing. */
+export type ToolKind = 'spear';
 
 export interface ItemDef {
   id: string;
@@ -62,6 +88,9 @@ export interface ItemDef {
   use?: ItemUse;
   /** Without a model, the item cannot be dropped. */
   model?: ItemModel;
+  /** Using it from a quick slot holds it, or puts it away. */
+  held?: HeldDef;
+  tool?: ToolKind;
 }
 
 export const APPLE: ItemDef = {
@@ -110,13 +139,73 @@ export const TROUT: ItemDef = {
   icon: 'ui/inventory-items/trout.webp',
   weight: 0.6,
   stack: 5,
-  use: { verb: 'Eat', effect: { hunger: 25 } },
+  use: { verb: 'Eat', effect: { hunger: 6 } },
   model: { geometryId: 'trout', radius: 0.25, rest: 0.03 },
+};
+
+export const SARDINE: ItemDef = {
+  id: 'sardine',
+  name: 'Sardine',
+  icon: 'ui/inventory-items/sardine.webp',
+  weight: 0.1,
+  stack: 10,
+  use: { verb: 'Eat', effect: { hunger: 3 } },
+  model: { geometryId: 'sardine', radius: 0.1, rest: 0.02 },
+};
+
+export const MINNOW: ItemDef = {
+  id: 'minnow',
+  name: 'Minnow',
+  icon: 'ui/inventory-items/sardine.webp',
+  weight: 0.05,
+  stack: 10,
+  use: { verb: 'Eat', effect: { hunger: 3 } },
+  model: { geometryId: 'sardine', radius: 0.08, rest: 0.02 },
+};
+
+export const CRAB: ItemDef = {
+  id: 'crab',
+  name: 'Crab',
+  icon: 'ui/inventory-items/crab.webp',
+  weight: 0.4,
+  stack: 5,
+  use: { verb: 'Eat', effect: { hunger: 6 } },
+  model: { geometryId: 'crab', radius: 0.2, rest: 0.03 },
+};
+
+export const SPEAR: ItemDef = {
+  id: 'spear',
+  name: 'Wooden spear',
+  icon: 'ui/inventory-items/spear-wooden.webp',
+  weight: 1.5,
+  stack: 5,
+  model: {
+    geometryId: 'spear',
+    radius: 0.9,
+    rest: 0.03,
+    standIn: {
+      shape: 'box',
+      size: [0.03, 0.03, 1.8],
+      color: [0.45, 0.32, 0.2],
+      roughness: 0.8,
+    },
+  },
+  held: {
+    rest: { position: [0.24, -0.3, 0.05], rotation: [0.08, 0.06, 0] },
+    tuck: { position: [0.3, -0.36, -0.05], rotation: [-0.3, 0.35, 0.35] },
+    actions: {
+      thrust: { position: [0.12, -0.38, -0.45], rotation: [0.25, 0.08, 0] },
+      aim: { position: [0.3, 0.12, 0.15], rotation: [0.04, 0.03, 0] },
+    },
+  },
+  tool: 'spear',
 };
 
 /** Every item, by id. */
 export const ITEMS: ReadonlyMap<string, ItemDef> = new Map(
-  [APPLE, SANDWICH, CARDINAL_FLOWER, TROUT].map((item) => [item.id, item])
+  [APPLE, SANDWICH, CARDINAL_FLOWER, TROUT, SARDINE, MINNOW, CRAB, SPEAR].map(
+    (item) => [item.id, item]
+  )
 );
 
 export function itemDef(id: string): ItemDef {

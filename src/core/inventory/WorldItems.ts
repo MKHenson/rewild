@@ -51,19 +51,46 @@ export class WorldItems {
 
   /**
    * Puts the stack down on `ground`, turned `yaw` radians about the vertical.
-   * False when its item has no model, or its model is not loaded.
+   * A model not loaded shows its stand-in. False when its item has no model,
+   * or its model is not loaded and has no stand-in.
    */
   drop(stack: ItemStack, ground: Vector3, yaw = 0): boolean {
     const item = itemDef(stack.id);
     const model = item.model;
     if (!model) return false;
-    const placed = isGltfModel(model)
-      ? this.placeModel(model, ground, yaw)
-      : this.placeShape(item, model, ground, yaw);
+    let placed: Omit<WorldItem, 'stack'> | null;
+    if (!isGltfModel(model)) placed = this.placeShape(item, model, ground, yaw);
+    else if (this.renderer.geometryManager.hasModel(model.geometryId))
+      placed = this.placeModel(model, ground, yaw);
+    else
+      placed = model.standIn
+        ? this.placeShape(item, model.standIn, ground, yaw)
+        : null;
     if (!placed) return false;
     this.root.addChild(placed.transform);
     this.list.push({ stack: { ...stack }, ...placed });
     return true;
+  }
+
+  /**
+   * Leaves the stack in the world as `transform` already shows it, such as a
+   * thrown spear stuck where it struck. Aimed at within `radius` metres of
+   * `centre`. The item frees `skinned` when it goes.
+   */
+  adopt(
+    stack: ItemStack,
+    transform: Transform,
+    skinned: SkinnedInstance | null,
+    centre: Vector3,
+    radius: number
+  ): void {
+    this.root.addChild(transform);
+    this.list.push({
+      stack: { ...stack },
+      transform,
+      bounds: new Sphere(centre.clone(), radius + AIM_MARGIN),
+      skinned,
+    });
   }
 
   /** The nearest item the ray meets within `reach` metres, or null. */
@@ -145,10 +172,9 @@ export class WorldItems {
     model: GltfModel,
     ground: Vector3,
     yaw: number
-  ): Omit<WorldItem, 'stack'> | null {
+  ): Omit<WorldItem, 'stack'> {
     const renderer = this.renderer;
     const { geometryManager, materialManager } = renderer;
-    if (!geometryManager.hasModel(model.geometryId)) return null;
     const gltf = geometryManager.getModel(model.geometryId);
     let skinned: SkinnedInstance | null = null;
     let transform: Transform;

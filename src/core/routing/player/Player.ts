@@ -21,6 +21,7 @@ import { PlayerInput, lockPointer } from './PlayerInput';
 import { PlayerItems } from './PlayerItems';
 import { PlayerMovement } from './PlayerMovement';
 import { PlayerPrey } from './PlayerPrey';
+import { PlayerTools } from './PlayerTools';
 import { PlayerVitals } from './PlayerVitals';
 import { STAMINA_FULL, Stamina } from './Stamina';
 
@@ -41,9 +42,11 @@ export class Player extends Node {
   readonly vitals = new PlayerVitals();
   readonly movement = new PlayerMovement(this);
   readonly items = new PlayerItems(this);
-  /** How creatures see the player as a threat. */
+  readonly tools = new PlayerTools(this);
+  /** How creatures see the player as a threat. A thrust jolts it. */
   readonly threat: Threat = {
     fright: 1,
+    jolt: 0,
     position: (out) => {
       if (!this.asset) return false;
       out.copy(this.asset.transform.position);
@@ -277,6 +280,7 @@ export class Player extends Node {
     this._mouseRay ??= new MouseRay(renderer.ui.input, this.cameraController);
     this.cameraController.camera.transform.addChild(this._assistant.rig);
     this.items.mount(renderer);
+    this.tools.mount(renderer);
 
     this.vitals.attach(this._hud);
     this.vitals.reset();
@@ -310,6 +314,7 @@ export class Player extends Node {
     this._assistant?.hide();
     this._assistant?.rig.removeFromParent();
     this.items.unMount();
+    this.tools.unMount();
     this._fadeHud();
     this._flashlight?.unMount();
     this.movement.unMount();
@@ -321,6 +326,7 @@ export class Player extends Node {
   dispose(): void {
     super.dispose();
     this.items.dispose();
+    this.tools.dispose();
     this.movement.dispose();
   }
 
@@ -357,6 +363,9 @@ export class Player extends Node {
       s.hunger = vitals.hunger;
       sounds.update(delta);
     }
+
+    this.tools.update(delta);
+    this.threat.jolt = this.tools.jolt;
 
     const eye = this.cameraController.camera.transform.position;
     this._flashlight?.place(eye.x, eye.y, eye.z, input.yaw, input.pitch);

@@ -200,7 +200,7 @@
     "yOffset": -0.132,
     "footprint": 1.6,
     "wind": {
-      "amplitude": 5.18,
+      "amplitude": 0.98,
       "frequency": 0.8,
       "flutter": 0.7
     },
@@ -232,7 +232,7 @@
     "yOffset": -0.132,
     "footprint": 1.6,
     "wind": {
-      "amplitude": 5.18,
+      "amplitude": 0.98,
       "frequency": 0.8,
       "flutter": 0.7
     },
@@ -437,7 +437,7 @@
     "alignToNormal": 1,
     "footprint": 1.6,
     "wind": {
-      "amplitude": 4.18,
+      "amplitude": 1.18,
       "frequency": 0.8,
       "flutter": 0.7
     },

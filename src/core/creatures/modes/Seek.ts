@@ -98,13 +98,16 @@ export class Seek implements IMovementMode {
     return true;
   }
 
-  /** Eases `watchedSpeed` toward how fast `watched` moved since last time. */
+  /** Eases `watchedSpeed` toward how fast `watched` moved since last time,
+   *  and any jolt of the threat. */
   private track(dt: number): void {
     const { watched, last } = this;
     if (this.seen && dt > 0) {
+      const jolt = this.flee ? this.threat.threat?.jolt ?? 0 : 0;
       const moved =
         Math.hypot(watched.x - last.x, watched.y - last.y, watched.z - last.z) /
-        dt;
+          dt +
+        jolt;
       this.watchedSpeed +=
         (moved - this.watchedSpeed) * (1 - Math.exp(-dt / SPEED_SMOOTHING));
     }

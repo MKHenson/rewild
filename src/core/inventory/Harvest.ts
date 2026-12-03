@@ -25,6 +25,9 @@ export const SCATTER_HARVESTS: ReadonlyMap<string, Harvest> = new Map([
 /** The creatures the player takes whole once dead, by template name. */
 export const BODY_HARVESTS: ReadonlyMap<string, Harvest> = new Map([
   ['trout', { item: 'trout', count: 1, verb: 'Take' }],
+  ['sardine-school', { item: 'sardine', count: 1, verb: 'Take' }],
+  ['minnow-school', { item: 'minnow', count: 1, verb: 'Take' }],
+  ['crab', { item: 'crab', count: 1, verb: 'Take' }],
 ]);
 
 /** The scatter layers the player can take from. */

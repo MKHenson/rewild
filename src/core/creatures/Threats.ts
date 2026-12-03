@@ -8,6 +8,8 @@ export interface Threat {
   readonly fright: number;
   /** Whether creatures of `kind` fear it. Left out, every kind does. */
   frightens?(kind: string): boolean;
+  /** m/s added to how fast it seems to move, as a sudden thrust does. */
+  jolt?: number;
 }
 
 /** The threat a query found. */
