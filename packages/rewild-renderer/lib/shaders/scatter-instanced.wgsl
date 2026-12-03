@@ -35,6 +35,7 @@ const HAS_WATER_CEILING: bool = ${ HAS_WATER_CEILING };
 #include "./shader-lib/parallax.frag.wgsl"
 #include "./shader-lib/ibl.wgsl"
 #include "./shader-lib/scene-output.wgsl"
+#include "./shader-lib/motion.wgsl"
 #include "./shader-lib/water-light.wgsl"
 #include "./shader-lib/rain-wet.wgsl"
 #include "./shader-lib/caustics.wgsl"
@@ -72,6 +73,13 @@ struct Uniforms {
   windOrigin : vec4f,
   // x = metres under the water surface at rest the layer folds at.
   ceiling : vec4f,
+  // The chunk's model-view, wind, windParams and windOrigin as the previous
+  // frame drew with them, for motion vectors. The model-view takes the
+  // previous chunk position into the current view space.
+  previousModelViewMatrix : mat4x4f,
+  previousWind : vec4f,
+  previousWindParams : vec4f,
+  previousWindOrigin : vec4f,
 }
 
 // One distinct colour per LOD tier for the debug tint, the far tiers warmest.
@@ -137,6 +145,8 @@ struct VertexOutput {
   @location(3) color : vec4f,
   @location(4) tangent : vec4f,
   @location(5) fade : vec2f,
+  @location(6) motionClip : vec4f,
+  @location(7) motionPreviousClip : vec4f,
 }
 
 const NO_TANGENT = vec4f(1.0, 0.0, 0.0, 0.0);
@@ -154,6 +164,7 @@ const NO_TANGENT = vec4f(1.0, 0.0, 0.0, 0.0);
 
 @group(1) @binding(0) var<uniform> uniforms : Uniforms;
 @group(1) @binding(1) var<storage, read> instances : array<ScatterInstance>;
+@group(1) @binding(2) var<uniform> frameMotion : FrameMotion;
 
 @group(2) @binding(0) var<storage, read> lighting : LightingUniforms;
 
@@ -242,9 +253,14 @@ fn transformVertex(
   );
 
   let nodePosition = (uniforms.nodeMatrix * vec4f(position, 1.0)).xyz;
-  var chunkPosition =
+  let restPosition =
     instance.posScale.xyz +
     rotateByQuat(instance.rotation, nodePosition * instance.posScale.w);
+  var chunkPosition = restPosition;
+  // Where the vertex was last frame, in chunk space. The wind is evaluated a
+  // second time with the previous frame's inputs, so a swaying plant reports
+  // its sway as motion.
+  var previousChunkPosition = restPosition;
 
   // After the instance transform, so the wind blows in world space whatever
   // way the plant faces. Chunk transforms only translate, so chunk space and
@@ -257,7 +273,16 @@ fn transformVertex(
       color,
       instance.params.x,
       instance.posScale.w,
-      chunkPosition
+      restPosition
+    );
+    previousChunkPosition += scatterWindOffset(
+      uniforms.previousWind,
+      uniforms.previousWindParams,
+      uniforms.previousWindOrigin,
+      color,
+      instance.params.x,
+      instance.posScale.w,
+      restPosition
     );
   }
 
@@ -271,6 +296,18 @@ fn transformVertex(
     );
     chunkPosition = fold.xyz;
     folded = fold.w;
+    // The previous position folds under the current water level. The water
+    // level map holds the current frame only.
+    if (HAS_WIND) {
+      previousChunkPosition = foldAtCeiling(
+        previousChunkPosition,
+        instance.posScale.xyz,
+        uniforms.ceiling.x,
+        instance.params.x * 6.28318530718
+      ).xyz;
+    } else {
+      previousChunkPosition = chunkPosition;
+    }
   }
 
   let mvPosition = uniforms.modelViewMatrix * vec4f(chunkPosition, 1.0);
@@ -292,7 +329,12 @@ fn transformVertex(
     return output;
   }
 
-  output.Position = uniforms.projMatrix * mvPosition;
+  let clip = uniforms.projMatrix * mvPosition;
+  output.Position = motionJitter(clip);
+  output.motionClip = clip;
+  output.motionPreviousClip = motionPreviousClip(
+    (uniforms.previousModelViewMatrix * vec4f(previousChunkPosition, 1.0)).xyz
+  );
   output.viewPosition = mvPosition.xyz;
   output.fragUV = uv;
   // COLOR_0 is a bend weight or a tint, never both: under wind it has been
@@ -363,9 +405,12 @@ fn fs(
   @location(3) vertexColor: vec4f,
   @location(4) tangent: vec4f,
   @location(5) fade: vec2f,
+  @location(6) motionClip: vec4f,
+  @location(7) motionPreviousClip: vec4f,
   @builtin(front_facing) isFrontFacing: bool,
   @builtin(position) fragCoord: vec4f
 ) -> SceneFragment {
+  sceneMotion = motionVector(motionClip, motionPreviousClip);
   if (!lodFadeKeeps(fragCoord.xy, fade)) {
     discard;
   }

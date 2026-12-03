@@ -1,8 +1,9 @@
 import { Renderer } from '..';
 import toneMapShader from '../shaders/frame-compositing/tonemap.wgsl';
 
-const UNIFORM_BYTES = 16; // lightningFlash + exposure + bloomScale + curve
-const uniformData = new Float32Array(4);
+// lightningFlash + exposure + bloomScale + curve + sharpness, padded to 32.
+const UNIFORM_BYTES = 32;
+const uniformData = new Float32Array(8);
 
 /** Tone curves the frame can be displayed through. `aces` writes ACES output without sRGB encoding. */
 export const TONE_MAP_CURVES = [
@@ -106,7 +107,7 @@ export class ToneMapPass {
     targetView: GPUTextureView,
     bloomTexture: GPUTexture
   ): void {
-    const sceneTexture = renderer.sceneColorTarget;
+    const sceneTexture = renderer.postColorTarget;
     if (!sceneTexture || !bloomTexture) return;
 
     this.ensureSources(renderer, sceneTexture, bloomTexture);
@@ -124,6 +125,10 @@ export class ToneMapPass {
     // featureless wash and the view that exists to be *measured* cannot be.
     uniformData[2] = renderer.materialDebugChannel === 0 ? 1 : 0;
     uniformData[3] = TONE_MAP_CURVES.indexOf(this.curve);
+    // The temporal upscale softens the frame a little. Sharpen it back while
+    // it is on. Off reads one texel, as before.
+    const taau = renderer.temporalUpscale;
+    uniformData[4] = taau.enabled ? taau.sharpness : 0;
     renderer.device.queue.writeBuffer(
       this.uniformBuffer,
       0,

@@ -68,7 +68,7 @@ export class StandardPass extends StandardPassBase {
       this.environmentUniforms,
     ]);
     this.perMeshTracker = new PerMeshTracker(this, () => [
-      new ProjModelView(0),
+      new ProjModelView(0, true),
     ]);
   }
 
@@ -100,9 +100,13 @@ export class StandardPass extends StandardPassBase {
       fragment: {
         entryPoint: 'fs',
         module,
+        // A see-through surface marks the reactive mask by its alpha: the
+        // temporal upscale cannot reproject what shows through it.
         targets: renderer.sceneTargets(
           { format: sceneColorFormat, blend: this.blendState() },
-          !this.transparent
+          !this.transparent,
+          !this.transparent,
+          this.transparent
         ),
       },
       multisample: { count: renderer.sampleCount },

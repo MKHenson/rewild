@@ -12,6 +12,7 @@ import { IVisualComponent } from '../../types/interfaces';
 import { IS_SKINNED_INSTANCED_PASS } from '../typeGuards';
 import type { SkinnedMesh } from '../core/SkinnedMesh';
 import type { SkinnedModel } from '../renderers/skinning/SkinnedModel';
+import { Transform } from '../core/Transform';
 
 const materialGroupIndex = 0;
 const instanceGroupIndex = 1;
@@ -32,6 +33,45 @@ const sortFarthestFirst = (a: IVisualComponent, b: IVisualComponent) =>
   b.transform.modelViewMatrix.elements[14];
 /** projMatrix + viewMatrix + params, matching Uniforms in standard-skinned.wgsl. */
 const UNIFORM_FLOATS = 16 * 2 + 4;
+/**
+ * previousModelView + slot + valid, padded to PreviousSkin's std430 size in
+ * standard-skinned.wgsl.
+ */
+const PREVIOUS_SKIN_FLOATS = 20;
+const PREVIOUS_SLOT_OFFSET = 16;
+const PREVIOUS_VALID_OFFSET = 17;
+
+/** The pose slots a mesh drew in, this frame and the frame before. */
+interface SlotHistory {
+  frame: number;
+  slot: number;
+  previousFrame: number;
+  previousSlot: number;
+}
+
+/**
+ * Records that `mesh` draws from `slot` this frame. Returns the slot it drew
+ * from in the previous frame, or -1 when it did not draw then.
+ */
+export function previousSlotOf(
+  history: WeakMap<IVisualComponent, SlotHistory>,
+  mesh: IVisualComponent,
+  slot: number,
+  frame: number
+): number {
+  let entry = history.get(mesh);
+  if (!entry) {
+    entry = { frame: -1, slot: -1, previousFrame: -1, previousSlot: -1 };
+    history.set(mesh, entry);
+  }
+  if (entry.frame !== frame) {
+    entry.previousFrame = entry.frame;
+    entry.previousSlot = entry.slot;
+    entry.frame = frame;
+  }
+  entry.slot = slot;
+  return entry.previousFrame === frame - 1 ? entry.previousSlot : -1;
+}
 
 /**
  * Packs a SkinnedMesh's world matrix and pose slot as instance `index` of
@@ -52,6 +92,25 @@ export function writeSkinnedInstance(
   slots[o + 16] = slot;
   slots[o + FACES_OFFSET] = FACES_BOTH;
   model.schedule.seen(slot, m[12], m[13], m[14]);
+}
+
+/**
+ * Packs a mesh's previous pose as instance `index` of `data`: its previous
+ * model-view in the current view space, the pose slot it drew from last frame,
+ * and whether that pose is known. `slots` is a Uint32Array view over `data`.
+ */
+function writePreviousSkin(
+  mesh: IVisualComponent,
+  previousSlot: number,
+  valid: boolean,
+  data: Float32Array,
+  slots: Uint32Array,
+  index: number
+): void {
+  const o = index * PREVIOUS_SKIN_FLOATS;
+  data.set(mesh.transform.previousModelViewMatrix.elements, o);
+  slots[o + PREVIOUS_SLOT_OFFSET] = valid ? previousSlot : 0;
+  slots[o + PREVIOUS_VALID_OFFSET] = valid ? 1 : 0;
 }
 
 /**
@@ -78,6 +137,12 @@ export class SkinnedInstancedPass extends StandardPassBase {
   private instanceData = new Float32Array(0);
   private instanceSlots = new Uint32Array(0);
   private instanceBuffer: GPUBuffer | null = null;
+  /** Last frame's pose of each instance, for motion vectors. */
+  private previousData = new Float32Array(0);
+  private previousSlots = new Uint32Array(0);
+  private previousBuffer: GPUBuffer | null = null;
+  private bindGroupPreviousJoints: GPUBuffer | null = null;
+  private readonly slotHistory = new WeakMap<IVisualComponent, SlotHistory>();
   private uniformBuffer: GPUBuffer | null = null;
   private bindGroup: GPUBindGroup | null = null;
   private bindGroupPipeline: GPURenderPipeline | null = null;
@@ -192,8 +257,10 @@ export class SkinnedInstancedPass extends StandardPassBase {
     this.perMeshTracker.dispose();
     this.instanceBuffer?.destroy();
     this.uniformBuffer?.destroy();
+    this.previousBuffer?.destroy();
     this.instanceBuffer = null;
     this.uniformBuffer = null;
+    this.previousBuffer = null;
     this.bindGroup = null;
   }
 
@@ -224,17 +291,34 @@ export class SkinnedInstancedPass extends StandardPassBase {
     this.ensureInstanceCapacity(renderer, instances);
     const data = this.instanceData;
     const slots = this.instanceSlots;
+    const previousData = this.previousData;
+    const previousSlots = this.previousSlots;
+    // Without last frame's joints, every instance draws its current pose as
+    // its previous one.
+    const hasPreviousJoints = model.previousJointBuffer !== null;
+    const frame = Transform.frame;
     for (let i = 0; i < count; i++) {
+      const mesh = meshes[i];
+      const previousSlot = previousSlotOf(
+        this.slotHistory,
+        mesh,
+        (mesh as SkinnedMesh).instance.slot,
+        frame
+      );
+      const valid = hasPreviousJoints && previousSlot >= 0;
       if (!split) {
-        writeSkinnedInstance(model, meshes[i], data, slots, i);
+        writeSkinnedInstance(model, mesh, data, slots, i);
+        writePreviousSkin(mesh, previousSlot, valid, previousData, previousSlots, i);
         continue;
       }
       const back = 2 * i * SKINNED_INSTANCE_FLOATS;
       const front = back + SKINNED_INSTANCE_FLOATS;
-      writeSkinnedInstance(model, meshes[i], data, slots, 2 * i);
+      writeSkinnedInstance(model, mesh, data, slots, 2 * i);
       data.copyWithin(front, back, front);
       slots[back + FACES_OFFSET] = FACES_BACK;
       slots[front + FACES_OFFSET] = FACES_FRONT;
+      writePreviousSkin(mesh, previousSlot, valid, previousData, previousSlots, 2 * i);
+      writePreviousSkin(mesh, previousSlot, valid, previousData, previousSlots, 2 * i + 1);
     }
     device.queue.writeBuffer(
       this.instanceBuffer!,
@@ -242,6 +326,13 @@ export class SkinnedInstancedPass extends StandardPassBase {
       data,
       0,
       instances * SKINNED_INSTANCE_FLOATS
+    );
+    device.queue.writeBuffer(
+      this.previousBuffer!,
+      0,
+      previousData,
+      0,
+      instances * PREVIOUS_SKIN_FLOATS
     );
 
     const uniforms = this.frameUniforms;
@@ -281,6 +372,14 @@ export class SkinnedInstancedPass extends StandardPassBase {
       size: this.instanceData.byteLength,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
+    this.previousData = new Float32Array(capacity * PREVIOUS_SKIN_FLOATS);
+    this.previousSlots = new Uint32Array(this.previousData.buffer);
+    this.previousBuffer?.destroy();
+    this.previousBuffer = device.createBuffer({
+      label: 'skinned pass previous instances',
+      size: this.previousData.byteLength,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
     this.bindGroup = null;
   }
 
@@ -288,6 +387,9 @@ export class SkinnedInstancedPass extends StandardPassBase {
    *  buffers are replaced as they grow. */
   private instanceBindGroup(renderer: Renderer): GPUBindGroup {
     const joints = this.model!.jointBuffer!;
+    // Before the first previous copy, the current joints stand in. Every
+    // instance is marked invalid then, so the shader does not read them.
+    const previousJoints = this.model!.previousJointBuffer ?? joints;
     const underWater = renderer.terrainRenderer.underWater.buffer(
       renderer.device
     );
@@ -295,6 +397,7 @@ export class SkinnedInstancedPass extends StandardPassBase {
       this.bindGroup &&
       this.bindGroupPipeline === this.pipeline &&
       this.bindGroupJoints === joints &&
+      this.bindGroupPreviousJoints === previousJoints &&
       this.bindGroupUnderWater === underWater
     )
       return this.bindGroup;
@@ -307,10 +410,14 @@ export class SkinnedInstancedPass extends StandardPassBase {
         { binding: 1, resource: { buffer: this.instanceBuffer! } },
         { binding: 2, resource: { buffer: joints } },
         { binding: 3, resource: { buffer: underWater } },
+        { binding: 4, resource: { buffer: this.previousBuffer! } },
+        { binding: 5, resource: { buffer: previousJoints } },
+        { binding: 6, resource: { buffer: renderer.frameMotion.buffer! } },
       ],
     });
     this.bindGroupPipeline = this.pipeline;
     this.bindGroupJoints = joints;
+    this.bindGroupPreviousJoints = previousJoints;
     this.bindGroupUnderWater = underWater;
     return this.bindGroup;
   }

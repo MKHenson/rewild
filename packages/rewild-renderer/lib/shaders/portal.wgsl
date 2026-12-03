@@ -6,6 +6,7 @@
 // the sphere in portal-lens.wgsl, which must match EDGE_GLOW_* below.
 
 #include "./shader-lib/scene-output.wgsl"
+#include "./shader-lib/motion.wgsl"
 #include "./shader-lib/selection-tint.wgsl"
 
 struct Uniforms {
@@ -13,6 +14,7 @@ struct Uniforms {
   projMatrix : mat4x4f,
   modelViewMatrix : mat4x4f,
   selected: f32,
+  previousModelViewMatrix: mat4x4f,
 }
 
 struct PortalParams {
@@ -31,9 +33,12 @@ struct VertexOutput {
   @location(0) viewPosition : vec3f,
   @location(1) @interpolate(flat) centre : vec3f,
   @location(2) @interpolate(flat) radius : f32,
+  @location(3) motionClip : vec4f,
+  @location(4) motionPreviousClip : vec4f,
 }
 
 @group(0) @binding(0) var<uniform> uniforms : Uniforms;
+@group(0) @binding(1) var<uniform> frameMotion : FrameMotion;
 @group(1) @binding(0) var<uniform> portal : PortalParams;
 @group(1) @binding(1) var viewSampler : sampler;
 @group(1) @binding(2) var viewCube : texture_cube<f32>;
@@ -66,8 +71,13 @@ const WATER_LIGHT = vec3f(-0.35, 0.55, 0.76);
 @vertex
 fn vs(@location(0) position : vec3f) -> VertexOutput {
   var output : VertexOutput;
-  let mvPosition = uniforms.modelViewMatrix * vec4f(position * MESH_PADDING, 1.0);
-  output.position = uniforms.projMatrix * mvPosition;
+  let padded = vec4f(position * MESH_PADDING, 1.0);
+  let mvPosition = uniforms.modelViewMatrix * padded;
+  let clip = uniforms.projMatrix * mvPosition;
+  output.position = motionJitter(clip);
+  // The sphere's own motion. The view inside it moves with the sphere.
+  output.motionClip = clip;
+  output.motionPreviousClip = motionPreviousClip((uniforms.previousModelViewMatrix * padded).xyz);
   output.viewPosition = mvPosition.xyz;
   output.centre = uniforms.modelViewMatrix[3].xyz;
   output.radius = length(uniforms.modelViewMatrix[0].xyz);
@@ -156,6 +166,7 @@ fn sampleView(viewDir : vec3f) -> vec3f {
 
 @fragment
 fn fs(in : VertexOutput) -> SceneFragment {
+  sceneMotion = motionVector(in.motionClip, in.motionPreviousClip);
   let rayDir = normalize(in.viewPosition);
   let axis = normalize(in.centre);
   let offset = rayDir * dot(in.centre, rayDir) - in.centre;

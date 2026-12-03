@@ -25,6 +25,7 @@ const HAS_FOLIAGE_SHADING: bool = false;
 #include "./shader-lib/pbr-lighting.wgsl"
 #include "./shader-lib/ibl.wgsl"
 #include "./shader-lib/scene-output.wgsl"
+#include "./shader-lib/motion.wgsl"
 #include "./shader-lib/water-light.wgsl"
 #include "./shader-lib/rain-wet.wgsl"
 #include "./shader-lib/caustics.wgsl"
@@ -58,10 +59,14 @@ const TAU: f32 = 6.283185307;
 
 const CULLED_POSITION = vec4f(0.0, 0.0, 2.0, 1.0);
 
+// ProjModelView's layout with motion. Sprites do not move, so the previous
+// model-view only follows a change to the ring's transform.
 struct Uniforms {
   normalMatrix : mat3x3f,
   projMatrix : mat4x4f,
   modelViewMatrix : mat4x4f,
+  selected : f32,
+  previousModelViewMatrix : mat4x4f,
 }
 
 struct SpriteLayer {
@@ -80,9 +85,12 @@ struct VertexOutput {
   @location(4) @interpolate(flat) rotation : vec4f,
   // Fade-pattern value below which a pixel belongs to the chunks.
   @location(5) @interpolate(flat) keepFrom : f32,
+  @location(6) motionClip : vec4f,
+  @location(7) motionPreviousClip : vec4f,
 }
 
 @group(0) @binding(0) var<uniform> uniforms : Uniforms;
+@group(0) @binding(1) var<uniform> frameMotion : FrameMotion;
 
 @group(1) @binding(0) var farSampler : sampler;
 @group(1) @binding(1) var<uniform> horizon : HorizonParams;
@@ -203,7 +211,12 @@ fn vs(
   var clip = uniforms.projMatrix * mvPosition;
   clip.z = clip.w * (FAR_GROUND_DEPTH_MIN + SPRITE_DEPTH_SPAN * viewDistance / SPRITE_FAR);
 
-  output.Position = clip;
+  // Jittered after the depth override. motionJitter keeps z and w.
+  output.Position = motionJitter(clip);
+  output.motionClip = clip;
+  output.motionPreviousClip = motionPreviousClip(
+    (uniforms.previousModelViewMatrix * vec4f(world, 1.0)).xyz
+  );
   output.uv = uv;
   output.viewPosition = mvPosition.xyz;
   output.world = world;
@@ -221,8 +234,11 @@ fn fs(
   @location(3) @interpolate(flat) octDir : vec3f,
   @location(4) @interpolate(flat) rotation : vec4f,
   @location(5) @interpolate(flat) keepFrom : f32,
+  @location(6) motionClip : vec4f,
+  @location(7) motionPreviousClip : vec4f,
   @builtin(position) fragCoord : vec4f
 ) -> SceneFragment {
+  sceneMotion = motionVector(motionClip, motionPreviousClip);
   if (fadePattern(fragCoord.xy) < keepFrom) {
     discard;
   }

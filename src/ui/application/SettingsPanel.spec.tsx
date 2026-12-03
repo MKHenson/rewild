@@ -35,7 +35,9 @@ describe('SettingsPanel', () => {
     Array.from(
       panel
         .shadow!.querySelector('x-tab')!
-        .querySelectorAll(':not(.render-scale) > x-field > x-select')
+        .querySelectorAll(
+          ':not(.render-scale):not(.upscaler) > x-field > x-select'
+        )
     ) as Select[];
 
   const scaleSelectOf = (panel: SettingsPanel) =>
@@ -143,20 +145,20 @@ describe('SettingsPanel', () => {
   });
 
   describe('render scale', () => {
-    it('starts at 100%', () => {
+    it('starts at 75%', () => {
       const { panel } = createPanel();
 
-      expect(scaleSelectOf(panel).props.value).toBe('1');
+      expect(scaleSelectOf(panel).props.value).toBe('0.75');
     });
 
     it('commits the scale on Apply', async () => {
       const { panel } = createPanel();
 
-      await change(scaleSelectOf(panel), '0.75');
-      expect(stored().renderScale).toBe(1);
+      await change(scaleSelectOf(panel), '0.5');
+      expect(stored().renderScale).toBe(0.75);
       buttonLabelled(panel, 'Apply').click();
 
-      expect(stored().renderScale).toBe(0.75);
+      expect(stored().renderScale).toBe(0.5);
     });
 
     it('keeps the scale when the overall tier changes', async () => {
@@ -167,6 +169,27 @@ describe('SettingsPanel', () => {
       buttonLabelled(panel, 'Apply').click();
 
       expect(stored().renderScale).toBe(0.5);
+    });
+  });
+
+  describe('upscaler', () => {
+    const upscalerSelectOf = (panel: SettingsPanel) =>
+      panel.shadow!.querySelector('.upscaler x-select') as Select;
+
+    it('starts at the temporal upscaler', () => {
+      const { panel } = createPanel();
+
+      expect(upscalerSelectOf(panel).props.value).toBe('taau');
+    });
+
+    it('commits the upscaler on Apply', async () => {
+      const { panel } = createPanel();
+
+      await change(upscalerSelectOf(panel), 'off');
+      expect(stored().upscaler).toBe('taau');
+      buttonLabelled(panel, 'Apply').click();
+
+      expect(stored().upscaler).toBe('off');
     });
   });
 

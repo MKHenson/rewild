@@ -35,8 +35,8 @@ class WaterSubPass {
   readonly water: WaterUniforms;
   private meshUniforms = new Map<Mesh, ProjModelView>();
 
-  constructor(refracts = false, shades = false) {
-    this.water = new WaterUniforms(waterGroupIndex, refracts, shades);
+  constructor(refracts = false, shades = false, motion = false) {
+    this.water = new WaterUniforms(waterGroupIndex, refracts, shades, motion);
   }
 
   setPipeline(pipeline: GPURenderPipeline) {
@@ -62,7 +62,7 @@ class WaterSubPass {
     for (const mesh of meshes) {
       let uniform = this.meshUniforms.get(mesh);
       if (!uniform) {
-        uniform = new ProjModelView(0);
+        uniform = new ProjModelView(0, true);
         this.meshUniforms.set(mesh, uniform);
       }
       if (uniform.requiresBuild)
@@ -104,7 +104,7 @@ export class WaterPass implements IMaterialPass {
   lightingUniforms: Lighting;
   environmentUniforms: EnvironmentUniforms;
 
-  private depth = new WaterSubPass();
+  private depth = new WaterSubPass(false, false, true);
   private absorb = new WaterSubPass(true, true);
 
   constructor() {
@@ -119,8 +119,10 @@ export class WaterPass implements IMaterialPass {
       this.lightingUniforms,
       this.environmentUniforms,
     ]);
+    // Every draw shares the vertex stage, which jitters by FrameMotion, so
+    // every draw binds it.
     this.perMeshTracker = new PerMeshTracker(this, () => [
-      new ProjModelView(0),
+      new ProjModelView(0, true),
     ]);
   }
 
@@ -183,14 +185,22 @@ export class WaterPass implements IMaterialPass {
       device.createRenderPipeline({
         label: 'water depth pipeline',
         layout: 'auto',
-        vertex: { entryPoint: 'vs', module, buffers: vertexBuffers },
+        vertex: { entryPoint: 'vs_motion', module, buffers: vertexBuffers },
         fragment: {
           entryPoint: 'fs_depth',
           module,
-          targets: renderer.sceneTargets({
-            format: sceneColorFormat,
-            writeMask: 0,
-          }),
+          // The depth draw keeps the nearest layer, so it writes the motion
+          // and the reactive mask. The absorb and light draws shade that same
+          // layer and leave them.
+          targets: renderer.sceneTargets(
+            {
+              format: sceneColorFormat,
+              writeMask: 0,
+            },
+            false,
+            true,
+            true
+          ),
         },
         multisample,
         primitive,

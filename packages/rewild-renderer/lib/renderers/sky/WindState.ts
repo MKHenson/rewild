@@ -48,6 +48,13 @@ export class WindState {
   /** Seconds the swell has run, faster in a strong wind and never stopped:
    *  what water plants sway to. */
   swellClock = 0;
+  /** `vec`, `gustDrift` and `swellClock` as the previous frame drew with them.
+   *  Foliage reads them for motion vectors. They equal the current values
+   *  until the second update(). */
+  readonly previousVec = new Float32Array([-1, 0, 0, 0]);
+  readonly previousGustDrift = new Float32Array(2);
+  previousSwellClock = 0;
+  private hasHistory = false;
   /** How far the cumulus deck has drifted, along windDirection (the way its
    *  field is sampled), in cloud space. */
   readonly cloudDrift = new Float32Array(2);
@@ -85,6 +92,10 @@ export class WindState {
     deltaSeconds: number
   ): void {
     const vec = this.vec;
+    this.previousVec.set(vec);
+    this.previousGustDrift.set(this.gustDrift);
+    this.previousSwellClock = this.swellClock;
+
     const length = Math.hypot(windDirectionX, windDirectionZ);
     const fromX = length > 0 ? windDirectionX / length : 1;
     const fromZ = length > 0 ? windDirectionZ / length : 0;
@@ -105,6 +116,13 @@ export class WindState {
     this.swellClock += deltaSeconds * (SWELL_CALM + (1 - SWELL_CALM) * vec[2]);
     this.gustDrift[0] += vec[0] * vec[2] * GUST_SPEED * deltaSeconds;
     this.gustDrift[1] += vec[1] * vec[2] * GUST_SPEED * deltaSeconds;
+    if (!this.hasHistory) {
+      // Nothing drew with the initial values, so the first frame has no motion.
+      this.previousVec.set(vec);
+      this.previousGustDrift.set(this.gustDrift);
+      this.previousSwellClock = this.swellClock;
+      this.hasHistory = true;
+    }
 
     const storm = smoothstep(cloudiness, 0.9, 1);
     const cloudSpeed = CLOUD_DRIFT_SPEED * (1 + 2 * storm) * strength;

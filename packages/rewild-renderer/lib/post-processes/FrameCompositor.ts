@@ -45,18 +45,18 @@ export class FrameCompositor {
     this.toneMap.init(renderer);
     if (!this.gpuTimer)
       this.gpuTimer = new GpuPassTimer(renderer.metrics, 'gpu/post');
-    this.gpuTimer.init(renderer.device, ['bloom']);
+    this.gpuTimer.init(renderer.device, ['taau', 'bloom']);
   }
 
   /**
-   * (Re)builds the bloom chain against the current scene colour target. Safe to
+   * (Re)builds the bloom chain against the current post colour target. Safe to
    * call repeatedly; must be called after a resize, since bloom's targets are
-   * derived from the scene size.
+   * derived from the post size.
    */
   init(renderer: Renderer): void {
     this.bloom.quality = renderer.quality.aspect('bloom');
     this.builtQualityRevision = renderer.quality.revision;
-    this.bloom.sourceTexture = renderer.sceneColorTarget;
+    this.bloom.sourceTexture = renderer.postColorTarget;
     this.bloom.init(renderer);
     this.initialized = true;
   }
@@ -70,7 +70,12 @@ export class FrameCompositor {
 
     // Bloom's Gaussian kernel is baked into its shader per tier, so a quality
     // change means a rebuild. An integer compare is free to do every frame.
-    if (renderer.quality.hasChangedSince(this.builtQualityRevision)) {
+    // The post target changes when the temporal upscale turns on or off, even
+    // at the same size, and bloom binds it.
+    if (
+      renderer.quality.hasChangedSince(this.builtQualityRevision) ||
+      this.bloom.sourceTexture !== renderer.postColorTarget
+    ) {
       this.init(renderer);
     }
 

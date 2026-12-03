@@ -142,3 +142,41 @@ describe('atmosphere host contract', () => {
     expect(missing).toEqual([]);
   });
 });
+
+// motion.wgsl reads `frameMotion`, which its host declares at a binding of its
+// own. The include does not dedupe, so the host includes it once itself.
+const MOTION_USERS = /\b(motionJitter|motionPreviousClip|motionVector)\(/;
+
+// A host with the fragments it includes from shader-lib, one level deep.
+function withIncludes(host: string): string {
+  const source = readFileSync(join(SHADER_DIR, host), 'utf8');
+  const included = [...source.matchAll(/#include "\.\/(shader-lib\/[\w.-]+)"/g)]
+    .map((match) => readFileSync(join(SHADER_DIR, match[1]), 'utf8'));
+  return [source, ...included].join('\n');
+}
+
+describe('motion host contract', () => {
+  it('includes motion.wgsl once and declares frameMotion in every host that uses it', () => {
+    const missing: string[] = [];
+    for (const host of hosts) {
+      const source = withIncludes(host);
+      if (!MOTION_USERS.test(source)) continue;
+      const own = readFileSync(join(SHADER_DIR, host), 'utf8');
+      const includes = own.match(/#include "\.\/shader-lib\/motion\.wgsl"/g);
+      if (includes?.length !== 1) missing.push(`${host}: include`);
+      if (!/var<uniform>\s+frameMotion\s*:\s*FrameMotion/.test(own))
+        missing.push(`${host}: frameMotion`);
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it('sets sceneMotion in every host that computes a previous clip position', () => {
+    const missing: string[] = [];
+    for (const host of hosts) {
+      const source = withIncludes(host);
+      if (!/\bmotionPreviousClip\(/.test(source)) continue;
+      if (!/\bsceneMotion\s*=/.test(source)) missing.push(host);
+    }
+    expect(missing).toEqual([]);
+  });
+});

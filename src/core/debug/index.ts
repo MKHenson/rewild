@@ -4,6 +4,7 @@ import { registerChunkSnapshotDevCommands } from './ChunkSnapshotDevCommands';
 import { registerRenderQualityCommands } from './RenderQualityCommands';
 import { registerShadowDebugCommands } from './ShadowDebugCommands';
 import { registerAoDebugCommands } from './AoDebugCommands';
+import { registerMotionDebugCommands } from './MotionDebugCommands';
 import { registerSceneDebugCommands } from './SceneDebugCommands';
 import { registerSkyDebugCommands } from './SkyDebugCommands';
 import { registerAtmosphereDebugCommands } from './AtmosphereDebugCommands';
@@ -35,6 +36,7 @@ export function registerDebugCommands(renderer: Renderer, project: IProject) {
   registerAtmosphereDebugCommands(renderer);
   registerShadowDebugCommands(renderer);
   registerAoDebugCommands(renderer);
+  registerMotionDebugCommands(renderer);
   registerPbrHarnessCommands(renderer);
   registerGltfImportCommands(renderer);
   registerSkinnedDebugCommands(renderer);

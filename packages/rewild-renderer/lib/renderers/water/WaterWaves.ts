@@ -30,7 +30,8 @@ const SWASH_OFFSET = SHORE_OFFSET + 8;
 const LAKE_OFFSET = SWASH_OFFSET + 4;
 const LAKE_TYPES_OFFSET = LAKE_OFFSET + 4;
 const LAKE_FOAM_WIDTH_OFFSET = LAKE_TYPES_OFFSET + 4;
-export const WAVE_UNIFORM_FLOATS = LAKE_FOAM_WIDTH_OFFSET + 4;
+export const WAVE_PREVIOUS_OFFSET = LAKE_FOAM_WIDTH_OFFSET + 4;
+export const WAVE_UNIFORM_FLOATS = WAVE_PREVIOUS_OFFSET + 4;
 
 /** Per frame, what the water shader takes besides the ocean textures. */
 export interface WaveFrame {
@@ -98,6 +99,10 @@ export class WaterWaves {
    *  taken at. */
   lakePhase = 0;
   private lakeTime = NaN;
+  /** The shore trains' phases as the previous frame drew with them, for
+   *  motion vectors (water.wgsl vs_motion). */
+  readonly previousShorePhases = new Float64Array(2);
+  private hasShoreHistory = false;
 
   /** Takes each palette type's weight on each cascade, and its lapping. */
   update(palette: readonly WaterType[]): void {
@@ -130,7 +135,7 @@ export class WaterWaves {
    * phases, their breaker height and where the shore field lies, then the
    * swash and wet band strengths, then the lakes' lapping (angular frequency,
    * phase, runup and edge foam) and per palette type its lapping and edge
-   * foam depth.
+   * foam depth, then the shore trains' phases from the previous pack.
    */
   pack(frame: WaveFrame, out: Float32Array): void {
     out[0] = frame.detailBias;
@@ -173,9 +178,19 @@ export class WaterWaves {
           this.cascadeTypes[c * MAX_WATER_TYPES + t];
     }
     for (let i = 0; i < 2; i++) {
+      const phase = shorePhase(i, frame.time);
+      // The phase the previous pack wrote. The first pack has no previous
+      // frame, so it reports no motion.
+      out[WAVE_PREVIOUS_OFFSET + i] = this.hasShoreHistory
+        ? this.previousShorePhases[i]
+        : phase;
+      this.previousShorePhases[i] = phase;
       out[SHORE_OFFSET + i] = SHORE_OMEGAS[i];
-      out[SHORE_OFFSET + 2 + i] = shorePhase(i, frame.time);
+      out[SHORE_OFFSET + 2 + i] = phase;
     }
+    this.hasShoreHistory = true;
+    out[WAVE_PREVIOUS_OFFSET + 2] = 0;
+    out[WAVE_PREVIOUS_OFFSET + 3] = 0;
     out[SHORE_OFFSET + 4] = frame.shoreHeight;
     out[SHORE_OFFSET + 5] = frame.shoreCentreX - this.originX;
     out[SHORE_OFFSET + 6] = frame.shoreCentreZ - this.originZ;

@@ -1,5 +1,6 @@
 import shader from '../../shaders/ocean-fft.wgsl';
 import { composeShader } from '../../utils/shaderDefines';
+import { Transform } from '../../core/Transform';
 import {
   CASCADE_COUNT,
   CASCADE_FOAM,
@@ -51,6 +52,13 @@ const REBUILD_COS = Math.cos((0.5 * Math.PI) / 180);
  */
 export class OceanFFT {
   readonly displacement: GPUTexture;
+  /**
+   * `displacement` as the previous frame drew with it, for the water's motion
+   * vectors (water.wgsl vs_motion). Each update copies `displacement` here
+   * before the FFT writes it. It equals `displacement` on the first update
+   * and after a frame without an update.
+   */
+  readonly previousDisplacement: GPUTexture;
   readonly slopes: GPUTexture;
   /** Linear, repeating and anisotropic, for sampling both. */
   readonly sampler: GPUSampler;
@@ -87,6 +95,8 @@ export class OceanFFT {
   private builtZ = 0;
   private builtSpeed = -1;
   private started = false;
+  /** Transform.frame at the last update, -1 before the first. */
+  private updatedFrame = -1;
 
   constructor(device: GPUDevice) {
     const module = device.createShaderModule({
@@ -121,17 +131,26 @@ export class OceanFFT {
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
 
-    const texture = (label: string) =>
+    const texture = (label: string, extraUsage = 0) =>
       device.createTexture({
         label,
         size: [FFT_SIZE, FFT_SIZE, CASCADE_COUNT],
         format: FORMAT,
         mipLevelCount: MIP_LEVELS,
         usage:
-          GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+          GPUTextureUsage.STORAGE_BINDING |
+          GPUTextureUsage.TEXTURE_BINDING |
+          extraUsage,
       });
-    this.displacement = texture('ocean displacement');
+    this.displacement = texture('ocean displacement', GPUTextureUsage.COPY_SRC);
     this.slopes = texture('ocean slopes');
+    this.previousDisplacement = device.createTexture({
+      label: 'ocean previous displacement',
+      size: [FFT_SIZE, FFT_SIZE, CASCADE_COUNT],
+      format: FORMAT,
+      mipLevelCount: MIP_LEVELS,
+      usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING,
+    });
     this.sampler = device.createSampler({
       label: 'ocean',
       addressModeU: 'repeat',
@@ -300,6 +319,15 @@ export class OceanFFT {
     device.queue.writeBuffer(this.params, 0, s);
 
     const encoder = device.createCommandEncoder({ label: 'ocean fft' });
+    // Keep the displacement the previous frame drew with. A second update in
+    // one frame keeps the copy it already has. After a gap, or on the first
+    // update, nothing drew with the old texture, so the copy follows the FFT
+    // and the previous displacement equals the current one.
+    const frame = Transform.frame;
+    const continuous = this.updatedFrame === frame - 1;
+    const sameFrame = this.updatedFrame === frame;
+    this.updatedFrame = frame;
+    if (continuous) this.copyToPrevious(encoder);
     const pass = encoder.beginComputePass({
       label: 'ocean fft',
       timestampWrites: timestamps as unknown as GPUComputePassTimestampWrites,
@@ -316,11 +344,25 @@ export class OceanFFT {
       else
         this.dispatch(pass, mip, FFT_SIZE / 32, FFT_SIZE / 32, CASCADE_COUNT);
     pass.end();
+    if (!continuous && !sameFrame) this.copyToPrevious(encoder);
     device.queue.submit([encoder.finish()]);
+  }
+
+  /** Copies every layer and mip of `displacement` to `previousDisplacement`. */
+  private copyToPrevious(encoder: GPUCommandEncoder): void {
+    for (let mip = 0; mip < MIP_LEVELS; mip++) {
+      const size = Math.max(1, FFT_SIZE >> mip);
+      encoder.copyTextureToTexture(
+        { texture: this.displacement, mipLevel: mip },
+        { texture: this.previousDisplacement, mipLevel: mip },
+        [size, size, CASCADE_COUNT]
+      );
+    }
   }
 
   dispose(): void {
     this.displacement.destroy();
+    this.previousDisplacement.destroy();
     this.slopes.destroy();
     this.params.destroy();
     for (const buffer of this.buffers) buffer.destroy();

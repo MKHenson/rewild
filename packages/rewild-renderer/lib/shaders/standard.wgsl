@@ -35,6 +35,7 @@ const HAS_FOLIAGE_NORMAL_MAP: bool = ${ HAS_FOLIAGE_NORMAL_MAP };
 #include "./shader-lib/parallax.frag.wgsl"
 #include "./shader-lib/ibl.wgsl"
 #include "./shader-lib/scene-output.wgsl"
+#include "./shader-lib/motion.wgsl"
 #include "./shader-lib/water-light.wgsl"
 #include "./shader-lib/rain-wet.wgsl"
 #include "./shader-lib/caustics.wgsl"
@@ -53,6 +54,7 @@ struct Uniforms {
   projMatrix : mat4x4f,
   modelViewMatrix : mat4x4<f32>,
   selected: f32,
+  previousModelViewMatrix: mat4x4f,
 }
 
 struct VertexInput {
@@ -90,6 +92,8 @@ struct VertexOutput {
   @location(2) viewPosition : vec3f,
   @location(3) color : vec4f,
   @location(4) tangent : vec4f,
+  @location(5) motionClip : vec4f,
+  @location(6) motionPreviousClip : vec4f,
 }
 
 // What the entry points without a TANGENT attribute pass along. Never read:
@@ -100,6 +104,7 @@ struct VertexOutput {
 const NO_TANGENT = vec4f(1.0, 0.0, 0.0, 0.0);
 
 @group(0) @binding(0) var<uniform> uniforms : Uniforms;
+@group(0) @binding(1) var<uniform> frameMotion : FrameMotion;
 @group(1) @binding(0) var mySampler: sampler;
 @group(1) @binding(1) var baseColorMap: texture_2d<f32>;
 @group(1) @binding(2) var normalMap: texture_2d<f32>;
@@ -145,7 +150,10 @@ fn transformVertex(position: vec3f, uv: vec2f, normal: vec3f, color: vec4f, tang
   var output : VertexOutput;
   var mvPosition = vec4<f32>(position, 1.0);
   mvPosition = uniforms.modelViewMatrix * mvPosition;
-  output.Position = uniforms.projMatrix * mvPosition;
+  let clip = uniforms.projMatrix * mvPosition;
+  output.Position = motionJitter(clip);
+  output.motionClip = clip;
+  output.motionPreviousClip = motionPreviousClip((uniforms.previousModelViewMatrix * vec4f(position, 1.0)).xyz);
   output.viewPosition = mvPosition.xyz;
   output.fragUV = uv;
   output.normal = uniforms.normalMatrix * normal;
@@ -192,8 +200,11 @@ fn fs(
   @location(2) viewPosition: vec3f,
   @location(3) vertexColor: vec4f,
   @location(4) tangent: vec4f,
+  @location(5) motionClip: vec4f,
+  @location(6) motionPreviousClip: vec4f,
   @builtin(front_facing) isFrontFacing: bool
 ) -> SceneFragment {
+  sceneMotion = motionVector(motionClip, motionPreviousClip);
 
   // Shadow factors first: these are statement fragments, so they have to be
   // spliced into an entry point rather than called, and shadeStandardSurface
@@ -217,5 +228,7 @@ fn fs(
     outColor = vec4f(mix(outColor.rgb, cascadeDebugTint, 0.5), outColor.a);
   }
 
+  // Stored only by see-through pipelines (StandardPass, writesReactive).
+  sceneReactive = outColor.a;
   return sceneFragment(applySelectionTint(outColor, 0.35f));
 }

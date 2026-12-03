@@ -19,6 +19,7 @@ const HAS_FOLIAGE_NORMAL_MAP: bool = ${ HAS_FOLIAGE_NORMAL_MAP };
 #include "./shader-lib/parallax.frag.wgsl"
 #include "./shader-lib/ibl.wgsl"
 #include "./shader-lib/scene-output.wgsl"
+#include "./shader-lib/motion.wgsl"
 #include "./shader-lib/water-light.wgsl"
 #include "./shader-lib/rain-wet.wgsl"
 #include "./shader-lib/caustics.wgsl"
@@ -40,6 +41,16 @@ struct Uniforms {
   // x = joints per pose. y = 1 while a see-through skin draws for the
   // refraction capture, from above the water.
   params : vec4f,
+}
+
+// An instance's pose last frame, for motion vectors.
+struct PreviousSkin {
+  // Last frame's model-view, in the current view space.
+  modelView : mat4x4f,
+  // The pose slot in previousJointMatrices.
+  slot : u32,
+  // 0 when the previous pose is unknown. The current pose stands in then.
+  valid : u32,
 }
 
 struct VertexInput {
@@ -90,6 +101,8 @@ struct VertexOutput {
   @location(3) color : vec4f,
   @location(4) tangent : vec4f,
   @location(5) @interpolate(flat) faces : u32,
+  @location(6) motionClip : vec4f,
+  @location(7) motionPreviousClip : vec4f,
 }
 
 const NO_TANGENT = vec4f(1.0, 0.0, 0.0, 0.0);
@@ -129,6 +142,24 @@ fn fogInWater(color: vec4f, viewPosition: vec3f) -> vec4f {
 @group(1) @binding(1) var<storage, read> instances : array<SkinnedInstance>;
 @group(1) @binding(2) var<storage, read> jointMatrices : array<mat4x4f>;
 @group(1) @binding(3) var<uniform> underWater : UnderWater;
+@group(1) @binding(4) var<storage, read> previousInstances : array<PreviousSkin>;
+// The joint matrices as they were at the end of the previous frame.
+@group(1) @binding(5) var<storage, read> previousJointMatrices : array<mat4x4f>;
+@group(1) @binding(6) var<uniform> frameMotion : FrameMotion;
+
+// skinMatrix() over last frame's joint matrices.
+fn previousSkinMatrix(
+  slot: u32,
+  jointCount: u32,
+  joints: vec4u,
+  weights: vec4f
+) -> mat4x4f {
+  let base = slot * jointCount;
+  return previousJointMatrices[base + joints.x] * weights.x +
+    previousJointMatrices[base + joints.y] * weights.y +
+    previousJointMatrices[base + joints.z] * weights.z +
+    previousJointMatrices[base + joints.w] * weights.w;
+}
 
 @group(2) @binding(0) var<storage, read> lighting : LightingUniforms;
 
@@ -168,7 +199,18 @@ fn transformVertex(
   let modelView3 = mat3x3f(modelView[0].xyz, modelView[1].xyz, modelView[2].xyz);
 
   let mvPosition = modelView * vec4f(position, 1.0);
-  output.Position = uniforms.projMatrix * mvPosition;
+  let clip = uniforms.projMatrix * mvPosition;
+  output.Position = motionJitter(clip);
+  output.motionClip = clip;
+
+  // A previous pose that is unknown reports camera motion only.
+  let previous = previousInstances[instanceIndex];
+  var previousView = mvPosition.xyz;
+  if (previous.valid != 0u) {
+    let previousSkin = previousSkinMatrix(previous.slot, u32(uniforms.params.x), joints, weights);
+    previousView = (previous.modelView * previousSkin * vec4f(position, 1.0)).xyz;
+  }
+  output.motionPreviousClip = motionPreviousClip(previousView);
   output.viewPosition = mvPosition.xyz;
   output.fragUV = uv;
   output.normal = modelView3 * normal;
@@ -218,8 +260,11 @@ fn fs(
   @location(3) vertexColor: vec4f,
   @location(4) tangent: vec4f,
   @location(5) @interpolate(flat) faces: u32,
+  @location(6) motionClip: vec4f,
+  @location(7) motionPreviousClip: vec4f,
   @builtin(front_facing) isFrontFacing: bool
 ) -> SceneFragment {
+  sceneMotion = motionVector(motionClip, motionPreviousClip);
 
   if (SEE_THROUGH && ((faces == FACES_BACK && isFrontFacing) || (faces == FACES_FRONT && !isFrontFacing))) {
     discard;

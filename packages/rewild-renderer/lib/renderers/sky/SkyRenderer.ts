@@ -686,8 +686,8 @@ export class SkyRenderer {
     const sunPosition = this.sunPosition;
     const sunDir = sunPosition.length() || 1;
 
-    // Update temporal state: teleport detection + store prev view-proj for next frame's reprojection
-    this.cloudsPass.updateTemporalState(camera, this.viewProjMatrix);
+    // The clouds take their previous frame and any cut from FrameMotion.
+    this.cloudsPass.updateTemporalState(renderer.frameMotion);
 
     this.cloudsPass.render(commandEncoder, this.gpuTimer.writes('sky-clouds'));
     this.atmospherePass.render(
@@ -771,7 +771,8 @@ export class SkyRenderer {
         precipitation,
         sunUpDot: this.upDot,
         light: rainLight(this.cloudiness, this.lightningFlashIntensity),
-        pixelAngle: this.pixelAngle,
+        // Rain draws after the temporal upscale, so a pixel is a post pixel.
+        pixelAngle: (this.pixelAngle * renderer.sceneHeight) / renderer.postHeight,
       };
       this.rainPass.simulate(renderer, rainParams, renderer.delta);
       this.pendingRainParams = rainParams;

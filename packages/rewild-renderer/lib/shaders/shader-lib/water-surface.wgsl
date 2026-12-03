@@ -173,10 +173,12 @@ struct SurfaceMove {
   lift : f32,
 }
 
-// How the waves move the surface at `rest`, over water `depth` deep with
-// palette `weights`, on a grid `spacing` metres apart: each cascade sampled at
-// the mip the grid can hold, plus the shore waves and the swash.
-fn surfaceDisplacement(rest: vec2f, depth: f32, weights: vec4f, spacing: f32) -> SurfaceMove {
+// How the shore waves and the FFT ocean in `displacementMap` move the
+// surface at `rest`, over water `depth` deep with palette `weights`, on a grid
+// `spacing` metres apart: each cascade sampled at the mip the grid can hold.
+// The swash is not in it. A host gives the ocean's previous displacement and
+// sets shorePrevious to get the waves as the previous frame drew them.
+fn waveDisplacement(displacementMap: texture_2d_array<f32>, rest: vec2f, depth: f32, weights: vec4f, spacing: f32) -> vec3f {
   let shore = shoreWave(rest, depth, spacing);
   let scales = cascadeScales(weights, depth, shore.variance);
 
@@ -189,11 +191,19 @@ fn surfaceDisplacement(rest: vec2f, depth: f32, weights: vec4f, spacing: f32) ->
       }
       let texel = waves.cascade[c].x / FFT_N;
       let level = max(log2(spacing / texel) + VERTEX_MIP_BIAS, 0.0);
-      let s = textureSampleLevel(oceanDisplacement, oceanSampler, cascadeUV(c, rest), c, level);
+      let s = textureSampleLevel(displacementMap, oceanSampler, cascadeUV(c, rest), c, level);
       displacement += s.xyz * w;
     }
     displacement.y = floorTrough(displacement.y, depth);
   }
+  return displacement;
+}
+
+// How the waves move the surface at `rest`, over water `depth` deep with
+// palette `weights`, on a grid `spacing` metres apart: waveDisplacement, plus
+// the swash.
+fn surfaceDisplacement(rest: vec2f, depth: f32, weights: vec4f, spacing: f32) -> SurfaceMove {
+  let displacement = waveDisplacement(oceanDisplacement, rest, depth, weights, spacing);
   let swash = sampleSwash(rest, weights);
 
   var out: SurfaceMove;

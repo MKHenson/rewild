@@ -2,9 +2,9 @@ import { Renderer } from '..';
 import shader from '../shaders/frame-compositing/upscale.wgsl';
 
 /**
- * The tone-mapped frame at the scene size, and the pass that scales it to the
- * canvas. Used only while the scene size differs from the canvas size: the
- * tone map, rain, lightning and overlays draw into `view` with the scene
+ * The tone-mapped frame at the post size, and the pass that scales it to the
+ * canvas. Used only while the post size differs from the canvas size: the
+ * tone map, rain, lightning and overlays draw into `view` with the post
  * depth, then `render` fills the canvas for the UI to draw over.
  */
 export class FrameUpscalePass {
@@ -13,9 +13,9 @@ export class FrameUpscalePass {
   private pipeline: GPURenderPipeline | null = null;
   private bindGroup: GPUBindGroup | null = null;
 
-  /** Sizes the frame texture to the scene, or frees it when `needed` is false. */
+  /** Sizes the frame texture to the post size, or frees it when `needed` is false. */
   prepare(renderer: Renderer, needed: boolean): void {
-    const { sceneWidth, sceneHeight } = renderer;
+    const { postWidth, postHeight } = renderer;
     if (!needed) {
       this.release();
       return;
@@ -23,8 +23,8 @@ export class FrameUpscalePass {
     const texture = this.texture;
     if (
       texture &&
-      texture.width === sceneWidth &&
-      texture.height === sceneHeight
+      texture.width === postWidth &&
+      texture.height === postHeight
     )
       return;
 
@@ -32,7 +32,7 @@ export class FrameUpscalePass {
     const { device, presentationFormat } = renderer;
     this.texture = device.createTexture({
       label: 'frame-ldr',
-      size: [sceneWidth, sceneHeight],
+      size: [postWidth, postHeight],
       format: presentationFormat,
       usage:
         GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,

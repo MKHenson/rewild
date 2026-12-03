@@ -136,9 +136,9 @@ export class PortalLens implements IFrameEffect {
       });
 
     const resized = this.frame.prepare(device, scene);
-    if (!resized && this.boundDepth === renderer.depthTexture) return;
+    if (!resized && this.boundDepth === renderer.postDepthTexture) return;
 
-    this.boundDepth = renderer.depthTexture;
+    this.boundDepth = renderer.postDepthTexture;
     this.group = device.createBindGroup({
       label: 'portal lens',
       layout: this.pipeline.getBindGroupLayout(0),
@@ -149,7 +149,7 @@ export class PortalLens implements IFrameEffect {
           binding: 2,
           resource: renderer.samplerManager.get('linear-clamped'),
         },
-        { binding: 3, resource: renderer.depthTexture.createView() },
+        { binding: 3, resource: renderer.postDepthTexture.createView() },
       ],
     });
   }

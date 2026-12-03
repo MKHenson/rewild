@@ -130,9 +130,9 @@ export class PortalSparks implements IFrameEffect {
       vertexCount * VERTEX_FLOATS
     );
 
-    if (this.depthTexture !== renderer.depthTexture) {
-      this.depthTexture = renderer.depthTexture;
-      this.depthAttachment.view = renderer.depthTexture.createView();
+    if (this.depthTexture !== renderer.postDepthTexture) {
+      this.depthTexture = renderer.postDepthTexture;
+      this.depthAttachment.view = renderer.postDepthTexture.createView();
     }
     this.colorAttachment.view = sceneView;
 

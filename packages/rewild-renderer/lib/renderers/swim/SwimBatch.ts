@@ -11,8 +11,15 @@ import { SwimBody, SwimModel } from './SwimModel';
 
 /** Floats per member: posScale, rotation, wave. Matches SwimInstance. */
 export const SWIM_STRIDE = 12;
-/** projMatrix + modelViewMatrix + nodeMatrix + body + shape. */
-const UNIFORM_FLOATS = 16 * 3 + 8;
+/** projMatrix + modelViewMatrix + nodeMatrix + body + shape + previousModelViewMatrix. */
+const UNIFORM_FLOATS = 16 * 4 + 8;
+/** Offset of previousModelViewMatrix in the uniforms. */
+const PREVIOUS_MODEL_VIEW_OFFSET = 56;
+/**
+ * A member that moves further than this many body radii, times its scale, in
+ * one frame is a different fish at that index. Swap-removal reorders members.
+ */
+const MAX_MEMBER_STEP_RADII = 2;
 
 const _inverse = new Matrix4();
 const _ray = new Ray();
@@ -54,6 +61,14 @@ export class SwimBatch {
   private version = 0;
   private uploaded = -1;
 
+  /** Last frame's members, for motion vectors. See previousInstanceBuffer(). */
+  private previousBuffer: GPUBuffer | null = null;
+  private readonly previous: Float32Array<ArrayBuffer>;
+  /** The members as drawn in `drawnFrame`. */
+  private readonly drawn: Float32Array<ArrayBuffer>;
+  private drawnCount = 0;
+  private drawnFrame = -1;
+
   constructor(
     private readonly renderer: Renderer,
     readonly modelId: string,
@@ -64,6 +79,8 @@ export class SwimBatch {
     this.shape = shape;
     this.capacity = capacity;
     this.data = new Float32Array(Math.max(1, capacity) * SWIM_STRIDE);
+    this.previous = new Float32Array(this.data.length);
+    this.drawn = new Float32Array(this.data.length);
     for (const primitive of this.model.primitives) {
       const mesh = new SwimBatchMesh(
         this,
@@ -169,12 +186,53 @@ export class SwimBatch {
     return this.buffer;
   }
 
+  /**
+   * Last frame's members, for motion vectors, in the layout of the member
+   * buffer. Built and uploaded once per frame, at the first draw. A member that
+   * was not drawn last frame, or that is a different fish at its index, gets
+   * its current place and wave.
+   */
+  previousInstanceBuffer(renderer: Renderer): GPUBuffer {
+    const { device } = renderer;
+    this.previousBuffer ??= device.createBuffer({
+      label: 'swim previous instances',
+      size: this.data.byteLength,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    const frame = Transform.frame;
+    if (this.drawnFrame === frame) return this.previousBuffer;
+
+    const count = this.count;
+    writePreviousMembers(
+      this.data,
+      count,
+      this.drawn,
+      this.drawnFrame === frame - 1 ? this.drawnCount : 0,
+      MAX_MEMBER_STEP_RADII * this.model.body.radius,
+      this.previous
+    );
+    this.drawn.set(this.data.subarray(0, count * SWIM_STRIDE));
+    this.drawnCount = count;
+    this.drawnFrame = frame;
+    if (count > 0)
+      device.queue.writeBuffer(
+        this.previousBuffer,
+        0,
+        this.previous,
+        0,
+        count * SWIM_STRIDE
+      );
+    return this.previousBuffer;
+  }
+
   dispose(): void {
     this.transform.parent?.removeChild(this.transform);
     for (const mesh of this.meshes) mesh.dispose();
     this.meshes.length = 0;
     this.buffer?.destroy();
     this.buffer = null;
+    this.previousBuffer?.destroy();
+    this.previousBuffer = null;
     this.count = 0;
     this.renderer.swimModels.release(this.modelId);
   }
@@ -191,6 +249,7 @@ export class SwimBatchMesh implements IVisualComponent {
   private bindGroup: GPUBindGroup | null = null;
   private bindGroupPipeline: GPURenderPipeline | null = null;
   private bindGroupBuffer: GPUBuffer | null = null;
+  private bindGroupPrevious: GPUBuffer | null = null;
   private readonly uniforms = new Float32Array(UNIFORM_FLOATS);
 
   constructor(
@@ -232,10 +291,12 @@ export class SwimBatchMesh implements IVisualComponent {
 
   prepare(renderer: Renderer, pass: SwimInstancedPass): GPUBindGroup | null {
     const instances = this.batch.instanceBuffer(renderer);
+    const previous = this.batch.previousInstanceBuffer(renderer);
     if (
       this.bindGroup &&
       this.bindGroupPipeline === pass.pipeline &&
-      this.bindGroupBuffer === instances
+      this.bindGroupBuffer === instances &&
+      this.bindGroupPrevious === previous
     )
       return this.bindGroup;
 
@@ -247,12 +308,15 @@ export class SwimBatchMesh implements IVisualComponent {
     });
     this.bindGroupPipeline = pass.pipeline;
     this.bindGroupBuffer = instances;
+    this.bindGroupPrevious = previous;
     this.bindGroup = device.createBindGroup({
       layout: pass.instanceBindGroupLayout(),
       label: 'swim batch instances',
       entries: [
         { binding: 0, resource: { buffer: this.uniformBuffer } },
         { binding: 1, resource: { buffer: instances } },
+        { binding: 2, resource: { buffer: previous } },
+        { binding: 3, resource: { buffer: renderer.frameMotion.buffer! } },
       ],
     });
     return this.bindGroup;
@@ -261,12 +325,14 @@ export class SwimBatchMesh implements IVisualComponent {
   writeFrameUniforms(
     renderer: Renderer,
     projection: Float32Array,
-    modelView: Float32Array
+    modelView: Float32Array,
+    previousModelView: Float32Array
   ): void {
     if (!this.uniformBuffer) return;
     const uniforms = this.uniforms;
     uniforms.set(projection, 0);
     uniforms.set(modelView, 16);
+    uniforms.set(previousModelView, PREVIOUS_MODEL_VIEW_OFFSET);
     renderer.device.queue.writeBuffer(this.uniformBuffer, 0, uniforms);
   }
 
@@ -276,6 +342,36 @@ export class SwimBatchMesh implements IVisualComponent {
     this.bindGroup = null;
     this.bindGroupPipeline = null;
     this.bindGroupBuffer = null;
+    this.bindGroupPrevious = null;
+  }
+}
+
+/**
+ * Writes the previous member of each of the `count` members of `current` into
+ * `out`. Member `i` takes its entry in `drawn` (the `drawnCount` members drawn
+ * last frame) when that entry is within `maxStep` times its scale of the
+ * current place. Otherwise it takes its current entry, so it reports no motion
+ * of its own.
+ */
+export function writePreviousMembers(
+  current: Float32Array,
+  count: number,
+  drawn: Float32Array,
+  drawnCount: number,
+  maxStep: number,
+  out: Float32Array
+): void {
+  for (let i = 0; i < count; i++) {
+    const o = i * SWIM_STRIDE;
+    let source = current;
+    if (i < drawnCount) {
+      const dx = current[o] - drawn[o];
+      const dy = current[o + 1] - drawn[o + 1];
+      const dz = current[o + 2] - drawn[o + 2];
+      const reach = maxStep * Math.max(current[o + 3], drawn[o + 3]);
+      if (dx * dx + dy * dy + dz * dz <= reach * reach) source = drawn;
+    }
+    for (let k = 0; k < SWIM_STRIDE; k++) out[o + k] = source[o + k];
   }
 }
 

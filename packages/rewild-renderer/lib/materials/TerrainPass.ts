@@ -79,7 +79,7 @@ export class TerrainPass implements IMaterialPass {
       this.environmentUniforms,
     ]);
     this.perMeshTracker = new PerMeshTracker(this, () => [
-      new ProjModelView(0),
+      new ProjModelView(0, true),
     ]);
   }
 

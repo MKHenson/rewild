@@ -392,6 +392,7 @@ export class ScatterChunkLayer implements IScatterInstanceGroup {
       entries: [
         { binding: 0, resource: { buffer: this.uniformBuffer } },
         { binding: 1, resource: { buffer: instanceBuffer } },
+        { binding: 2, resource: { buffer: renderer.frameMotion.buffer! } },
       ],
     });
 
@@ -431,6 +432,19 @@ export class ScatterChunkLayer implements IScatterInstanceGroup {
       60
     );
     uniforms[68] = this.layer.waterCeiling ?? 0;
+
+    // The same inputs as the previous frame drew with, for motion vectors.
+    uniforms.set(this.transform.previousModelViewMatrix.elements, 72);
+    uniforms.set(wind.previousVec, 88);
+    writeScatterWindParams(
+      this.layer.wind,
+      world[12],
+      world[14],
+      wind.previousGustDrift,
+      wind.previousSwellClock,
+      uniforms,
+      92
+    );
 
     renderer.device.queue.writeBuffer(this.uniformBuffer, 0, uniforms);
   }

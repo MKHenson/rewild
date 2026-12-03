@@ -191,9 +191,9 @@ export class LightningBoltPass {
     );
 
     // Refresh depth view only when the texture object itself changes
-    if (this.cachedDepthTexture !== renderer.depthTexture) {
-      this.cachedDepthTexture = renderer.depthTexture;
-      this.cachedDepthView = renderer.depthTexture.createView();
+    if (this.cachedDepthTexture !== renderer.postDepthTexture) {
+      this.cachedDepthTexture = renderer.postDepthTexture;
+      this.cachedDepthView = renderer.postDepthTexture.createView();
     }
 
     // Update pre-allocated descriptor in place — no object allocation each frame

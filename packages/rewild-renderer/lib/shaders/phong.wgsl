@@ -5,6 +5,7 @@ const HAS_FOLIAGE_SHADING: bool = false;
 
 #include "./shader-lib/total-lighting.wgsl"
 #include "./shader-lib/scene-output.wgsl"
+#include "./shader-lib/motion.wgsl"
 #include "./shader-lib/tbn.frag.wgsl"
 #include "./shader-lib/selection-tint.wgsl"
 #include "./shader-lib/cloud-shadow.wgsl"
@@ -17,6 +18,7 @@ struct Uniforms {
   projMatrix : mat4x4f,
   modelViewMatrix : mat4x4<f32>,
   selected: f32,
+  previousModelViewMatrix: mat4x4f,
 }
 
 struct PhongParams {
@@ -39,9 +41,12 @@ struct VertexOutput {
   @location(0) fragUV : vec2f,
   @location(1) normal : vec3f,
   @location(2) viewPosition : vec3f,
+  @location(3) motionClip : vec4f,
+  @location(4) motionPreviousClip : vec4f,
 }
 
 @group(0) @binding(0) var<uniform> uniforms : Uniforms;
+@group(0) @binding(1) var<uniform> frameMotion : FrameMotion;
 @group(1) @binding(0) var mySampler: sampler;
 @group(1) @binding(1) var diffuseMap: texture_2d<f32>;
 @group(1) @binding(2) var normalMap: texture_2d<f32>;
@@ -62,7 +67,10 @@ fn vs(input: VertexInput) -> VertexOutput {
   var output : VertexOutput;
   var mvPosition = vec4<f32>(input.position.xyz, 1.0);
   mvPosition = uniforms.modelViewMatrix * mvPosition;
-  output.Position = uniforms.projMatrix * mvPosition;
+  let clip = uniforms.projMatrix * mvPosition;
+  output.Position = motionJitter(clip);
+  output.motionClip = clip;
+  output.motionPreviousClip = motionPreviousClip((uniforms.previousModelViewMatrix * vec4f(input.position.xyz, 1.0)).xyz);
   output.viewPosition = mvPosition.xyz;
   output.fragUV = input.uv;
   output.normal = uniforms.normalMatrix * input.normal;
@@ -73,8 +81,11 @@ fn vs(input: VertexInput) -> VertexOutput {
 fn fs(
   @location(0) fragUV: vec2f,
   @location(1) normal: vec3f,
-  @location(2) viewPosition: vec3f
+  @location(2) viewPosition: vec3f,
+  @location(3) motionClip: vec4f,
+  @location(4) motionPreviousClip: vec4f
 ) -> SceneFragment {
+  sceneMotion = motionVector(motionClip, motionPreviousClip);
 
   let geometricNormal = normalize(normal);
   let normalSample = textureSample(normalMap, mySampler, fragUV).rgb * 2.0 - 1.0;

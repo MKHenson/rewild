@@ -3,6 +3,8 @@ import {
   QualityAspect,
   RENDER_QUALITIES,
   RENDER_SCALES,
+  Upscaler,
+  UPSCALERS,
 } from 'rewild-renderer/lib/utils/RenderQuality';
 
 /**
@@ -20,6 +22,16 @@ export const SCALE_OPTIONS = [...RENDER_SCALES].reverse().map((scale) => ({
   label: `${Math.round(scale * 100)}%`,
 }));
 
+const UPSCALER_LABELS: Record<Upscaler, string> = {
+  off: 'Off',
+  taau: 'Temporal (TAAU)',
+};
+
+export const UPSCALER_OPTIONS = UPSCALERS.map((upscaler) => ({
+  value: upscaler,
+  label: UPSCALER_LABELS[upscaler],
+}));
+
 export const THEME_OPTIONS: {
   value: 'light' | 'dark' | 'system';
   label: string;
@@ -33,10 +45,18 @@ export const RENDER_QUALITY_DESCRIPTION =
   'Sets every section below at once. Lower it if the game runs poorly, ' +
   'then raise anything back that you want to keep.';
 
+export const UPSCALING_TITLE = 'Upscaling';
+
+export const UPSCALER_DESCRIPTION =
+  'How the world gets from the render scale to the screen. Temporal builds ' +
+  'a sharper, steadier image from several frames, at a small cost. Off ' +
+  'stretches each frame as it is.';
+
 export const RENDER_SCALE_DESCRIPTION =
   'The resolution the world draws at, as a share of the window. Lower it if ' +
-  'the game runs poorly. Menus and the HUD always draw at full resolution, ' +
-  'and Render Quality does not change it.';
+  'the game runs poorly. With an upscaler on, a lower scale loses less ' +
+  'detail. Menus and the HUD always draw at full resolution, and Render ' +
+  'Quality does not change it.';
 
 export const APPLY_NOTE =
   'Applying rebuilds the affected shaders, so expect a brief pause on the next frame.';

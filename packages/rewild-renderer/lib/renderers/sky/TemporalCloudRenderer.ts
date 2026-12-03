@@ -1,6 +1,4 @@
 import { Renderer } from '../../Renderer';
-import { Camera } from '../../core/Camera';
-import { Matrix4 } from 'rewild-common';
 import commonShaderFns from '../../shaders/sky/skyCommon.wgsl';
 import constantsFns from '../../shaders/sky/skyConstants.wgsl';
 import fogFns from '../../shaders/sky/fog.wgsl';
@@ -12,6 +10,7 @@ import { composeShader } from '../../utils/shaderDefines';
 import { cloudShaderDefines } from './SkyQuality';
 import { CloudNoiseVolumes } from './CloudNoiseVolumes';
 import { AtmosphereLuts } from './AtmosphereLuts';
+import { FrameMotion } from '../motion/FrameMotion';
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Temporal uniform layout (matches TemporalUniforms struct in cloudsTemporal.wgsl):
@@ -56,13 +55,6 @@ const MOVEMENT_RAMP_DEG = 1.0;
 /** Assumed typical distance to the clouds being reprojected, used to convert
  *  camera translation into an equivalent angular (parallax) rate. */
 const CLOUD_PARALLAX_DISTANCE = 1500;
-
-/**
- * Camera jump thresholds that trigger history invalidation.
- * Position in world units, rotation in radians.
- */
-const TELEPORT_POSITION_THRESHOLD = 100;
-const TELEPORT_ROTATION_THRESHOLD = Math.PI / 8;
 
 /**
  * Length of the sub-pixel jitter sequence.
@@ -158,23 +150,8 @@ export class TemporalCloudRenderer {
   /** False until the first frame has been fully rendered. */
   private historyValid = false;
 
-  // Two-slot view-projection tracking.
-  // prevViewProjMatrix  = what is written to the shader (previous frame's VP).
-  // lastViewProjMatrix  = current frame's VP, promoted to prev at the START of
-  //                       the next updateTemporalState() call.
-  // This ensures the shader never accidentally gets the current-frame matrix.
+  /** The previous frame's view-projection, from FrameMotion. */
   private prevViewProjMatrix = new Float32Array(16);
-  private lastViewProjMatrix = new Float32Array(16);
-
-  // Camera state from the last frame (NaN = not yet initialised).
-  // Used for teleport detection.
-  private lastCameraX = NaN;
-  private lastCameraY = NaN;
-  private lastCameraZ = NaN;
-  private lastQuatX = NaN;
-  private lastQuatY = NaN;
-  private lastQuatZ = NaN;
-  private lastQuatW = NaN;
 
   /** Adaptive EMA weight for freshly-raymarched pixels, updated each frame. */
   private currentBlendFactor = BLEND_FACTOR_STILL;
@@ -352,82 +329,44 @@ export class TemporalCloudRenderer {
   // ────────────────────────────────────────────
 
   /**
-   * Update temporal state from the current camera.  Must be called once per
-   * frame, BEFORE render().
-   *
-   * Internally rotates the two-slot VP buffers so the shader always receives
-   * the PREVIOUS frame's matrix, never the current one.
-   *
-   * @param camera          - current camera (position / rotation for teleport detection)
-   * @param viewProjMatrix  - current frame's view-projection matrix
+   * Update temporal state for this frame from the renderer's FrameMotion,
+   * which owns the previous frame for every temporal pass. Must be called once
+   * per frame, after FrameMotion.update() and BEFORE render().
    */
-  updateTemporalState(camera: Camera, viewProjMatrix: Matrix4): void {
-    const pos = camera.transform.position;
-    const quat = camera.transform.quaternion;
+  updateTemporalState(motion: FrameMotion): void {
+    this.prevViewProjMatrix.set(motion.previousViewProjection.elements);
 
-    // ── Rotate slots: last frame's VP becomes this frame's "previous" ──
-    this.prevViewProjMatrix.set(this.lastViewProjMatrix);
-
-    // ── Teleport / discontinuity detection (skip on very first call) ──
-    if (!isNaN(this.lastCameraX)) {
-      const dx = pos.x - this.lastCameraX;
-      const dy = pos.y - this.lastCameraY;
-      const dz = pos.z - this.lastCameraZ;
-      const positionDelta = Math.sqrt(dx * dx + dy * dy + dz * dz);
-
-      // Quaternion dot product → cosine of half the rotation angle between frames.
-      // dot < cos(threshold/2) means the rotation exceeds the threshold.
-      const quatDot = Math.abs(
-        this.lastQuatX * quat.x +
-          this.lastQuatY * quat.y +
-          this.lastQuatZ * quat.z +
-          this.lastQuatW * quat.w
-      );
-      const rotationExceeded =
-        quatDot < Math.cos(TELEPORT_ROTATION_THRESHOLD / 2);
-
-      if (positionDelta > TELEPORT_POSITION_THRESHOLD || rotationExceeded) {
-        this.historyValid = false;
-      }
-
-      // Adaptive blend: increase toward BLEND_FACTOR_MOVING as rotation rate rises.
-      // quatDot = cos(θ/2) so 2·acos(quatDot) gives the full rotation angle in radians.
-      const rotAngleDeg =
-        (2.0 * Math.acos(Math.min(quatDot, 1.0)) * 180) / Math.PI;
-
-      // Translation causes real parallax on clouds (~1.5 km typical viewing
-      // distance) that the direction-based (infinite-distance) reprojection
-      // cannot represent, so stale history smears radially while the camera
-      // pans or zooms. Convert the per-frame translation into an equivalent
-      // angular rate so the blend also ramps up under fast translation —
-      // editor cameras translate hundreds of units per frame when zoomed out.
-      const translationDeg =
-        ((positionDelta / CLOUD_PARALLAX_DISTANCE) * 180) / Math.PI;
-
-      const movementFactor = Math.min(
-        (rotAngleDeg + translationDeg) / MOVEMENT_RAMP_DEG,
-        1.0
-      );
-      this.currentBlendFactor =
-        BLEND_FACTOR_STILL +
-        movementFactor * (BLEND_FACTOR_MOVING - BLEND_FACTOR_STILL);
-
-      // Same ramp: both depend on how many frames will average together, and
-      // movement is what shortens that window.
-      this.currentJitterScale =
-        JITTER_SCALE_STILL +
-        movementFactor * (JITTER_SCALE_MOVING - JITTER_SCALE_STILL);
+    // A teleport or cut leaves no history to reproject.
+    if (motion.cut) {
+      this.historyValid = false;
+      return;
     }
 
-    // ── Store current frame's data in the "last" slot for next frame ──
-    this.lastViewProjMatrix.set(viewProjMatrix.elements);
-    this.lastCameraX = pos.x;
-    this.lastCameraY = pos.y;
-    this.lastCameraZ = pos.z;
-    this.lastQuatX = quat.x;
-    this.lastQuatY = quat.y;
-    this.lastQuatZ = quat.z;
-    this.lastQuatW = quat.w;
+    // Adaptive blend: increase toward BLEND_FACTOR_MOVING as rotation rate rises.
+    const rotAngleDeg = (motion.cameraRotation * 180) / Math.PI;
+
+    // Translation causes real parallax on clouds (~1.5 km typical viewing
+    // distance) that the direction-based (infinite-distance) reprojection
+    // cannot represent, so stale history smears radially while the camera
+    // pans or zooms. Convert the per-frame translation into an equivalent
+    // angular rate so the blend also ramps up under fast translation —
+    // editor cameras translate hundreds of units per frame when zoomed out.
+    const translationDeg =
+      ((motion.cameraTranslation / CLOUD_PARALLAX_DISTANCE) * 180) / Math.PI;
+
+    const movementFactor = Math.min(
+      (rotAngleDeg + translationDeg) / MOVEMENT_RAMP_DEG,
+      1.0
+    );
+    this.currentBlendFactor =
+      BLEND_FACTOR_STILL +
+      movementFactor * (BLEND_FACTOR_MOVING - BLEND_FACTOR_STILL);
+
+    // Same ramp: both depend on how many frames will average together, and
+    // movement is what shortens that window.
+    this.currentJitterScale =
+      JITTER_SCALE_STILL +
+      movementFactor * (JITTER_SCALE_MOVING - JITTER_SCALE_STILL);
   }
 
   // ────────────────────────────────────────────

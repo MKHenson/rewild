@@ -157,10 +157,10 @@ export class HeatShimmer implements IFrameEffect {
       });
 
     const resized = this.frame.prepare(device, scene);
-    if (!resized && this.group && this.boundDepth === renderer.depthTexture)
+    if (!resized && this.group && this.boundDepth === renderer.postDepthTexture)
       return;
 
-    this.boundDepth = renderer.depthTexture;
+    this.boundDepth = renderer.postDepthTexture;
     this.group = device.createBindGroup({
       label: 'heat shimmer',
       layout: this.pipeline.getBindGroupLayout(0),
@@ -171,7 +171,7 @@ export class HeatShimmer implements IFrameEffect {
           binding: 2,
           resource: renderer.samplerManager.get('linear-clamped'),
         },
-        { binding: 3, resource: renderer.depthTexture.createView() },
+        { binding: 3, resource: renderer.postDepthTexture.createView() },
       ],
     });
   }

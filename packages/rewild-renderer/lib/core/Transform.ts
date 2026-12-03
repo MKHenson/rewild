@@ -55,12 +55,30 @@ export class Transform implements IQuatChangeListener, IEulerChangeListener {
   readonly quaternion: Quaternion;
   readonly scale: Vector3;
   readonly modelViewMatrix: Matrix4;
+  /**
+   * Where the object was last frame, in the current frame's view space: the
+   * current view matrix times the previous world matrix. The renderer sets it
+   * with modelViewMatrix. Scene shaders read it for motion vectors.
+   */
+  readonly previousModelViewMatrix: Matrix4;
   readonly normalMatrix: Matrix3;
   readonly layers: Layers;
   renderLayer: RenderLayer = RenderLayer.Scene;
   selected: boolean = false;
 
   readonly dataProperties: Int32Array;
+
+  /**
+   * The frame counter for previous-pose tracking. The renderer advances it
+   * once per frame, before the scene graph updates.
+   */
+  static frame = 0;
+
+  /** matrixWorld before its first update this frame. See previousWorld(). */
+  private readonly previousMatrixWorld = new Matrix4();
+  private previousFrame = -1;
+  private hasWorld = false;
+  private hasPreviousWorld = false;
 
   constructor() {
     this.dataProperties = new Int32Array(7);
@@ -74,6 +92,7 @@ export class Transform implements IQuatChangeListener, IEulerChangeListener {
     this.quaternion = new Quaternion();
     this.scale = new Vector3(1, 1, 1);
     this.modelViewMatrix = new Matrix4();
+    this.previousModelViewMatrix = new Matrix4();
     this.normalMatrix = new Matrix3();
 
     this.name = '';
@@ -360,6 +379,26 @@ export class Transform implements IQuatChangeListener, IEulerChangeListener {
     }
   }
 
+  /**
+   * The world matrix as it was last frame. It is matrixWorld itself when the
+   * world matrix did not change this frame, or when this frame is the first
+   * one with a world matrix.
+   */
+  previousWorld(): Matrix4 {
+    return this.previousFrame === Transform.frame && this.hasPreviousWorld
+      ? this.previousMatrixWorld
+      : this.matrixWorld;
+  }
+
+  /** Keeps matrixWorld before the first change to it in a frame. */
+  private recordPreviousWorld(): void {
+    if (this.previousFrame === Transform.frame) return;
+    this.previousFrame = Transform.frame;
+    this.hasPreviousWorld = this.hasWorld;
+    this.hasWorld = true;
+    this.previousMatrixWorld.copy(this.matrixWorld);
+  }
+
   updateMatrix(): void {
     this.matrix.compose(this.position, this.quaternion, this.scale);
 
@@ -370,6 +409,7 @@ export class Transform implements IQuatChangeListener, IEulerChangeListener {
     if (this.matrixAutoUpdate) this.updateMatrix();
 
     if (this.matrixWorldNeedsUpdate || force) {
+      this.recordPreviousWorld();
       if (this.parent === null) {
         this.matrixWorld.copy(this.matrix);
       } else {
@@ -407,6 +447,7 @@ export class Transform implements IQuatChangeListener, IEulerChangeListener {
 
     if (this.matrixAutoUpdate) this.updateMatrix();
 
+    this.recordPreviousWorld();
     if (this.parent === null) {
       this.matrixWorld.copy(this.matrix);
     } else {

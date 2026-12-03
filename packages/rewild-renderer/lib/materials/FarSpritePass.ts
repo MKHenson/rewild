@@ -60,7 +60,7 @@ export class FarSpritePass implements IMaterialPass {
       new EnvironmentUniforms(environmentGroupIndex, true, true, true, true),
     ]);
     this.perMeshTracker = new PerMeshTracker(this, () => [
-      new ProjModelView(0),
+      new ProjModelView(0, true),
     ]);
   }
 
@@ -105,7 +105,8 @@ export class FarSpritePass implements IMaterialPass {
       fragment: {
         entryPoint: 'fs',
         module,
-        targets: renderer.sceneTargets({ format: sceneColorFormat }),
+        // No indirect to occlude, but the motion is written.
+        targets: renderer.sceneTargets({ format: sceneColorFormat }, false, true),
       },
       multisample: { count: renderer.sampleCount },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
