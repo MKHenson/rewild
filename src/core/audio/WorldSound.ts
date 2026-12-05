@@ -16,7 +16,8 @@ import { AloftSound } from './AloftSound';
 import { soundscapesDef, soundscapesLoaded } from './audio';
 import { OpenSeaSound, SeaWater } from './OpenSeaSound';
 import { RainSound } from './RainSound';
-import { Soundscape, SoundscapeWeather } from './Soundscape';
+import { Soundscape, SoundscapeWeather, landShare } from './Soundscape';
+import { createWaterQuerySample } from 'rewild-renderer/lib/renderers/water/WaterQuery';
 import { SurfSound, SurfWater } from './SurfSound';
 import { ThunderSound } from './ThunderSound';
 import { WindSound } from './WindSound';
@@ -90,6 +91,10 @@ export class WorldSound {
     state: 'Fair',
   };
   private _biomeWait = 0;
+  /** The water under the listener, read with the biomes. */
+  private readonly _listenerWater = createWaterQuerySample();
+  /** 0..1: the share of the land's sound that reaches the listener. */
+  private _land = 1;
   private _soundscape: Soundscape | null = null;
   private _soundscapeVersion = 0;
 
@@ -140,6 +145,9 @@ export class WorldSound {
         this._biomeWait = BIOME_PROBE_SECONDS;
         const listener = this._engine.listenerPosition;
         this._biomes.probe(renderer.terrainRenderer, listener.x, listener.z);
+        const water = this._listenerWater;
+        const read = this._water.sample(listener.x, listener.z, water);
+        this._land = read ? landShare(water.wet, water.shore) : 1;
       }
       this._updateSoundscape(renderer, seconds);
     }
@@ -196,6 +204,6 @@ export class WorldSound {
       : 0;
     w.shore = this._surf.shore;
     w.state = renderer.sky.atmosphere.state;
-    this._soundscape.update(w, this._biomes, seconds);
+    this._soundscape.update(w, this._biomes, seconds, this._land);
   }
 }

@@ -29,7 +29,7 @@ Shoal is too much for one drop. It ships in four stages. Each stage is playable 
 | **1. Place and swim** | 3D movement, shore distance, zone rules, the swim driver, school fish, simple schools, bed walking | Tuna, sardine, minnow, trout, guppy, crab, jellyfish |
 | **2. Life and death** | Health, damage and death. Fish die on land. Jellyfish and sharks hurt the player. Sharks hunt     | Shark                         |
 | **3. Spear and catch** | A basic inventory and a spear. Fish can be caught, sharks fought                                  | -                             |
-| **4. Orcas and the deep** | Pods, curiosity, surface actions, leaping, sleeping. Richer school shapes. A deep zone      | Orca, anglerfish              |
+| **4. Orcas and the deep** | Pods, curiosity, inspect, play, surface actions, fighting back. Richer school shapes. A deep zone | Orca, anglerfish              |
 
 Schools in Stage 1 only cruise and get out of the way. Bait balls, fountains and flashes wait for Stage 4, and may come out of tuning rather than new code.
 
@@ -49,7 +49,7 @@ These test assets shape the work. Mat makes them in Blender.
 | **Crab**      | Walks the bed, sea and lake               | Bed                           | Bones, clips         | 1     |
 | **Jellyfish** | Drifts and pulses. Stings on contact      | Ocean, any depth              | Small rig, a pulse clip | 1  |
 | **Shark**     | Large lone predator. Can attack the player | Reef and open water          | Bones, swim driver   | 2     |
-| **Orca**      | Top predator in a pod. Curious. Leaps, spy hops, tail slaps, sleeps | Open ocean, surface | Bones, swim driver, clips, look-at | 4 |
+| **Orca**      | Top predator in a pod. Curious and playful. Leaps, spy hops, tail slaps | Shelf to open ocean, surface | Bones, swim driver, clips, look-at | 4 |
 | **Anglerfish** | Slow deep fish with a glowing lure       | The deep                      | Bones, swim driver   | 4     |
 
 **Jellyfish.** A template with a preset needs a skinned model, so a jellyfish has a small rig of a few bones down the bell. Its `idle` clip is the pulse, which the clip driver plays with no new code. The tentacles are drawn in the texture's alpha. Its material is `BLEND`. A see-through skinned mesh writes depth and draws in a pass of its own: above the water, before the refraction capture, so the water refracts and absorbs it like the bed, drawn solid where its alpha passes a cutoff, since the capture holds one depth a pixel; under it, after the atmosphere composite, fogging itself. Either way the water's light reaches the jellyfish, not what lies behind it. If jellyfish blooms need hundreds, the bell pulse moves to the shader like the school fish.
@@ -89,9 +89,9 @@ These test assets shape the work. Mat makes them in Blender.
 | Shore distance   | Built in Rust in the terrain worker, with the water map. See Shore distance                                                                                                               |
 | Zones            | No zone map. Rules select on depth and shore distance with `{ from, to }` selectors. Shallows, shelf, open water and deep are names for common ranges                                     |
 | Sea biomes       | Under water has its own biomes, picked by temperature and zone. They own the bed surface, scatter and creatures under the water. See Sea biomes                            |
-| New habitats     | `bed` in Stage 1 for crabs. `surface` in Stage 4 for orcas                                                                                                                               |
+| New habitats     | `bed` in Stage 1 for crabs. Orcas keep the water habitat and come up to the surface from it. See Surface                                                                                 |
 | 3D movement      | Water creatures get pitch, limited per preset. Player distance in modes is 3D for water creatures                                                                                       |
-| Swim driver      | A `swim` driver next to `clips`. Clips stay optional, for actions such as a bite or a tail slap                                                                                          |
+| Swim driver      | A `swim` driver next to `clips`. Clips stay optional, for actions such as a bite                                                                                                         |
 | School fish      | Drawn with a shader wave and no skeleton. Spine and fin weights are painted in Blender as vertex colours                                                                                  |
 | Schools          | One object with members in flat arrays, not creatures. Own budget, apart from lone creatures. Starting number: 1,000 members                                                                |
 | Health           | One health model for creatures and the player. Damage has a source, so a creature knows who hurt it                                                                                      |
@@ -189,15 +189,19 @@ The creature's own habitat still decides where it may move.
 
 ### Water
 
-The water habitat gets `depth` and `shore` selectors. The swim band can be measured from the bed or from the surface, so a ray keeps near the bed and a jellyfish near the top.
+The water habitat gets `depth` and `shore` selectors. The swim band can be measured from the bed or from the surface, so a ray keeps near the bed and a jellyfish near the top. The surface it is measured from is the troughs of the sea, about half its significant wave height under the rest level, so a creature stays under the waves when the sea is rough. Where the water is too shallow for that, the troughs take only what room there is, and rough water never strands a creature.
 
 ### Bed
 
 For crabs. The creature walks the bed, tilts with its slope, and keeps under a depth of water, from a centimetre or two down to about 8 m. Dry ground strands it, unless the habitat's `land` lets it walk there too, on ground under a slope limit; the waterline's last 10 cm counts as land. Crabs walk on land and prefer the water: Wander's `prefer` makes that share of their points ones in the water, and their home in the shallows draws them back. Crabs use clips only. Foot planting is kept for big or complex animals. Lakes and sea both work.
 
-### Surface (Stage 4)
+### Surface
 
-For orcas resting, breathing and doing surface actions. The pivot sits at the water level. Near ones read wave height from the GPU probe (32 points, a few frames late). Far ones use the rest level.
+For orcas breathing and doing surface actions. Surface is not a habitat of its own: a water creature keeps its water habitat, and while it is up its movement holds its pivot a set depth under the surface in place of its swim band (`MovementSystem.surfaceDepth`). Within 80 m of the player it takes a GPU water probe (32 points, a few frames late) while it breathes or does a leap, spy hop or tail slap (`MovementSystem.wantWaves`), and once up it rides the swell closely, not at its climb speed. Further out it uses the rest level. Back down, it swims to its band at its climb speed; it falls only from above the water.
+
+**Breathing.** A preset's `breath` brings it up every so often, unless it is hunting, fleeing or stranded; one that starts to on the way up turns back down. Up, it blows its breaths, an orca one, then dives. A blow throws up a spout from the sea spray's pool, which keeps its last particles for blows, and plays `ocean-breath`.
+
+**Foam.** Within 60 m of the player, a swimmer churns foam (`SurfaceChurn`) where its nose, middle or tail is within its body radius (an eighth of its length) of the surface. Foam grows with the square of how fast each point moves, so a cruise along the top leaves a light lace and a breach a thick patch. The water shows it over the crest foam (see renderer.md, Surface foam).
 
 ### Out of the water
 
@@ -291,6 +295,7 @@ One health model serves creatures and the player.
 - **Reaction.** A hurt creature switches to its flee locomotion set or fights back, by preset. A shark that is speared may turn on the player.
 - **Death.** See Death.
 - **Despawn.** A body despawns after a time, or when the player is far away.
+- **Blood.** A preset's `bleed` gives a creature a cloud of blood from each wound a creature or the player deals. Below `bleed.below` of its health it keeps bleeding smaller clouds, and once dead of its wounds it bleeds on until its body is gone. Stranding draws no blood. The cloud is the `blood` particle effect in `src/core/effects/ParticleEffects.ts`.
 
 ### Death
 
@@ -298,7 +303,7 @@ No death clip. Death is procedural, so every creature gets it for free:
 
 - **Belly up.** The body rolls over across a second or two.
 - **Limp.** The swim driver's wave fades to nothing and the spine relaxes to a slight curl. School fish do the same in the shader.
-- **Drift.** The body sinks, floats to the surface or stays where it died, by preset, and sways a little with the water unless it rests on the bed. A jellyfish stays.
+- **Drift.** The body sinks, floats to the surface or stays where it died, by preset, and sways a little with the water unless it rests on the bed. A jellyfish stays. A floating body rides with its pivot `death.floatDepth` under the surface, so an orca lies low with its belly just showing, and near the player it rides the waves.
 - **On land.** A fish lies on its side, its pivot lifted off the ground by about half its thickness, so a small one is not lost in the terrain's displacement.
 - **Caught.** It can be picked up if the preset says it can be caught.
 
@@ -330,9 +335,15 @@ Creature damage lowers the player's health. At zero the player dies and the game
 A small food chain, not a full ecology.
 
 - **Threats.** Every creature can ask "what threats are near me?". The player and predators answer. Prey reacts to both the same way. The query is shared, so lions and gazelles in the land doc use it too.
-- **Hunt.** A new mode for predators. It picks a near school and makes runs at it from fresh spots around it. A run that reaches a member kills it.
+- **Hunt.** A new mode for predators. It picks a near school and makes runs at it from fresh spots around it. A run that reaches a member kills it. A flee or a group's travel aims at a point ahead and does not brake for it, so a creature that glides still reaches its speed.
 - **Sharks** hunt sardines and tuna, and may hunt the player.
+- **Prey out of reach.** A hunter picks and keeps prey only inside its habitat. A swimmer takes only prey no more than 1.5 m above the surface, so the player is safe on the shore or on a rock, and no more than 2 m under its band. A hunt's `dive` takes it that many metres under its band while it hunts: orcas dive 30 m after tuna that swim deeper than they cruise. Prey that leaves ends the hunt.
 - **Orcas** hunt tuna and sharks.
+- **Sharks** flee orcas once one is within about 15 m. Their evade sets `player: false`, so it flees predators only and the shark still hunts the player. A shark bursts away at 15 m/s and tires within about 8 s; orcas run at 13 m/s with far more stamina and chase out to 100 m, so a pod wears a shark down.
+- **Stamina.** A preset's `stamina` sets the speed it can keep up for ever (`easy`), how long it lasts flat out (`sprint`) and how long it takes to recover. Above `easy` it tires, the faster the quicker; as it tires its top speed falls to `easy`. Sharks sprint and tire; orcas last.
+- **Fleeing up or down.** A fleeing swimmer heads for the depth furthest from the threat, or with the evade's `surface` chance for the surface. Tuna flee up half the time, so a hunt can be seen from above.
+- **Group hunts.** A hunt's `pack` makes its group hunt together, as tuna and orcas do. No member starts a hunt alone until the group's mean fullness is under half. The group is then hungry until it is 85% full on average. While hungry, each member hunts any prey it finds, with no rest between hunts, and the group neither plays nor visits the player. The one that picks prey calls every member within `pack` metres, and they run from sides spread round the prey. A hunt stops once the group is fed. While it is on, the group's home follows the hunters, so a member that drops out rejoins them. One out of reach of the pack does not hunt until it is back with it. While the group is fed, a hungry member may snatch prey within 10 m with one run and come straight back. Hunters with no group hunt alone by their own hunger.
+- **Bodies are food.** A preset's `food` is how many bites its body makes, the kill's included; left out, 1. Each bite fills the hunter by that share of the meal its kind makes. The killer feeds on the body it killed, and any other hunter of that kind, its pack mates first, comes to feed on it too: it circles the body and bites as it passes. A hunter that is full leaves it. The last bite, or the despawn timer, takes the body away. Tuna make 2 bites and sharks 6.
 
 ---
 
@@ -404,22 +415,55 @@ The spear is an item with a model. The player carries spears in a stack, and a n
 
 **Damage and catch.** A thrust deals 35 and a throw 60, with the player as the source, so a hurt creature flees. A small fish a blow kills is kept: one a thrust kills goes in the inventory, and one a throw kills lands beside the spear. The body table gives the item: a trout, a crab, a sardine or a minnow. A large creature takes several blows, and its body stays to take.
 
-**Later.** A shark that fights back.
-
 **Files.** `src/core/routing/player`: `PlayerTools.ts` (arming, the thrust, the throw, the aim ring and the wobble), `HeldItem.ts` (the held item and its poses), `SpearAction.ts` (the spear's timing), `SpearHit.ts` (the stroke's hit test) and `ThrownSpears.ts` (spears in flight). `src/core/inventory/ItemModels.ts` builds the models to hold and throw.
 
 ---
 
 ## Orcas (Stage 4)
 
-- **Pod.** A group of 3 to 6, using a school with few members and a loose spacing.
-- **Curious.** A new mode: Inspect. They come close to a still player, circle and keep a distance.
-- **Looking.** Sinew's look-at turns the head toward the player, with small yaw and pitch limits, since an orca has little neck. The look-at bones are the front of the spine. Look-at runs after the chain layer, so the head turns from where the swimming body puts it.
-- **Breathing.** They rise to the surface, blow and dive.
-- **Leaping.** A short ballistic arc out of the water and back in, with a splash.
-- **Spy hop and tail slap.** Surface actions, played as clips over the swim driver.
-- **Sleeping.** They rest at the surface, slow and still, in a tight group. At night, or at random.
-- **Hunting.** They hunt tuna and sharks.
+- **Pod.** A creature group of 3 to 6 that travels together in the `roam` mode, as tuna do. Each orca is a bone creature, so it keeps look-at and clips. Each is drawn at its own size, and keeps a body length or so from the others. Roam's `follow` makes each follow a mate ahead of it, so a turn passes back through the pod. Roam's `maxSpeed` holds the pod to 4.5 m/s as it keeps together, so only a hunt's runs reach its 13 m/s sprint. While the home rests, roam's `rest` keeps the pod milling round it together, so no orca wanders off alone.
+- **Where.** Shelf, slope and open ocean, in water 4 m deep or more, so pods spawn and travel close to shore as well as far out. A new pod spawns at least 600 m from every other (the habitat's `groupSpacing`).
+- **Stroke.** The swim driver with a `vertical` chain, so the flukes beat up and down.
+- **Looking.** Sinew's look-at turns the head toward the player, with small yaw and pitch limits, since an orca has little neck. The look-at bone is the head. Look-at runs after the chain layer, so the head turns from where the swimming body puts it.
+- **Breathing.** They rise to the surface, blow and dive. The blow is code: a spout and a sound at the surface, no clip. See Surface.
+- **Hunting.** They hunt tuna and sharks. They hunt the player only when starving and very close, through a small appetite.
+
+### Surface actions
+
+Leaps, spy hops and tail slaps are code, not clips. Each takes over the orca's pitch, surface depth, speed and stroke for a few seconds, then hands them back.
+
+- **Leap.** A ballistic arc out of the water and back. It drops to about 5 m, speeds up, angles up and clears the surface by 2 to 3 m. In the air it holds its heading and pitches along the arc, past its swimming pitch limit. Breaching and re-entry churn foam through `SurfaceChurn`, and each throws a sea spray burst. A travelling orca leaps now and then at random. Some leaps breach near straight up: the nose stays up as it rises, and it tips over to fall back on its side.
+- **Spy hop.** It stops, stands nose up with its head out of the water and pumps its tail to hold itself there, bobbing and rocking with each beat. It plays its swim clip throughout, so its mouth stays shut and its fins in. It turns slowly to look round, then sinks back. It needs about 5 m of water, so near shore it does without.
+- **Tail slap.** At the surface it tips nose down, lifts its flukes and brings them down hard, with a spray burst and a slap. It slaps in play, and now and then while it keeps with its pod.
+
+An action takes the body through `MovementSystem.perform`, and the modes get it back when the action ends. It sets the swim driver's `strokeGain`, `bend` and `beat`. The orca's spine flops through all of them: behind its pivot, four points on springs (`ChainFlop`) each follow the one in front late, so a pitch, turn, roll or bend reaches the tail last and the tail swings on past it. The turns are the body's own, so a roll onto its side twists the tail after it. The preset's `swim.flop` sets how late each point follows (`delay`) and how far it swings past (`bounce`). The chain layer bends and twists the bones by them (`setChainFlop`). Its splashes go to `onSplash`, which throws the `splash` particle effect and a body splash sound. Files: `src/core/creatures/actions` (`Leap.ts`, `SpyHop.ts`, `TailSlap.ts`), `modes/Play.ts` and `modes/Inspect.ts`.
+
+### Curiosity
+
+Each orca has a curiosity, 0 to 1. It rises while the orca is calm and not hunting, over a couple of minutes, toward a level of its own picked as it spawns between 0.3 and 1, higher for a small one. A visit leaves a fifth of it, and it stays there for 4 to 7 minutes before it rises again. Fright takes it all. A pod visits as one: once the pod's average curiosity is 0.5 or more, the first orca to find a still player near brings every calm mate near along. Alone, an orca's own curiosity decides. It lives in the Inspect mode, `modes/Inspect.ts`.
+
+### Inspect
+
+A new mode. It outscores play and roam, and loses to hunt, evade and an alarm. A curious orca comes to a player within 40 m who has moved under 2 m/s for a second. A visit lasts 20 to 30 s, then it goes back to its pod. It ends early if the player goes past 60 m, or the orca takes fright or starts to hunt. Through a visit it mixes:
+
+- **Circling** at 10 to 15 m, turning back where its way round leaves its habitat.
+- **Hanging** a body length or two off, three-quarters on so its head turns to the player, drifting a little.
+- **Spy hopping** toward the player, when they are above the water.
+- **Opening its mouth**: half its hangs, it plays `bite` once, with no attack.
+
+Look-at turns its head to the player, with its limits raised to 0.5 rad of yaw and 0.35 of pitch. The rest of the pod keeps to its home.
+
+### Play
+
+A new mode. A calm, fed orca plays for 20 to 40 s, and pod mates near it join by chance. It keeps within 30 m of its home, and swims back before it plays on. It waits a few minutes before it plays again. Through play it mixes:
+
+- **Leaps**, one, or two or three in a row.
+- **Following** something near, on its tail or beside it: a pod mate, a player swimming at the surface, a jellyfish or a school, which it noses at and does not bite.
+- **Tail slaps**, one or a few in a row.
+
+### Hurt
+
+A preset's `retaliate` gives a hurt creature a chance to turn on what hurt it in place of fleeing. It hunts that one whatever its hunger. A pack hunter calls its group in, so a pod turns on the player together; a lone hunter's kind does not join, so spearing a shark sets only that shark on the player. Below a share of its health it always flees. Orcas and sharks turn on the player.
 
 ---
 
@@ -439,7 +483,7 @@ Once a group exists, it stays until it dies. It keeps moving while the player is
 - **Rules in sea biomes**, with depth and shore selectors. See Sea biomes.
 - **Schools.** A rule's `school` field gives a member count. School rules use the school budget.
 - **Records.** A group is a record: its rule, its home, and the members still alive. The population owns every record, not the chunk that planned it. A chunk plans its records from the seed the first time it comes within the sim radius, so the same seed gives the same starting groups and ids.
-- **Actors are a view.** A record's creatures or school spawn when its home comes within the habitat's spawn radius, and despawn past its despawn radius. The record stays. Under water the player sees tens of metres, so fish spawn at about 60 m and despawn at about 80 m. Orcas use the normal radius, since the player sees them from the shore.
+- **Actors are a view.** A record's creatures or school spawn when its home comes within the habitat's spawn radius, and despawn once its home and every one of its creatures are past its despawn radius. The record stays. Under water the player sees tens of metres, so fish spawn at about 60 m and despawn at about 80 m. Orcas spawn at 250 m and despawn at 300 m, since the player sees them from the shore.
 - **Homes keep moving.** A home rests and travels by turns (a rule's `settle` and `travel`), with no limit on how far it goes. When a member takes fright, its home moves clear of the threat, past where the members stop fleeing, then ends any rest and sets off away from it, so the group moves on and does not turn back past the threat. A home with no actors steps at the spawn check rate. Past the sim radius it is dormant and holds still.
 - **Death is final.** A member that dies leaves its record. A record with no members left is removed, and that group is gone.
 - **Slots refill.** Each group a chunk plans is a slot. When a slot's group dies, the slot waits a few minutes, then plans a new group in its chunk, out of the player's spawn radius. A group that travels away still holds its slot, so travel moves animals about without adding to them.
@@ -465,6 +509,7 @@ Each creature's ticket includes its placement.
 - A debug view of shore distance.
 - A debug view of sea biome weights.
 - Console commands for schools: list them, go to the nearest, show member count and state. They join `showCreatureSpawns()` and `goToCreature()`.
+- `watchCreatures(kind)` opens a panel on the nearest group of that kind: each member's mode, action, play, fullness, hunt, breath, health, speed, depth and distances, refreshed five times a second. A school kind shows the nearest school as a whole, as its members are too many for a row each. A member's curiosity shows as its share and level, its rest after a visit, or its visit's turn and time left. A pod also shows its average curiosity. `watchedAct('leap' | 'slap' | 'spyhop' | 'play' | 'inspect', index)` makes a watched member do it now; `inspect` makes it all curiosity.
 
 ---
 
@@ -483,6 +528,7 @@ Susurrus plays the sounds. Each stage lists the files to make when it is ready, 
 
 - **Surface splashes** (`fish-splash`). A fish whose pivot is within 0.3 m plus a quarter of its length of the surface and within 30 m of the player breaks it now and then, more often the faster it swims, and several times as it takes fright. A school tests one random member a step at a rate for all its members (`SurfaceSplash`).
 - **Bodies hitting the water** (`body-splash-small`, `body-splash-big` from 1.5 m long). A swimmer dropped into the water, or a body falling onto it, faster than 2.5 m/s. The gain grows with the speed.
+- **Blows** (`ocean-breath`), heard from the shore, and **calls**: a preset's `calls` plays its sound every so often, an orca's `orca-call` every 20 to 60 s. Both fade slowly with distance.
 - **Bites** (`creature-bite`) where a hunt's blow lands, and **stings** (`jelly-sting`), the player jolting in a splash at the jellyfish. The player's pain grunt plays on top.
 - **Flailing on land** is still to come.
 
@@ -625,8 +671,8 @@ Each TODO is one GitHub ticket in the Shoal milestone. The order follows the dep
 
 - [ ] **16. Orcas**
 
-  - Scope: the `surface` habitat, the up and down wave, pods, Inspect, look-at with small limits, breathing, leaping, spy hop, tail slap, sleep, hunting. Orca sounds.
-  - Expect: a pod swims along the coast, rises to breathe, leaps, comes to look at a still player, and sleeps at night.
+  - Scope: the `surface` habitat, the up and down wave, pods, look-at with small limits, breathing, hunting. Leaps, spy hops and tail slaps in code. Curiosity, Inspect and Play. Shallower water. `retaliate` for orcas and sharks. Orca sounds.
+  - Expect: a pod swims near shore and far out, rises to breathe and leaps now and then. One or two of it come to look at a still player, hang there and spy hop, then leave and come back later. A fed pod plays: leaping, chasing each other and slapping their tails. A speared orca may turn on the player with its pod.
 
 - [ ] **17. The deep and anglerfish**
 

@@ -211,6 +211,10 @@ export class WaterUniforms implements ISharedUniformBuffer {
         {
           binding: 12,
           resource: renderer.samplerManager.get('linear'),
+        },
+        {
+          binding: 15,
+          resource: renderer.terrainRenderer.surfaceFoam.texture.createView(),
         }
       );
     }

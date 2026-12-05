@@ -31,6 +31,18 @@ const IMPACT_RISE : f32 = 0.4;
 // Surf is thrown up whole and settles: it shrinks to SURF_END of its size by
 // the end of its life.
 const SURF_END : f32 = 0.35;
+// A blow is a column: a particle shoots up in BLOW_RISE seconds to a random
+// share of its height, at least BLOW_LOW of it. The column is BLOW_BASE of its
+// width across at the sea and BLOW_WIDE at the top, and goes on spreading by
+// BLOW_GROW as it hangs. Its puffs start BLOW_SMALL of full size and thin to
+// BLOW_THIN of their opacity as they grow.
+const BLOW_LOW : f32 = 0.25;
+const BLOW_RISE : f32 = 1.5;
+const BLOW_BASE : f32 = 0.08;
+const BLOW_WIDE : f32 = 0.9;
+const BLOW_GROW : f32 = 0.9;
+const BLOW_SMALL : f32 = 0.1;
+const BLOW_THIN : f32 = 0.25;
 
 @group(0) @binding(0) var<uniform> params : SprayParams;
 @group(0) @binding(1) var<storage, read> particles : array<SprayParticle>;
@@ -55,8 +67,8 @@ struct VertexOutput {
   @location(0) uv : vec2f,
   // From the camera to the puff, in world space.
   @location(1) relative : vec3f,
-  // x: 0..1 of its life. y: its random value. z: how hard its crest broke. w:
-  // its opacity.
+  // x: 0..1 of its life. y: its random value. z: how hard its crest broke,
+  // or -1 for a blow, which is seen past the spray's reach. w: its opacity.
   @location(2) life : vec4f,
 }
 
@@ -102,6 +114,34 @@ fn vs(@builtin(vertex_index) vertex : u32, @builtin(instance_index) instance : u
     look = params.surf;
   } else if (impact) {
     look = params.impact;
+  } else if (kind == SPRAY_BLOW) {
+    look = params.blow;
+  }
+
+  if (kind == SPRAY_BLOW) {
+    // Shoots up fast, then hangs, spreads out and drifts downwind.
+    let size = particle.motion.w;
+    let share = mix(BLOW_LOW, 1.0, random);
+    let up = 1.0 - pow(1.0 - min(age / BLOW_RISE, 1.0), 3.0);
+    let angle = fract(random * 13.7) * 2.0 * PI;
+    let width = mix(BLOW_BASE, BLOW_WIDE, up * share) + BLOW_GROW * sqrt(t);
+    let spread = 0.5 * look.x * size * width * sqrt(fract(random * 5.3));
+    let drift = params.wind.xy * (params.reach.w * params.wind.z * age);
+    let centre = vec3f(
+      particle.rise.x + cos(angle) * spread + drift.x,
+      particle.motion.z + look.y * size * share * up,
+      particle.rise.y + sin(angle) * spread + drift.y
+    );
+    let growth = mix(BLOW_SMALL, 1.0, sqrt(t));
+    let half = 0.5 * look.x * size * growth;
+    let relative = centre - params.camera.xyz
+      + (params.right.xyz * corner.x + params.up.xyz * corner.y) * half;
+    out.position = params.viewProj * vec4f(relative, 1.0);
+    let flip = select(1.0, -1.0, fract(random * 7.0) > 0.5);
+    out.uv = vec2f(corner.x * flip, -corner.y) * 0.5 + 0.5;
+    out.relative = relative;
+    out.life = vec4f(t, random, -1.0, look.w * mix(1.0, BLOW_THIN, sqrt(t)));
+    return out;
   }
 
   // An open-sea puff rides the crest it rose from; shore spray rises from the
@@ -182,7 +222,9 @@ fn fs(input : VertexOutput) -> @location(0) vec4f {
   let sceneDistance = select(1e9, length(behind.xyz / behind.w), depth < 1.0);
   alpha *= saturate((sceneDistance - distance) / SOFT_DEPTH);
   alpha *= smoothstep(1.0, NEAR_FADE, distance);
-  alpha *= 1.0 - smoothstep(params.reach.x * (1.0 - FAR_FADE), params.reach.x, distance);
+  if (input.life.z >= 0.0) {
+    alpha *= 1.0 - smoothstep(params.reach.x * (1.0 - FAR_FADE), params.reach.x, distance);
+  }
   if (alpha <= 0.002) {
     discard;
   }

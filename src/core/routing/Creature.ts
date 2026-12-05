@@ -7,6 +7,10 @@ import {
   resolveClimatePreset,
 } from 'rewild-renderer';
 import { StateMachine } from 'rewild-routing';
+import type { ParticleEffect } from 'rewild-renderer';
+import { Bleeding } from '../creatures/Bleeding';
+import { Breathing } from '../creatures/Breathing';
+import { Calls } from '../creatures/Calls';
 import { CreaturePreset } from '../creatures/CreaturePresets';
 import { FootPlant } from '../creatures/FootPlant';
 import { CreatureWorld, createHabitat } from '../creatures/Habitat';
@@ -14,15 +18,22 @@ import { HeadLook } from '../creatures/HeadLook';
 import { Damageable, DamageSource } from '../creatures/Health';
 import { Prey, gamePrey } from '../creatures/Prey';
 import { Sting } from '../creatures/Sting';
+import { SurfaceChurn } from '../creatures/SurfaceChurn';
 import { SurfaceSplash, splashRate } from '../creatures/SurfaceSplash';
 import { Threat, gameThreats } from '../creatures/Threats';
 import { IMovementMode, MovementSystem } from '../creatures/MovementSystem';
+import { Leap } from '../creatures/actions/Leap';
+import { SpyHop } from '../creatures/actions/SpyHop';
+import { TailSlap } from '../creatures/actions/TailSlap';
+import { Inspect } from '../creatures/modes/Inspect';
 import { Hunt } from '../creatures/modes/Hunt';
+import { Play } from '../creatures/modes/Play';
 import { Seek } from '../creatures/modes/Seek';
-import { Shoal } from '../creatures/modes/Shoal';
+import { Roam } from '../creatures/modes/Roam';
 import { Wander } from '../creatures/modes/Wander';
 import { SwimDriver } from '../creatures/SwimDriver';
 import { Vitals } from '../creatures/Vitals';
+import { PARTICLE_EFFECTS } from '../effects/ParticleEffects';
 import { SkinnedAsset } from './SkinnedAsset';
 import { StateMachineData } from './Types';
 
@@ -30,6 +41,10 @@ import { StateMachineData } from './Types';
 export const LONE_SPLASH_RATE = 0.05;
 /** Seconds between a lone fish's splashes, at least. */
 const LONE_SPLASH_GAP = 1.5;
+/** Metres long a body is whose splash at SPLASH_SPEED is the splash effect
+ *  at scale 1. */
+const SPLASH_LENGTH = 6;
+const SPLASH_SPEED = 8;
 
 /** The world as creatures read it in game. */
 export function createCreatureWorld(data: StateMachineData): CreatureWorld {
@@ -37,8 +52,12 @@ export function createCreatureWorld(data: StateMachineData): CreatureWorld {
   const player = data.player;
   return {
     sampleHeight: (x, z) => terrain.sampleHeight(x, z),
-    sampleWater: (x, z, out: WaterQuerySample) =>
-      terrain.waterQuery.sample(x, z, out),
+    sampleWater: (x, z, out: WaterQuerySample, probe?: number) =>
+      terrain.waterQuery.sample(x, z, out, probe),
+    troughDepth: (water: WaterQuerySample) =>
+      terrain.troughDepth(water.typeWeights),
+    acquireProbe: () => terrain.waterQuery.acquireProbe(),
+    releaseProbe: (probe) => terrain.waterQuery.releaseProbe(probe),
     waterTypeIndex: (name) =>
       getWaterTypeIndex(resolveClimatePreset(terrain.climatePreset), name),
     playerPosition: (out: Vector3) => {
@@ -46,10 +65,10 @@ export function createCreatureWorld(data: StateMachineData): CreatureWorld {
       out.copy(player.asset.transform.position);
       return true;
     },
-    nearestThreat: (x, y, z, reach, out, ignore, kind) =>
-      gameThreats.nearest(x, y, z, reach, out, ignore, kind),
-    nearestPrey: (x, y, z, appetite, reach, out, range) =>
-      gamePrey.nearest(x, y, z, appetite, reach, out, range),
+    nearestThreat: (x, y, z, reach, out, ignore, kind, predatorsOnly) =>
+      gameThreats.nearest(x, y, z, reach, out, ignore, kind, predatorsOnly),
+    nearestPrey: (x, y, z, appetite, reach, out, range, dive) =>
+      gamePrey.nearest(x, y, z, appetite, reach, out, range, dive),
   };
 }
 
@@ -68,18 +87,20 @@ export class Creature extends SkinnedAsset implements Damageable {
   swim: SwimDriver | null = null;
   vitals: Vitals | null = null;
   sting: Sting | null = null;
+  breathing: Breathing | null = null;
+  /** Bites left on its body for hunters to eat. */
+  food = 0;
+  calls: Calls | null = null;
+  bleeding: Bleeding | null = null;
+  private bloodEffect: ParticleEffect | null = null;
   /** When it breaks the surface, if it swims. */
   splash: SurfaceSplash | null = null;
+  /** Foam it churns where it breaks the surface; swimmers only. */
+  churn: SurfaceChurn | null = null;
   /** Its template's name, which predators hunt it by. */
   kind = '';
   /** It as the dealer of a blow. */
-  readonly source: DamageSource = {
-    kind: 'creature',
-    position: (out) => {
-      out.copy(this.transform.position);
-      return true;
-    },
-  };
+  readonly source: DamageSource;
   /** How others fear it, while alive in game, if its preset says they do. */
   readonly threat: Threat | null;
   /** It as something predators hunt. */
@@ -88,6 +109,7 @@ export class Creature extends SkinnedAsset implements Damageable {
   private readonly hasLookChain: boolean;
   private readonly hasLegs: boolean;
   private lastMode: string | null = null;
+  private game: StateMachineData | null = null;
 
   constructor(
     skinned: SkinnedInstance,
@@ -97,6 +119,8 @@ export class Creature extends SkinnedAsset implements Damageable {
     super(skinned, animation);
     this.preset = preset;
     const huntable = (): boolean => Creature.live.has(this) && !this.dead;
+    const edible = (): boolean =>
+      Creature.live.has(this) && (!this.dead || this.biteable > 0);
     const { position } = this.transform;
     const hunts = preset.movement.modes.hunt?.prey;
     this.threat = preset.fright
@@ -116,10 +140,10 @@ export class Creature extends SkinnedAsset implements Damageable {
         return self.kind;
       },
       get count() {
-        return huntable() ? 1 : 0;
+        return edible() ? 1 : 0;
       },
       position: (_i, out) => {
-        if (!huntable()) return false;
+        if (!edible()) return false;
         out.copy(position);
         return true;
       },
@@ -135,6 +159,16 @@ export class Creature extends SkinnedAsset implements Damageable {
       },
       hit: (_i, a, b, reach) => this.skinned.strokeHit(a, b, reach),
       take: () => this.takeBody(),
+      bites: () => this.biteable,
+      eat: () => this.eat(),
+    };
+    this.source = {
+      kind: 'creature',
+      position: (out) => {
+        out.copy(position);
+        return true;
+      },
+      prey: this.prey,
     };
 
     const chain = animation.bones?.lookAt;
@@ -160,6 +194,7 @@ export class Creature extends SkinnedAsset implements Damageable {
     const sm = this.stateMachine as StateMachine<StateMachineData> | null;
     const data = sm?.data;
     if (!data?.gameManager) return;
+    this.game = data;
 
     if (!this.movement) {
       const world = createCreatureWorld(data);
@@ -193,20 +228,50 @@ export class Creature extends SkinnedAsset implements Damageable {
         );
       if (this.preset.sting)
         this.sting = new Sting(this.preset.sting, world, this.source);
+      if (this.preset.breath)
+        this.breathing = new Breathing(
+          this.preset.breath,
+          world,
+          this.transform.scale.x
+        );
+      if (this.preset.calls) this.calls = new Calls(this.preset.calls);
+      const { bleed } = this.preset;
+      if (bleed) {
+        const effect = PARTICLE_EFFECTS[bleed.effect];
+        if (!effect)
+          throw new Error(`No particle effect '${bleed.effect}' to bleed.`);
+        this.bleeding = new Bleeding(bleed);
+        this.bloodEffect = effect;
+      }
       this.movement.threat = this.threat;
       this.movement.sounds = data.gameManager.creatureSounds;
       this.movement.length = this.skinned.chainLength * this.transform.scale.x;
-      if (this.preset.driver === 'swim')
+      if (this.preset.leap) this.movement.leap = new Leap(this.preset.leap);
+      if (this.preset.spyHop)
+        this.movement.spyHop = new SpyHop(this.preset.spyHop);
+      if (this.preset.tailSlap)
+        this.movement.tailSlap = new TailSlap(
+          this.preset.tailSlap,
+          this.transform.scale.x
+        );
+      this.movement.onSplash = (x, y, z, speed) =>
+        this.splashAt(x, y, z, speed);
+      if (this.preset.driver === 'swim') {
         this.splash = new SurfaceSplash(
           world,
           this.movement.length,
           LONE_SPLASH_GAP
         );
+        this.churn = new SurfaceChurn(world, this.movement.length);
+      }
     }
     this.lastMode = null;
     this.movement.placeAt(this.initialPosition, this.initialRotation);
     this.swim?.reset(this.movement.heading, this.movement.pitch);
     this.vitals?.reset();
+    this.bleeding?.reset();
+    this.churn?.reset();
+    this.food = this.preset.food ?? 1;
     this.skinned.visible = true;
     this.kind = this.data?.templateId ?? this.name;
     if (this.movement) this.movement.kind = this.kind;
@@ -229,6 +294,20 @@ export class Creature extends SkinnedAsset implements Damageable {
   get bodyLies(): boolean {
     const vitals = this.vitals;
     return !!vitals?.dead && !vitals.gone;
+  }
+
+  /** Bites hunters can take of its body now: none while it lives. */
+  get biteable(): number {
+    return this.bodyLies ? this.food : 0;
+  }
+
+  /** A hunter's bite of its body: the share of the whole it was. The last
+   *  takes the body away. */
+  eat(): number {
+    if (this.biteable <= 0) return 0;
+    this.food--;
+    if (this.food <= 0) this.takeBody();
+    return 1 / (this.preset.food ?? 1);
   }
 
   /**
@@ -257,16 +336,82 @@ export class Creature extends SkinnedAsset implements Damageable {
       sounds.splash(x, splash.level, z, movement.length);
   }
 
+  /** Churns foam where its body cuts the surface. */
+  updateChurn(dt: number): void {
+    const { churn, game, movement } = this;
+    if (!churn || !game || !movement) return;
+    const foam = game.renderer.terrainRenderer.surfaceFoam;
+    if (foam) churn.update(dt, movement, foam);
+  }
+
+  /** Blows at the surface: a spout and its sound. */
+  blow(): void {
+    const { breathing, game, movement } = this;
+    if (!breathing || !game) return;
+    const { x, y, z } = breathing.blowAt;
+    const size = breathing.settings.spout * this.transform.scale.x;
+    game.renderer.terrainRenderer.seaSpray?.blow(x, y, z, size);
+    movement?.sounds?.blow(x, y, z, size);
+  }
+
+  /** Calls from its head end. */
+  call(): void {
+    const { calls, movement } = this;
+    if (!calls || !movement?.sounds) return;
+    const { x, y, z } = movement;
+    movement.sounds.call(calls.settings.sound, x, y, z, this.transform.scale.x);
+  }
+
+  /** White water and its sound where its body breaks the surface at
+   *  `speed` m/s, as a leap or a tail slap does. */
+  splashAt(x: number, y: number, z: number, speed: number): void {
+    const { game, movement } = this;
+    if (!game || !movement) return;
+    const { length } = movement;
+    const size =
+      (length / SPLASH_LENGTH) *
+      Math.min(1.5, Math.max(0.3, speed / SPLASH_SPEED));
+    game.renderer.particles.burst(PARTICLE_EFFECTS.splash, x, y, z, size);
+    movement.sounds?.hitWater(x, y, z, length, speed);
+  }
+
+  /** Bleeds a cloud `share` the size of a wound's. */
+  bleed(share: number): void {
+    const { bleeding, bloodEffect, game, movement } = this;
+    if (!bleeding || !bloodEffect || !game || !movement) return;
+    const scale = bleeding.settings.size * share * this.transform.scale.x;
+    game.renderer.particles.burst(
+      bloodEffect,
+      movement.x,
+      movement.y,
+      movement.z,
+      scale
+    );
+  }
+
   /** Does nothing in the editor. */
   damage(amount: number, source: DamageSource): void {
-    this.vitals?.damage(amount, source);
+    const { vitals } = this;
+    if (!vitals || vitals.dead || amount <= 0) return;
+    vitals.damage(amount, source);
+    if (this.bleeding?.hurt(source)) this.bleed(1);
   }
 
   dispose(): void {
+    if (this.movement) this.breathing?.stop(this.movement);
+    this.vitals?.release();
     Creature.live.delete(this);
     gamePrey.remove(this.prey);
     if (this.threat) gameThreats.remove(this.threat);
     super.dispose();
+  }
+
+  /** 0 for the largest of its kind to 1 for the smallest. */
+  private youth(): number {
+    const { size } = this.preset;
+    if (!size || size[1] <= size[0]) return 0.5;
+    const share = (this.transform.scale.x - size[0]) / (size[1] - size[0]);
+    return 1 - Math.max(0, Math.min(1, share));
   }
 
   private createMovement(world: CreatureWorld): MovementSystem {
@@ -281,7 +426,10 @@ export class Creature extends SkinnedAsset implements Damageable {
       modes.push(new Seek('evade', movement.modes.evade, true));
     if (movement.modes.seek)
       modes.push(new Seek('seek', movement.modes.seek, false));
-    if (movement.modes.shoal) modes.push(new Shoal(movement.modes.shoal));
+    if (movement.modes.inspect)
+      modes.push(new Inspect(movement.modes.inspect, this.youth()));
+    if (movement.modes.play) modes.push(new Play(movement.modes.play));
+    if (movement.modes.roam) modes.push(new Roam(movement.modes.roam));
     if (movement.modes.wander)
       modes.push(
         new Wander(

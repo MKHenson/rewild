@@ -32,6 +32,19 @@ export class CreatureBehaviour implements IBehaviour {
       return;
     }
     if (movement && delta > 0) {
+      const { breathing } = creature;
+      if (breathing) {
+        if (creature.dead) breathing.stop(movement);
+        else if (breathing.update(delta, movement)) creature.blow();
+      }
+      if (!creature.dead && creature.calls?.update(delta)) creature.call();
+      const { bleeding } = creature;
+      if (
+        bleeding &&
+        vitals &&
+        bleeding.update(delta, vitals.health.share, creature.dead)
+      )
+        creature.bleed(bleeding.settings.trickle);
       movement.update(delta);
       vitals?.update(delta);
       movement.applyTo(creature.transform);
@@ -43,6 +56,7 @@ export class CreatureBehaviour implements IBehaviour {
           movement.sounds?.sting(movement.x, movement.y, movement.z);
         creature.updateSplash(delta);
       }
+      creature.updateChurn(delta);
       creature.footPlant?.update(delta);
       if (vitals) creature.swim?.update(delta, movement, vitals.body);
       else creature.swim?.update(delta, movement);

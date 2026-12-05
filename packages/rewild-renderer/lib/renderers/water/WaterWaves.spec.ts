@@ -45,6 +45,8 @@ function frame(overrides: Partial<WaveFrame> = {}): WaveFrame {
     shoreSpan: 2048,
     swash: 1,
     wetBand: 1,
+    surfaceFoamX: -19400,
+    surfaceFoamZ: 26700,
     ...overrides,
   };
 }
@@ -92,8 +94,9 @@ describe('WaterWaves', () => {
       out
     );
     // Seven vec4 of header, two arrays of four vec4, two of the shore, the
-    // swash, the lapping, then the previous shore phases.
-    expect(out.byteLength).toBe(112 + 64 + 64 + 32 + 16 + 48 + 16);
+    // swash, the lapping, the previous shore phases, then the surface foam.
+    expect(out.byteLength).toBe(112 + 64 + 64 + 32 + 16 + 48 + 16 + 16);
+    expect(Array.from(out.subarray(88, 92))).toEqual([56, 76, 0, 0]);
     expect(Array.from(out.subarray(68, 72))).toEqual([0.5, 2, 0, 0]);
     expect(out[60]).toBeCloseTo(SHORE_OMEGAS[0], 6);
     expect(out[62]).toBeCloseTo(SHORE_OMEGAS[0] * 3, 5);

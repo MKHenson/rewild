@@ -911,6 +911,26 @@
       "license": "soundly"
     },
     {
+      "name": "ocean-breath",
+      "files": ["audio/creatures/ocean-breath.ogg"],
+      "pitch": [0.9, 1.1],
+      "gain": [0.9, 1],
+      "source": "https://quicksounds.com/sound/4512/humpback-whale-exhale-and-inhale-from-blowhole-2",
+      "license": "soundly"
+    },
+    {
+      "name": "orca-call",
+      "files": [
+        "audio/creatures/orca-1.ogg",
+        "audio/creatures/orca-2.ogg",
+        "audio/creatures/orca-3.ogg"
+      ],
+      "pitch": [0.92, 1.08],
+      "gain": [0.8, 1],
+      "source": "https://bcwhales.org/learn/whales-and-sound/",
+      "license": "soundly"
+    },
+    {
       "name": "bag-open",
       "files": ["audio/items/bag-open.ogg"],
       "pitch": [0.95, 1.05],

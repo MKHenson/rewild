@@ -1,5 +1,6 @@
 import { Vector3 } from 'rewild-common';
 import { DamageSource } from './Health';
+import type { HeightRange } from './Habitat';
 
 /** The kind the player is hunted as. */
 export const PLAYER_PREY = 'player';
@@ -33,6 +34,12 @@ export interface Prey {
   /** Takes dead member `i`'s body out of the world, as the player keeps it.
    *  False when there is none to take. */
   take?(i: number): boolean;
+  /** Bites left on member `i`'s dead body; 0 while it lives, and for prey
+   *  that leaves none. A body with bites left still counts in `count`. */
+  bites?(i: number): number;
+  /** Takes a bite of member `i`'s dead body: the share of the whole body it
+   *  was, 0 once none is left. The last bite takes the body away. */
+  eat?(i: number): number;
 }
 
 /** How keen a predator is on each kind: it notices prey within its reach ×
@@ -55,9 +62,41 @@ export function createPreySample(): PreySample {
   return { prey: null, index: 0, x: 0, y: 0, z: 0, distance: 0 };
 }
 
+/** Metres above the water surface a swimmer's prey may be, as the player's
+ *  eye is while it swims. */
+export const PREY_ABOVE_SURFACE = 1.5;
+/** Metres under the bottom of a swimmer's band its prey may be, as a lunge
+ *  reaches. */
+export const PREY_BELOW_BAND = 2;
+
 /** Where a predator may go. A habitat is one. */
 export interface PreyRange {
   canBe(x: number, z: number): boolean;
+  /** The water surface at (x, z) for a swimmer, as `Habitat.surface`. */
+  surface?(x: number, z: number, probe: number): number | null;
+  /** Its heights over (x, z), as `Habitat.heightRange`. */
+  heightRange?(x: number, z: number, out: HeightRange, dive?: number): boolean;
+}
+
+const _band: HeightRange = { min: 0, max: 0 };
+
+/** Whether a predator in `range` can reach prey at (x, y, z): inside it, and
+ *  for a swimmer, no higher than just above the surface nor deeper than just
+ *  under its band, `dive` metres deeper as it hunts. */
+export function inRange(
+  range: PreyRange,
+  x: number,
+  y: number,
+  z: number,
+  dive = 0
+): boolean {
+  if (!range.canBe(x, z)) return false;
+  const surface = range.surface?.(x, z, -1);
+  if (surface == null) return true;
+  if (y > surface + PREY_ABOVE_SURFACE) return false;
+  return (
+    !range.heightRange?.(x, z, _band, dive) || y >= _band.min - PREY_BELOW_BAND
+  );
 }
 
 const _position = new Vector3();
@@ -124,7 +163,8 @@ export class PreyField {
     appetite: Appetite,
     reach: number,
     out: PreySample,
-    range: PreyRange | null = null
+    range: PreyRange | null = null,
+    dive = 0
   ): boolean {
     let best = Infinity;
     for (let i = 0; i < this.prey.length; i++) {
@@ -132,7 +172,8 @@ export class PreyField {
       const keen = appetite[prey.kind];
       if (!keen || keen <= 0 || prey.count <= 0) continue;
       if (!prey.centre(_position)) continue;
-      if (range && !range.canBe(_position.x, _position.z)) continue;
+      if (range && !inRange(range, _position.x, _position.y, _position.z, dive))
+        continue;
       const distance =
         prey.count === 1
           ? prey.distance(0, x, y, z)

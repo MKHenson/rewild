@@ -7,6 +7,9 @@ import type { CreatureGroup } from './CreatureGroup';
 import { CreatureSounds, HIT_WATER_SPEED } from './CreatureSounds';
 import { CreatureWorld, Habitat, HeightRange } from './Habitat';
 import { Threat } from './Threats';
+import type { Leap } from './actions/Leap';
+import type { SpyHop } from './actions/SpyHop';
+import type { TailSlap } from './actions/TailSlap';
 
 /** The parts of the animation controller movement modes use. */
 export interface ICreatureAnimator {
@@ -28,6 +31,24 @@ export interface IMovementMode {
   restore(state: BehaviourState): void;
 }
 
+/** A short script that takes the body over from its modes, as a leap. */
+export interface BodyAction {
+  /** Sets up to take the body over. False when it cannot now. */
+  start(system: MovementSystem): boolean;
+  /** Moves the body. False once done, and its modes take it back. */
+  update(dt: number, system: MovementSystem): boolean;
+  /** Lets go of the body, however it ends. */
+  end?(system: MovementSystem): void;
+}
+
+/** Throws a splash where a body breaks the water at `speed` m/s. */
+export type SplashListener = (
+  x: number,
+  y: number,
+  z: number,
+  speed: number
+) => void;
+
 /** Metres from the goal at which the creature counts as there. */
 export const ARRIVE_DISTANCE = 0.3;
 /** Turns tried, in radians, when the step ahead leaves the habitat. */
@@ -46,6 +67,8 @@ const LOOK_AHEAD_SAMPLES = 2;
 const HEIGHT_RESPONSE = 1;
 /** Seconds a roll takes to settle. */
 const ROLL_SMOOTHING = 0.4;
+/** Stamina under which its top speed starts to fall toward its easy speed. */
+export const TIRING = 0.25;
 /** m/s² a gliding creature slows at, at the least, so it comes to rest. */
 const MIN_GLIDE_SLOWING = 0.1;
 /** Part of its climb speed a still pitching creature keeps, fading out by its walk speed. */
@@ -56,8 +79,27 @@ const PITCH_SMOOTHING = 0.3;
 const TILT_STEP = 0.25;
 
 const TWO_PI = Math.PI * 2;
+/** Multiples of its room within which it steers round a group mate ahead. */
+const AVOID_LOOK = 1.5;
+/** Radians a group mate right in its way turns it by, at most. */
+const AVOID_TURN = 1.2;
+/** Part of an overlap with a group mate pushed out each second. */
+const AVOID_PUSH = 3;
+/** Metres over the water's surface a swimmer must be before it falls. */
+const AIR_MARGIN = 0.3;
+/** Metres from its place at the surface within which it rides the swell. */
+const RIDE_REACH = 1.5;
+/** Seconds it takes to settle on the swell's height as it rides it. */
+const RIDE_SMOOTHING = 0.15;
 const _forward = new Vector3();
 const _range: HeightRange = { min: 0, max: 0 };
+const _player = new Vector3();
+
+/** Metres from the player within which it reads the waves at its surface. */
+export const PROBE_RANGE = 80;
+/** What it reads the waves for, as bits: breathing, and an action. */
+export const WAVES_BREATH = 1;
+export const WAVES_ACTION = 2;
 
 /**
  * Moves one creature kinematically. Modes set a goal; the system turns toward
@@ -113,6 +155,35 @@ export class MovementSystem {
   sounds: CreatureSounds | null = null;
   /** Metres from nose to tail, which sizes its splashes. */
   length = 0;
+  /** Metres under the water's surface it keeps its pivot at, in place of its
+   *  height range, as a whale does to breathe. NaN keeps to its range. */
+  surfaceDepth = NaN;
+  /** Metres under its swim band it may go, as it does while it hunts. */
+  dive = 0;
+  /** 0..1 how fresh it is, with `settings.stamina`. */
+  stamina = 1;
+  /** The probe that reads the waves at its surface; -1 reads the water at rest. */
+  probe = -1;
+  /** WAVES_ bits of what wants the waves now. */
+  private wavesWanted = 0;
+  /** The action that has its body, if any. */
+  action: BodyAction | null = null;
+  /** Its leap, if its preset has one. */
+  leap: Leap | null = null;
+  /** Its tail slap, if its preset has one. */
+  tailSlap: TailSlap | null = null;
+  /** Its spy hop, if its preset has one. */
+  spyHop: SpyHop | null = null;
+  /** Share of its swim stroke the swim driver beats, as an action sets it. */
+  strokeGain = 1;
+  /** Radians the swim driver curves its spine up, as an action sets it, in
+   *  place of the curve of its climb. NaN leaves it to the climb. */
+  bend = NaN;
+  /** Tail beats a second the swim driver holds to, as an action sets it. NaN
+   *  leaves it to the gait. */
+  beat = NaN;
+  /** Hears an action's splashes. */
+  onSplash: SplashListener | null = null;
 
   readonly settings: MovementSettings;
   readonly habitat: Habitat;
@@ -174,12 +245,34 @@ export class MovementSystem {
     this.roll = 0;
     this.pitch = 0;
     this.lie = 0;
+    this.stamina = 1;
     this.dead = false;
     this.alarmTime = 0;
     this.blocked = false;
     this.stranded = false;
     this.active = null;
+    this.endAction();
+    this.wavesWanted = 0;
+    this.updateProbe();
     this.halt();
+  }
+
+  /** Hands its body to `action`, unless one has it or it cannot start. */
+  perform(action: BodyAction | null): boolean {
+    if (!action || this.action || this.dead || this.stranded) return false;
+    if (!action.start(this)) return false;
+    this.action = action;
+    return true;
+  }
+
+  /** Gives its body back to its modes. */
+  endAction(): void {
+    const action = this.action;
+    this.action = null;
+    this.strokeGain = 1;
+    this.bend = NaN;
+    this.beat = NaN;
+    action?.end?.(this);
   }
 
   /** Places the creature from a transform's position and facing. */
@@ -208,7 +301,7 @@ export class MovementSystem {
 
   /** Aims its height at world `y`, as far as its height range allows. */
   aimAt(y: number): void {
-    if (!this.habitat.heightRange?.(this.x, this.z, _range)) return;
+    if (!this.habitat.heightRange?.(this.x, this.z, _range, this.dive)) return;
     const span = _range.max - _range.min;
     this.goalLevel =
       span > 0 ? Math.max(0, Math.min(1, (y - _range.min) / span)) : 0.5;
@@ -229,7 +322,33 @@ export class MovementSystem {
     this.stranded = false;
     this.alarmTime = 0;
     this.verticalSpeed = 0;
+    this.endAction();
+    this.wavesWanted = 0;
+    this.updateProbe();
     this.group?.leave(this);
+  }
+
+  /**
+   * Asks for the waves at its surface for `use`, a WAVES_ bit, or lets them
+   * go. It reads them through `probe` while anything wants them and the
+   * player is within PROBE_RANGE.
+   */
+  wantWaves(use: number, on: boolean): void {
+    this.wavesWanted = on ? this.wavesWanted | use : this.wavesWanted & ~use;
+    this.updateProbe();
+  }
+
+  private updateProbe(): void {
+    const { world } = this;
+    const near =
+      this.wavesWanted !== 0 &&
+      world.playerPosition(_player) &&
+      Math.hypot(_player.x - this.x, _player.z - this.z) < PROBE_RANGE;
+    if (near && this.probe < 0) this.probe = world.acquireProbe?.() ?? -1;
+    else if (!near && this.probe >= 0) {
+      world.releaseProbe?.(this.probe);
+      this.probe = -1;
+    }
   }
 
   halt(): void {
@@ -244,10 +363,16 @@ export class MovementSystem {
   update(dt: number): void {
     if (this.dead || this.world.sampleHeight(this.x, this.z) === null) return;
     this.dt = dt;
+    if (this.wavesWanted !== 0) this.updateProbe();
     this.alarmTime = Math.max(0, this.alarmTime - dt);
     this.stranded = this.habitat.stranded?.(this.x, this.z) ?? false;
-    if (this.stranded) this.release();
-    else {
+    if (this.stranded) {
+      this.endAction();
+      this.release();
+    } else if (this.action) {
+      if (!this.action.update(dt, this)) this.endAction();
+      return;
+    } else {
       this.arbitrate();
       if (this.active) this.active.update(dt, this);
       else this.halt();
@@ -337,9 +462,10 @@ export class MovementSystem {
     let target = 0;
     let desired = this.heading;
     this.blocked = false;
-    if (distance > arrive && this.goalSpeed > 0) {
+    const steering = distance > arrive && this.goalSpeed > 0;
+    if (steering) {
       desired = this.clearDirection(
-        Math.atan2(dx, dz),
+        this.avoid(Math.atan2(dx, dz)),
         Math.max(this.speed * dt, PROBE_DISTANCE)
       );
       this.heading = turnToward(this.heading, desired, settings.turnRate * dt);
@@ -354,7 +480,11 @@ export class MovementSystem {
       this.arrived = true;
       if (!this.goalBrake) target = this.goalSpeed;
     }
-    target = Math.max(target, cruise);
+    target = Math.min(Math.max(target, cruise), this.topSpeed());
+    if (target > 0 && !steering) {
+      desired = this.avoid(this.heading);
+      this.heading = turnToward(this.heading, desired, settings.turnRate * dt);
+    }
 
     if (this.speed < target)
       this.speed = Math.min(target, this.speed + settings.acceleration * dt);
@@ -367,6 +497,8 @@ export class MovementSystem {
 
     if (this.blocked) this.speed = 0;
     else if (this.speed > 0) this.move(this.speed * dt, desired);
+    this.keepApart(dt);
+    this.tire(dt);
 
     this.updateRoll(before, dt);
     this.updateHeight(dt);
@@ -414,6 +546,27 @@ export class MovementSystem {
     this.roll += (target - this.roll) * (1 - Math.exp(-dt / ROLL_SMOOTHING));
   }
 
+  /** m/s it can reach now: its run speed fresh, falling to its easy speed
+   *  as it tires. */
+  topSpeed(): number {
+    const { runSpeed, stamina } = this.settings;
+    if (!stamina) return Infinity;
+    const share = Math.min(1, this.stamina / TIRING);
+    return stamina.easy + (runSpeed - stamina.easy) * share;
+  }
+
+  /** Spends stamina above its easy speed, the faster the quicker, and
+   *  recovers it below. */
+  private tire(dt: number): void {
+    const { runSpeed, stamina } = this.settings;
+    if (!stamina) return;
+    const over = (this.speed - stamina.easy) / (runSpeed - stamina.easy);
+    this.stamina =
+      over > 0
+        ? Math.max(0, this.stamina - (over * dt) / stamina.sprint)
+        : Math.min(1, this.stamina + dt / stamina.recover);
+  }
+
   private updateHeight(dt: number): void {
     const { habitat, settings } = this;
     const ground = this.world.sampleHeight(this.x, this.z);
@@ -425,7 +578,7 @@ export class MovementSystem {
     let min = ground;
     let max = ground;
     if (this.stranded) min = max = ground + this.groundLift;
-    else if (habitat.heightRange?.(this.x, this.z, _range)) {
+    else if (habitat.heightRange?.(this.x, this.z, _range, this.dive)) {
       min = _range.min;
       max = _range.max;
       const reach = this.speed * (habitat.lookAhead ?? 0);
@@ -433,15 +586,28 @@ export class MovementSystem {
         const ahead = (reach * i) / LOOK_AHEAD_SAMPLES;
         const x = this.x + Math.sin(this.heading) * ahead;
         const z = this.z + Math.cos(this.heading) * ahead;
-        if (!habitat.heightRange(x, z, _range) || _range.min <= min) continue;
+        if (!habitat.heightRange(x, z, _range, this.dive) || _range.min <= min)
+          continue;
         min = _range.min;
         max = Math.max(max, _range.max);
       }
     }
 
+    let surfacing = false;
+    if (!this.stranded && !Number.isNaN(this.surfaceDepth) && habitat.surface) {
+      const surface = habitat.surface(this.x, this.z, this.probe);
+      if (surface !== null) {
+        max = surface - this.surfaceDepth;
+        min = Math.min(min, max);
+        surfacing = true;
+      }
+    }
+
     const climb = settings.climbSpeed ?? 0;
     const snap = climb > 0 ? 0 : SNAP_DISTANCE;
-    if (!habitat.flies && this.y > max + snap) {
+    // Once falling, it falls on into the water until it reaches its range.
+    const falling = this.verticalSpeed < -Math.max(climb, SNAP_DISTANCE);
+    if (!habitat.flies && this.y > max + snap && (falling || this.inAir())) {
       this.verticalSpeed = Math.min(this.verticalSpeed, 0) - GRAVITY * dt;
       this.y = Math.max(max, this.y + this.verticalSpeed * dt);
       if (
@@ -460,7 +626,14 @@ export class MovementSystem {
       return;
     }
 
-    const target = min + this.goalLevel * (max - min);
+    const target = surfacing ? max : min + this.goalLevel * (max - min);
+    // Up at the surface, it rides the swell rather than climbing to it.
+    if (surfacing && Math.abs(target - this.y) < RIDE_REACH) {
+      const before = this.y;
+      this.y += (target - this.y) * (1 - Math.exp(-dt / RIDE_SMOOTHING));
+      this.verticalSpeed = (this.y - before) / dt;
+      return;
+    }
     if (climb <= 0) {
       this.y = target;
       this.verticalSpeed = 0;
@@ -496,10 +669,24 @@ export class MovementSystem {
       this.y = ground;
       this.verticalSpeed = Math.max(this.verticalSpeed, 0);
     }
-    if (!habitat.flies && this.y > max) {
+    // Above its range in the water, as after a breath, it swims back down.
+    if (
+      !habitat.flies &&
+      this.y > max &&
+      this.y - this.verticalSpeed * dt <= max
+    ) {
       this.y = max;
       this.verticalSpeed = Math.min(this.verticalSpeed, 0);
     }
+  }
+
+  /** Whether it is above the water, for a swimmer that knows the surface;
+   *  above its height range, for any other. */
+  private inAir(): boolean {
+    const { habitat } = this;
+    if (!habitat.swims || !habitat.surface) return true;
+    const surface = habitat.surface(this.x, this.z, this.probe);
+    return surface === null || this.y > surface + AIR_MARGIN;
   }
 
   /**
@@ -528,6 +715,61 @@ export class MovementSystem {
 
     this.blocked = true;
     return this.heading;
+  }
+
+  /** Metres it keeps from a group mate of length `length`. 0 keeps none. */
+  private room(length: number): number {
+    const space = this.settings.space;
+    return space ? (space * (this.length + length)) / 2 : 0;
+  }
+
+  /** Turns `direction` aside from group mates close ahead of it. */
+  private avoid(direction: number): number {
+    const group = this.group;
+    if (!group || !this.settings.space) return direction;
+    const sin = Math.sin(this.heading);
+    const cos = Math.cos(this.heading);
+    let turn = 0;
+    const { members } = group;
+    for (let i = 0; i < members.length; i++) {
+      const mate = members[i];
+      if (mate === this) continue;
+      const look = this.room(mate.length) * AVOID_LOOK;
+      const ox = mate.x - this.x;
+      const oz = mate.z - this.z;
+      const ahead = ox * sin + oz * cos;
+      if (ahead <= 0) continue;
+      const d = this.distanceTo(mate.x, mate.y, mate.z);
+      if (d >= look) continue;
+      const side = ox * cos - oz * sin;
+      turn -= (side < 0 ? -1 : 1) * (1 - d / look);
+    }
+    return direction + Math.max(-1, Math.min(1, turn)) * AVOID_TURN;
+  }
+
+  /** Eases it out of any group mate it overlaps, as far as its habitat allows. */
+  private keepApart(dt: number): void {
+    const group = this.group;
+    if (!group || !this.settings.space) return;
+    const share = Math.min(1, AVOID_PUSH * dt) / 2;
+    const { members } = group;
+    for (let i = 0; i < members.length; i++) {
+      const mate = members[i];
+      if (mate === this) continue;
+      const room = this.room(mate.length);
+      const d = this.distanceTo(mate.x, mate.y, mate.z);
+      if (d >= room) continue;
+      const ox = this.x - mate.x;
+      const oz = this.z - mate.z;
+      const flat = Math.hypot(ox, oz);
+      if (flat < 1e-3) continue;
+      const push = ((room - d) * share) / flat;
+      const x = this.x + ox * push;
+      const z = this.z + oz * push;
+      if (!this.habitat.canBe(x, z)) continue;
+      this.x = x;
+      this.z = z;
+    }
   }
 
   /** Steps along the heading, or along `desired` while still turning to it. */

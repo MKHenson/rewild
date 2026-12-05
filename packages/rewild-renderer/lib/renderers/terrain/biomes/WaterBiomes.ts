@@ -76,6 +76,18 @@ export const GREAT_WHITES: BiomeCreatures = {
   travel: [60, 120],
 };
 
+// Orca pods along the coast and out to open water, rare and far-ranging. The
+// home travels at their cruising speed, so the pod keeps with it.
+export const ORCAS: BiomeCreatures = {
+  creature: 'orca',
+  density: 0.04,
+  group: [3, 6],
+  spread: 12,
+  drift: 2.8,
+  settle: [20, 60],
+  travel: [90, 180],
+};
+
 // Depth bands of the ocean, each handing over to the next across a few metres.
 // The shelf reaches past the shelf edge onto the top of the slope, where the
 // kelp still holds.
@@ -245,7 +257,7 @@ export function kelpForest(sand: string, rock: string): SeaBiomeParams {
     name: 'kelp-forest',
     layers: rockySand(sand, rock, 0.55),
     scatter: [...KELP, BED_PEBBLES],
-    creatures: [SARDINES, GREAT_WHITES],
+    creatures: [SARDINES, GREAT_WHITES, ORCAS],
   };
 }
 
@@ -264,7 +276,7 @@ export function coralReef(sand: string, rock: string): SeaBiomeParams {
         noise: { scale: 50, seedSalt: 179, band: { from: 0.8, to: 0.9 } },
       },
     ],
-    creatures: [SARDINES, GREAT_WHITES],
+    creatures: [SARDINES, GREAT_WHITES, ORCAS],
   };
 }
 
@@ -273,7 +285,7 @@ export function sandFlats(sand: string): SeaBiomeParams {
     name: 'sand-flats',
     layers: [{ material: sand }],
     scatter: [{ ...BED_PEBBLES, density: 0.05 }],
-    creatures: [TUNA, SARDINES, JELLYFISH, GREAT_WHITES],
+    creatures: [TUNA, SARDINES, JELLYFISH, GREAT_WHITES, ORCAS],
   };
 }
 
@@ -281,7 +293,7 @@ export function openOcean(bed: string): SeaBiomeParams {
   return {
     name: 'open-ocean',
     layers: [{ material: bed }],
-    creatures: [TUNA, SARDINES, JELLYFISH, GREAT_WHITES],
+    creatures: [TUNA, SARDINES, JELLYFISH, GREAT_WHITES, ORCAS],
   };
 }
 

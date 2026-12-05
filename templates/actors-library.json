@@ -121,6 +121,10 @@
           "templateId": "great-white-shark"
         },
         {
+          "name": "Orca",
+          "templateId": "orca"
+        },
+        {
           "name": "Sardine School",
           "templateId": "sardine-school",
           "properties": [

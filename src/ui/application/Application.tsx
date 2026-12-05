@@ -7,6 +7,7 @@ import { ConfirmationModal } from './ConfirmationModal';
 import { ResetPassword } from './ResetPassword';
 import { SettingsPanel } from './SettingsPanel';
 import { PerfPanel } from './PerfPanel';
+import { CreatureWatchPanel } from './CreatureWatchPanel';
 import { AdminPage } from './admin/AdminPage';
 import { LaunchPage } from './launch/LaunchPage';
 import { resolveAssetUrl } from 'rewild-renderer/lib/managers/AssetUrls';
@@ -57,6 +58,7 @@ export class Application extends Component<Props> {
     // App level rather than inside a route, so backquote opens it over the game
     // and the editor alike. It finds whichever renderer is mounted.
     const perfPanel = <PerfPanel />;
+    const watchPanel = <CreatureWatchPanel />;
 
     const mainMenuBackgrounds = [
       'screenshots/understory-plains.webp',
@@ -77,6 +79,7 @@ export class Application extends Component<Props> {
       return [
         canvas,
         perfPanel,
+        watchPanel,
         <RouterSwitch>
           <Route
             path="/"

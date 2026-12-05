@@ -19,7 +19,7 @@ const THREAT_QUERY = 2;
  * Runs toward the player inside a radius, or, when `flee` is set (evade), away
  * from the threat that frightens it most, the player or a predator, whose
  * fright scales the radii. A swimmer that flees also heads for the depth
- * furthest from it. With `startle`, it only takes control while what it
+ * furthest from it, or by `surface`'s chance for the surface. With `startle`, it only takes control while what it
  * watches moves. Lets go past the release radius. Evade also flees from the
  * system's alarm while it lasts, as a hurt creature does.
  */
@@ -38,6 +38,8 @@ export class Seek implements IMovementMode {
   /** m/s what it watches has been moving at, smoothed. */
   private watchedSpeed = 0;
   private seen = false;
+  /** It flees up to the surface this time, whatever is after it. */
+  private rising = false;
 
   constructor(name: string, settings: SeekSettings, flee: boolean) {
     this.name = name;
@@ -87,7 +89,8 @@ export class Seek implements IMovementMode {
       this.settings.release * THREAT_QUERY,
       threat,
       system.threat,
-      system.kind
+      system.kind,
+      this.settings.player === false
     );
     if (!found) return false;
     if (threat.threat !== before) {
@@ -118,6 +121,7 @@ export class Seek implements IMovementMode {
   enter(system: MovementSystem): void {
     if (this.settings.locomotion)
       system.animator?.setLocomotion(this.settings.locomotion);
+    this.rising = system.random() < (this.settings.surface ?? 0);
   }
 
   exit(system: MovementSystem): void {
@@ -126,13 +130,14 @@ export class Seek implements IMovementMode {
 
   update(_dt: number, system: MovementSystem): void {
     const player = this.target;
-    const speed = system.settings.runSpeed;
+    const speed = this.settings.speed ?? system.settings.runSpeed;
     if (!this.flee) {
       system.steerTo(player.x, player.z, speed);
       return;
     }
 
-    if (system.habitat.swims) system.goalLevel = player.y > system.y ? 0 : 1;
+    if (system.habitat.swims)
+      system.goalLevel = this.rising || player.y <= system.y ? 1 : 0;
     const dx = system.x - player.x;
     const dz = system.z - player.z;
     const distance = Math.hypot(dx, dz);
@@ -145,7 +150,7 @@ export class Seek implements IMovementMode {
       scale > 0
         ? system.z + dz * scale
         : system.z + Math.cos(system.heading) * EVADE_LOOKAHEAD;
-    system.steerTo(x, z, speed);
+    system.steerTo(x, z, speed, false);
   }
 
   serialize(): BehaviourState {

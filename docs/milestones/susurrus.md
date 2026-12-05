@@ -254,6 +254,10 @@ canopy. All of this is data in `templates/soundscapes.json`.
 plays at its weight, so walking from a plain into a forest crossfades the sound as the ground
 changes. A biome with no profile is silent.
 
+Land biomes lie under the sea too, so over water the profiles fade with the distance to dry ground.
+They play in full within `LAND_HEARD` (30 m) of the shore and are gone by `LAND_GONE` (150 m). Out
+at sea only the open sea plays.
+
 ### A profile
 
 ```json

@@ -8,6 +8,10 @@ export const DRIFT_TURN = 0.4;
 export const DRIFT_PROBE = 3;
 /** Places tried, furthest first, as a disturbed home moves clear of a threat. */
 const CLEAR_STEPS = 4;
+/** rad/s a home turns at as it comes away from the edge of its habitat. */
+export const EDGE_TURN = 0.5;
+/** m/s a home moves at, at most, as it follows its group's hunt. */
+export const FOLLOW_SPEED = 8;
 
 /** Seconds a home rests, then seconds it travels, each picked in its range. */
 export interface HomeCycle {
@@ -18,8 +22,9 @@ export interface HomeCycle {
 /**
  * The home a group of creatures wanders round. A drifting home moves slowly
  * along a wandering heading, so the group moves together. It goes anywhere
- * inside the habitat. With a `cycle` it rests and travels by turns, resting
- * first unless `joinCycle` puts it elsewhere.
+ * inside the habitat, and turns away from its edge over a few seconds. With
+ * a `cycle` it rests and travels by turns, resting first unless `joinCycle`
+ * puts it elsewhere.
  */
 export class HerdHome {
   x: number;
@@ -30,6 +35,8 @@ export class HerdHome {
   resting = false;
   /** Seconds left of the current rest or travel. */
   timer = 0;
+  /** Radians left of its turn away from the edge of its habitat. */
+  private turn = 0;
 
   constructor(
     readonly originX: number,
@@ -72,6 +79,7 @@ export class HerdHome {
     const awayX = this.x - x;
     const awayZ = this.z - z;
     this.heading = Math.atan2(awayX, awayZ);
+    this.turn = 0;
     const distance = Math.hypot(awayX, awayZ);
     if (distance < clear) {
       const sin = Math.sin(this.heading);
@@ -93,6 +101,23 @@ export class HerdHome {
     this.timer = min + this.random() * (max - min);
   }
 
+  /**
+   * Moves toward (x, z) at FOLLOW_SPEED, as far as its habitat allows, in
+   * place of its own drift, so the group's home goes with its hunt.
+   */
+  follow(x: number, z: number, dt: number): void {
+    const dx = x - this.x;
+    const dz = z - this.z;
+    const distance = Math.hypot(dx, dz);
+    if (distance <= 0 || dt <= 0) return;
+    const step = Math.min(distance, FOLLOW_SPEED * dt) / distance;
+    const toX = this.x + dx * step;
+    const toZ = this.z + dz * step;
+    if (!this.habitat.canBe(toX, toZ)) return;
+    this.x = toX;
+    this.z = toZ;
+  }
+
   /** Whether it is moving now. */
   get moving(): boolean {
     return this.speed > 0 && !this.resting;
@@ -111,9 +136,15 @@ export class HerdHome {
       if (this.resting) return;
     }
 
-    this.heading = wrapAngle(
-      this.heading + (this.random() * 2 - 1) * DRIFT_TURN * Math.sqrt(dt)
-    );
+    if (this.turn !== 0) {
+      const step =
+        Math.sign(this.turn) * Math.min(Math.abs(this.turn), EDGE_TURN * dt);
+      this.heading = wrapAngle(this.heading + step);
+      this.turn -= step;
+    } else
+      this.heading = wrapAngle(
+        this.heading + (this.random() * 2 - 1) * DRIFT_TURN * Math.sqrt(dt)
+      );
 
     const sin = Math.sin(this.heading);
     const cos = Math.cos(this.heading);
@@ -123,7 +154,11 @@ export class HerdHome {
         this.z + cos * DRIFT_PROBE
       )
     ) {
-      this.heading = wrapAngle(this.heading + Math.PI * (0.5 + this.random()));
+      if (this.turn === 0)
+        this.turn =
+          (this.random() < 0.5 ? -1 : 1) *
+          Math.PI *
+          (0.5 + this.random() * 0.5);
       return;
     }
 

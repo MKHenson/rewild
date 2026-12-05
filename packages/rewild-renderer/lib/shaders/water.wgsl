@@ -103,6 +103,10 @@ const FOAM_LARGE_SHARE: f32 = 0.4;
 const FOAM_TEXTURE_SHAPE: f32 = 0.6;
 // Foam's albedo in the texture's darkest bubbles, as a share of its brightest.
 const FOAM_TEXTURE_SHADE: f32 = 0.5;
+// Foam churned up where things break the water (SurfaceFoam): metres its map
+// spans before it wraps, and metres inside its edge over which it fades out.
+const SURFACE_FOAM_SPAN: f32 = 128.0;
+const SURFACE_FOAM_EDGE: f32 = 8.0;
 const FOAM_ROUGHNESS: f32 = 0.6;
 
 // Crest glow: sunlight through the thin top of a wave, lit from behind (after
@@ -249,6 +253,9 @@ const WATER_REACTIVE: f32 = 0.75;
 @group(1) @binding(11) var foamMap : texture_2d<f32>;
 @group(1) @binding(12) var foamSampler : sampler;
 @group(1) @binding(13) var<uniform> underWater : UnderWater;
+// Churned foam (SurfaceFoam), wrapped every SURFACE_FOAM_SPAN metres. Bound for
+// the shading draws only.
+@group(1) @binding(15) var surfaceFoamMap : texture_2d<f32>;
 @group(2) @binding(0) var<storage, read> lighting : LightingUniforms;
 @group(3) @binding(0) var cloudShadowMap: texture_2d<f32>;
 @group(3) @binding(1) var cloudShadowSampler: sampler;
@@ -423,6 +430,17 @@ struct OceanPixel {
   foamTexture : f32,
   // Edge foam on lapping water (lakeEdgeFoam), shown as it is.
   lakeFoam : f32,
+  // Churned foam coverage, after the palette (surfaceFoam).
+  churned : f32,
+}
+
+// Foam things breaking the water churned up at `rest`, faded out toward the
+// edge of the map around the camera.
+fn surfaceFoam(rest: vec2f) -> f32 {
+  let fromCentre = abs(rest - waves.surfaceFoam.xy);
+  let reach = SURFACE_FOAM_SPAN * 0.5;
+  let inside = 1.0 - smoothstep(reach - SURFACE_FOAM_EDGE, reach, max(fromCentre.x, fromCentre.y));
+  return textureSampleLevel(surfaceFoamMap, foamSampler, rest / SURFACE_FOAM_SPAN, 0.0).r * inside;
 }
 
 // The foam texture at `rest` (see FOAM_TILE), filtered to the pixel.
@@ -471,6 +489,7 @@ fn oceanPixel(input: VertexOutput, water: WaterSample, footprint: Footprint) -> 
   out.foamTexture = foamTexture(input.rest, footprint);
   out.lakeFoam = lakeEdgeFoam(input, water, out.foamTexture);
   out.stretch = (d.z + 1.0) * (d.w + 1.0);
+  out.churned = surfaceFoam(input.rest);
   return out;
 }
 
@@ -636,7 +655,7 @@ fn crestGlow(height: f32, N: vec3f, V: vec3f, scatter: vec3f) -> vec3f {
 // where it passes 1 − coverage, so more coverage grows the foam out from the
 // most squeezed spots. The coverage takes the palette's foam amount.
 fn waterFoam(ocean: OceanPixel, footprint: f32, water: WaterSample) -> f32 {
-  let coverage = saturate(ocean.coverage * FOAM_COVERAGE * water.foam);
+  let coverage = saturate(ocean.coverage * FOAM_COVERAGE * water.foam + ocean.churned);
   let squeeze = saturate((LACE_FLAT - ocean.stretch) / (LACE_FLAT - LACE_SQUEEZED));
   // The texture's bubbles and holes break the lace up, so foam grows in from
   // its thick parts.
@@ -993,7 +1012,8 @@ fn fs_light(input: VertexOutput, @builtin(front_facing) front: bool) -> @locatio
     return vec4f(shoreDebug(input.rest, water.depth) * water.coverage, 1.0);
   }
   if (waves.origin.w > 0.5) {
-    return vec4f(vec3f(saturate(ocean.coverage * FOAM_COVERAGE * water.foam)) * water.coverage, 1.0);
+    let churned = vec3f(saturate(ocean.churned), 0.0, 0.0);
+    return vec4f((vec3f(saturate(ocean.coverage * FOAM_COVERAGE * water.foam)) + churned) * water.coverage, 1.0);
   }
   if (!front) {
     return vec4f(lightFromBelow(input, normal, foam) * water.coverage, 1.0);

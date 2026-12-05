@@ -1,5 +1,5 @@
 import { LandHabitat } from './Habitat';
-import { HerdHome } from './HerdHome';
+import { DRIFT_TURN, FOLLOW_SPEED, HerdHome } from './HerdHome';
 import { TestWorld } from './testWorld';
 
 function setup(speed = 1) {
@@ -39,6 +39,14 @@ describe('HerdHome', () => {
     const { home } = setup(2);
     for (let i = 0; i < 5000; i++) home.update(0.1);
     expect(Math.hypot(home.x, home.z)).toBeGreaterThan(100);
+  });
+
+  it('follows a point at its follow speed, stopping on it', () => {
+    const { home } = setup(1);
+    home.follow(100, 0, 1);
+    expect(home.x).toBeCloseTo(FOLLOW_SPEED);
+    home.follow(FOLLOW_SPEED + 1, 0, 1);
+    expect(home.x).toBeCloseTo(FOLLOW_SPEED + 1);
   });
 
   it('rests, then travels, by turns', () => {
@@ -161,5 +169,28 @@ describe('HerdHome', () => {
       home.update(0.1);
       expect(home.x).toBeLessThanOrEqual(5);
     }
+  });
+
+  it('turns away from the edge of its habitat over a few seconds', () => {
+    const { world, home } = setup(2);
+    world.depth = (x) => (x > 5 ? 2 : 0);
+    home.heading = Math.PI / 2;
+    const dt = 0.1;
+    let largest = 0;
+    let turned = 0;
+    for (let i = 0; i < 200; i++) {
+      const before = home.heading;
+      home.update(dt);
+      const step = Math.abs(
+        Math.atan2(
+          Math.sin(home.heading - before),
+          Math.cos(home.heading - before)
+        )
+      );
+      largest = Math.max(largest, step);
+      turned += step;
+    }
+    expect(turned).toBeGreaterThan(Math.PI / 2);
+    expect(largest).toBeLessThan(DRIFT_TURN * Math.sqrt(dt) + 0.01);
   });
 });

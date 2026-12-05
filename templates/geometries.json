@@ -226,6 +226,10 @@
     "type": "gltf",
     "url": "models/great-white.glb"
   },
+  "orca": {
+    "type": "gltf",
+    "url": "models/orca.glb"
+  },
   "sardine": {
     "type": "gltf",
     "url": "models/sardine.glb"

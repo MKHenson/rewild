@@ -96,6 +96,39 @@ describe('ChainLayer', () => {
     expect(segmentAngle(poses, 0, 4)).toBeCloseTo(0, 4);
   });
 
+  it('flops the chain behind its pivot toward +X and up, and not in front', () => {
+    const { poses, layer, frame } = setup();
+    poses.add();
+    layer.setFlop(0, [0.1, 0.2, 0.3, 0.4], [0.1, 0.2, 0.3, 0.4], [0, 0, 0, 0]);
+    frame();
+
+    const tail = position(poses, 0, 5);
+    expect(tail[0]).toBeGreaterThan(0.02);
+    expect(tail[1]).toBeGreaterThan(0.02);
+    expect(segmentAngle(poses, 0, 1)).toBeCloseTo(0, 4);
+
+    layer.setFlop(0, [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]);
+    frame();
+    expect(position(poses, 0, 5)[0]).toBeCloseTo(0, 4);
+  });
+
+  it('rolls the bent back of the chain about its length by the flop', () => {
+    const { poses, layer, frame } = setup();
+    poses.add();
+    layer.setFlop(0, [0, 0, 0, 0], [0.1, 0.2, 0.3, 0.4], [0, 0, 0, 0]);
+    frame();
+    const up = position(poses, 0, 5);
+
+    layer.setFlop(0, [0, 0, 0, 0], [0.1, 0.2, 0.3, 0.4], [0, 0, 0, 1]);
+    frame();
+    const rolled = position(poses, 0, 5);
+    expect(Math.abs(rolled[0])).toBeGreaterThan(0.005);
+    expect(Math.hypot(rolled[0], rolled[1])).toBeCloseTo(
+      Math.hypot(up[0], up[1]),
+      2
+    );
+  });
+
   it('curves to the side and up together', () => {
     const { poses, layer, frame } = setup();
     poses.add();
@@ -120,6 +153,25 @@ describe('ChainLayer', () => {
     expect(segmentAngle(poses, 0, 2)).toBeCloseTo(wave(1 / 3), 4);
     expect(segmentAngle(poses, 0, 3)).toBeCloseTo(wave(2 / 3), 4);
     expect(segmentAngle(poses, 0, 4)).toBeCloseTo(wave(1), 4);
+  });
+
+  it('runs a vertical wave up and down and still curves to the side', () => {
+    const { poses, layer, frame } = setup({
+      stiff: 0,
+      wavelength: 1,
+      vertical: true,
+    });
+    poses.add();
+    layer.set(0, 1.1, 0.5, 0, 1);
+    frame();
+
+    const tail = position(poses, 0, 5);
+    expect(tail[0]).toBeCloseTo(0, 4);
+    expect(Math.abs(tail[1])).toBeGreaterThan(0.01);
+
+    layer.set(0, 0, 0, 0.6, 1);
+    frame();
+    expect(segmentAngle(poses, 0, 4)).toBeCloseTo(-0.6, 4);
   });
 
   it('keeps the stiff front of the chain straight', () => {

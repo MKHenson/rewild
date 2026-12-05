@@ -3,6 +3,7 @@
 // camera. The open sea's share of the pool rises from the first spot that is
 // open sea under a breaking crest. The shore's share rises as a plume where a
 // crest hits rock, or as surf where a shore wave breaks, as its crest passes.
+// The blows' share rises from the blows asked for this frame.
 
 #include "./shader-lib/sea-spray-common.wgsl"
 #include "./shader-lib/water-waves.wgsl"
@@ -128,6 +129,31 @@ fn crestPassing(state : ShoreState, seconds : f32) -> f32 {
   return crest * mix(0.4, 1.0, envelope / (trains.x + trains.y));
 }
 
+// Seconds over which a blow's particles leave the blowhole.
+const BLOW_SPREAD: f32 = 0.35;
+
+// A blow particle from one of this frame's blows, or none (rise.w 0).
+fn spawnBlow(index : u32, now : f32) -> SprayParticle {
+  var next = SprayParticle(vec4f(0.0), vec4f(0.0), vec4f(0.0));
+  let count = u32(params.blowCount.x);
+  if (count == 0u) {
+    return next;
+  }
+  let slots = max(f32(arrayLength(&particles)) - params.blowCount.y, 1.0);
+  let seed = pcg(index * 7919u + pcg(u32(params.mask.w) * 31u + 17u));
+  let chance = params.blowCount.z * f32(count) / slots;
+  if (unit(seed) >= chance) {
+    return next;
+  }
+  let blow = params.blows[min(pcg(seed + 1u) % count, MAX_BLOWS - 1u)];
+  let random = unit(pcg(seed + 2u));
+  let start = now + unit(pcg(seed + 3u)) * BLOW_SPREAD;
+  next.rise = vec4f(blow.xz, start, params.blow.z * mix(0.7, 1.3, random));
+  next.shape = vec4f(1.0, random, SPRAY_BLOW, 0.0);
+  next.motion = vec4f(0.0, 0.0, blow.y, blow.w);
+  return next;
+}
+
 // A shore particle rising at `world` on try `seed`, or none (rise.w 0).
 fn spawnShore(world : vec2f, seed : u32, now : f32) -> SprayParticle {
   var next = SprayParticle(vec4f(0.0), vec4f(0.0), vec4f(0.0));
@@ -185,6 +211,11 @@ fn update(@builtin(global_invocation_id) id : vec3u) {
   let now = params.camera.w;
   let particle = particles[index];
   if (particle.rise.w > 0.0 && now - particle.rise.z < particle.rise.w) {
+    return;
+  }
+
+  if (f32(index) >= params.blowCount.y) {
+    particles[index] = spawnBlow(index, now);
     return;
   }
 

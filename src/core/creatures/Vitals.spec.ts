@@ -3,9 +3,10 @@ import { CreaturePreset } from './CreaturePresets';
 import { WaterHabitat } from './Habitat';
 import { DamageSource, WORLD_DAMAGE } from './Health';
 import { MovementSystem } from './MovementSystem';
+import { Hunt } from './modes/Hunt';
 import { Seek } from './modes/Seek';
 import { BODY_FLAIL, BODY_LIMP, BODY_STILL, BODY_SWIM } from './SwimGaits';
-import { TestSounds, TestWorld } from './testWorld';
+import { TestPrey, TestSounds, TestWorld } from './testWorld';
 import {
   BODY_FAR,
   FLOAT_DEPTH,
@@ -59,7 +60,7 @@ class Animator implements VitalsAnimator {
   }
 }
 
-function setup(preset: CreaturePreset = FISH) {
+function setup(preset: CreaturePreset = FISH, hunts = false) {
   const world = new TestWorld();
   world.height = () => -2;
   world.depth = (x) => (x < 10 ? 2 : 0);
@@ -68,11 +69,30 @@ function setup(preset: CreaturePreset = FISH) {
     world
   );
   const seek = new Seek('evade', preset.movement.modes.evade!, true);
+  const hunt = hunts
+    ? new Hunt(
+        {
+          prey: {},
+          radius: 10,
+          release: 30,
+          standoff: 4,
+          speed: 2,
+          runTime: 3,
+          runs: 2,
+          rest: [60, 60],
+          meals: {},
+          digest: 1000,
+          eagerness: 0,
+        },
+        { meaning: 'bite', reach: 0.5, damage: 5, hitAt: 0.2, cooldown: 1 },
+        WORLD_DAMAGE
+      )
+    : null;
   const movement = new MovementSystem(
     preset.movement,
     habitat,
     world,
-    [seek],
+    hunt ? [seek, hunt] : [seek],
     null,
     () => 0.5
   );
@@ -119,6 +139,50 @@ describe('Vitals', () => {
 
     run(HURT_FLEE + 0.1);
     expect(movement.alarmTime).toBe(0);
+  });
+
+  describe('turning on what hurt it', () => {
+    const diver = new TestPrey('player', [[0, -1, -1]], 100);
+    const fromDiver: DamageSource = { ...atOrigin, prey: diver };
+    const turns = (chance: number, against = ['player']): CreaturePreset => ({
+      ...FISH,
+      retaliate: { chance, below: 0.3, against },
+    });
+
+    it('hunts it by chance in place of fleeing', () => {
+      const { vitals, movement, run } = setup(turns(1), true);
+      movement.alarm(0, -1, -1, HURT_FLEE);
+      vitals.damage(5, fromDiver);
+      run(DT);
+      expect(movement.activeMode).toBe('hunt');
+      expect(movement.alarmTime).toBe(0);
+    });
+
+    it('flees when the odds go against it', () => {
+      const { vitals, movement, run } = setup(turns(0.5), true);
+      vitals.damage(5, fromDiver);
+      run(DT);
+      expect(movement.activeMode).toBe('evade');
+    });
+
+    it('flees once badly hurt', () => {
+      const { vitals, movement, run } = setup(turns(1), true);
+      vitals.damage(15, fromDiver);
+      run(DT);
+      expect(movement.activeMode).toBe('evade');
+    });
+
+    it('flees from kinds it does not turn on, or with no hunt', () => {
+      const other = setup(turns(1, ['shark']), true);
+      other.vitals.damage(5, fromDiver);
+      other.run(DT);
+      expect(other.movement.activeMode).toBe('evade');
+
+      const unarmed = setup(turns(1));
+      unarmed.vitals.damage(5, fromDiver);
+      unarmed.run(DT);
+      expect(unarmed.movement.activeMode).toBe('evade');
+    });
   });
 
   it('does not flee from the world', () => {
@@ -194,6 +258,38 @@ describe('Vitals', () => {
     run(10);
     expect(Math.abs(movement.lie)).toBeCloseTo(Math.PI, 0);
     expect(movement.y).toBeCloseTo(-FLOAT_DEPTH, 1);
+  });
+
+  it('rides the waves near the player once afloat', () => {
+    const { world, vitals, movement, run } = setup();
+    world.player = new Vector3(0, 0, 0);
+    let swell = 0;
+    world.wave = () => swell;
+    vitals.damage(100, atOrigin);
+    run(10);
+    expect(world.probes).toContain(true);
+    let worst = 0;
+    for (let t = 0; t < 4; t += DT) {
+      swell = Math.sin(t * 2) * 1.2;
+      run(DT);
+      worst = Math.max(worst, Math.abs(movement.y - (swell - FLOAT_DEPTH)));
+    }
+    expect(worst).toBeLessThan(0.3);
+  });
+
+  it('lets go of its probe away from the player and once removed', () => {
+    const { world, vitals, run } = setup();
+    world.player = new Vector3(0, 0, 0);
+    vitals.damage(100, atOrigin);
+    run(1);
+    expect(world.probes).toContain(true);
+    world.player = new Vector3(500, 0, 0);
+    run(DT);
+    expect(world.probes).not.toContain(true);
+    world.player = new Vector3(0, 0, 0);
+    run(DT);
+    vitals.release();
+    expect(world.probes).not.toContain(true);
   });
 
   it('plays its death clip to the end instead of holding its pose', () => {

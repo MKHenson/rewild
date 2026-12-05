@@ -10,6 +10,8 @@ export interface Threat {
   frightens?(kind: string): boolean;
   /** m/s added to how fast it seems to move, as a sudden thrust does. */
   jolt?: number;
+  /** True for the player, whom a creature that fears only predators ignores. */
+  readonly player?: boolean;
 }
 
 /** The threat a query found. */
@@ -46,7 +48,8 @@ export class ThreatField {
    * The threat at (x, y, z) that frightens most, into `out`: the nearest for
    * its fright, within `reach` × its fright. False when none is that near.
    * `ignore` is left out, so a predator does not fear itself, and so is any
-   * threat that does not frighten `kind`.
+   * threat that does not frighten `kind`, and the player with
+   * `predatorsOnly`.
    */
   nearest(
     x: number,
@@ -55,12 +58,13 @@ export class ThreatField {
     reach: number,
     out: ThreatSample,
     ignore: Threat | null = null,
-    kind: string | null = null
+    kind: string | null = null,
+    predatorsOnly = false
   ): boolean {
     let best = Infinity;
     for (let i = 0; i < this.threats.length; i++) {
       const threat = this.threats[i];
-      if (threat === ignore) continue;
+      if (threat === ignore || (predatorsOnly && threat.player)) continue;
       if (kind !== null && threat.frightens && !threat.frightens(kind))
         continue;
       if (threat.fright <= 0 || !threat.position(_position)) continue;

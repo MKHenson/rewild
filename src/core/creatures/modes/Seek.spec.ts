@@ -156,6 +156,22 @@ describe('Seek as evade for a swimmer', () => {
     system.update(0.05);
     expect(system.goalLevel).toBe(1);
   });
+
+  it('heads for the surface by its chance, whatever is above it', () => {
+    const world = new TestWorld();
+    const system = new MovementSystem(
+      SETTINGS,
+      { swims: true, canBe: () => true },
+      world,
+      [new Seek('evade', { ...EVADE, surface: 0.6 }, true)],
+      null,
+      () => 0.5
+    );
+    system.place(0, 5, 0, 0);
+    world.player = new Vector3(0, 8, 1);
+    system.update(0.05);
+    expect(system.goalLevel).toBe(1);
+  });
 });
 
 describe('Seek as evade from predators', () => {
@@ -169,10 +185,10 @@ describe('Seek as evade from predators', () => {
     };
   }
 
-  function hunted() {
+  function hunted(settings = EVADE) {
     const world = new TestWorld();
     world.threats = new ThreatField();
-    const seek = new Seek('evade', EVADE, true);
+    const seek = new Seek('evade', settings, true);
     const system = new MovementSystem(SETTINGS, { canBe: () => true }, world, [
       seek,
     ]);
@@ -202,6 +218,40 @@ describe('Seek as evade from predators', () => {
     system.kind = 'sardine';
     system.update(0.05);
     expect(system.activeMode).toBe('evade');
+  });
+
+  it('ignores the player when it flees only predators', () => {
+    const { world, system } = hunted({ ...EVADE, player: false });
+    world.threats!.add({ ...threat(2, 1), player: true });
+    system.update(0.05);
+    expect(system.activeMode).toBeNull();
+    world.threats!.add(threat(-4, 1));
+    system.update(0.05);
+    expect(system.activeMode).toBe('evade');
+  });
+
+  it('flees at its own speed when it has one', () => {
+    const { world, system } = hunted({ ...EVADE, speed: 1.5 });
+    world.threats!.add(threat(-2, 1));
+    for (let t = 0; t < 2; t += 0.05) system.update(0.05);
+    expect(system.activeMode).toBe('evade');
+    expect(system.speed).toBeCloseTo(1.5, 1);
+  });
+
+  it('flees at its run speed with a long glide', () => {
+    const world = new TestWorld();
+    world.threats = new ThreatField();
+    const system = new MovementSystem(
+      { ...SETTINGS, runSpeed: 10, acceleration: 20, glide: 3 },
+      { canBe: () => true },
+      world,
+      [new Seek('evade', EVADE, true)]
+    );
+    system.place(0, 0, 0, Math.PI / 2);
+    world.threats.add(threat(-2, 1));
+    for (let t = 0; t < 0.6; t += 0.05) system.update(0.05);
+    expect(system.activeMode).toBe('evade');
+    expect(system.speed).toBeCloseTo(10);
   });
 
   it('does not flee itself', () => {

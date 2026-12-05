@@ -4,8 +4,9 @@ import { CreaturePreset, DeathSettings } from './CreaturePresets';
 import { HIT_WATER_SPEED } from './CreatureSounds';
 import { HeightRange } from './Habitat';
 import { Damageable, DamageSource, Health, WORLD_DAMAGE } from './Health';
-import { GRAVITY, MovementSystem } from './MovementSystem';
+import { GRAVITY, MovementSystem, PROBE_RANGE } from './MovementSystem';
 import { BODY_FLAIL, BODY_LIMP, BODY_STILL, BODY_SWIM } from './SwimGaits';
+import { huntOf } from './modes/Hunt';
 
 export const DEFAULT_HEALTH = 100;
 export const DEFAULT_DEATH: DeathSettings = { drift: 'sink', despawn: 60 };
@@ -19,6 +20,14 @@ export const FLOAT_DEPTH = 0.05;
 export const SINK_SPEED = 0.3;
 /** m/s a body rises at, at most. */
 export const FLOAT_SPEED = 0.2;
+/** Metres from its place at the surface within which a floating body rides
+ *  the waves rather than rising to them. */
+const RIDE_REACH = 1;
+/** Seconds a floating body takes to follow the waves. */
+const RIDE_SMOOTHING = 0.1;
+/** Metres above the surface a body riding the waves still counts as in the
+ *  water, so a falling trough does not drop it from the air. */
+const RIDE_MARGIN = 0.5;
 /** Part of its body length a swimmer's pivot sits above the ground as it lies
  *  there, about half its thickness. */
 export const LIE_LIFT = 0.08;
@@ -52,7 +61,8 @@ export interface VitalsAnimator {
 /**
  * One creature's health, what it does stranded, and its procedural death.
  * Stranded, it loses health and flails, holds its pose or plays a clip by
- * preset. Hurt by something with a place, it flees from it. Dead, it plays
+ * preset. Hurt by something with a place, it flees from it, or by its
+ * preset's `retaliate` turns on it. Dead, it plays
  * its death clip or holds its pose, and sinks, floats or stays, until it is
  * `gone`; a swimmer also
  * goes limp and rolls belly up in the water, or onto its side on land.
@@ -82,6 +92,9 @@ export class Vitals implements Damageable {
   private heading = 0;
   /** Metres its pivot sits above the ground as it lies there. */
   private readonly lift: number;
+  /** The water probe a floating body near the player reads the waves with;
+   *  -1 reads the water at rest. */
+  private probe = -1;
 
   /** `length` is its body's length in metres. */
   constructor(
@@ -122,6 +135,14 @@ export class Vitals implements Damageable {
     if (this.wasStranded) this.strand(false);
     this.wasStranded = false;
     this.animator?.release();
+    this.release();
+  }
+
+  /** Lets go of its water probe, as it is removed. */
+  release(): void {
+    if (this.probe < 0) return;
+    this.movement.world.releaseProbe?.(this.probe);
+    this.probe = -1;
   }
 
   damage(amount: number, source: DamageSource): void {
@@ -131,8 +152,21 @@ export class Vitals implements Damageable {
       return;
     }
     const { point } = this;
-    if (source.position(point))
-      this.movement.alarm(point.x, point.y, point.z, HURT_FLEE);
+    if (!source.position(point)) return;
+    if (this.turnOn(source)) this.movement.alarmTime = 0;
+    else this.movement.alarm(point.x, point.y, point.z, HURT_FLEE);
+  }
+
+  /** Whether it turns on what hurt it, by its preset's `retaliate`, in
+   *  place of fleeing. */
+  private turnOn(source: DamageSource): boolean {
+    const settings = this.preset.retaliate;
+    const { prey } = source;
+    if (!settings || !prey || this.health.share < settings.below) return false;
+    if (!settings.against.includes(prey.kind)) return false;
+    const hunt = huntOf(this.movement);
+    if (!hunt || this.random() >= settings.chance) return false;
+    return hunt.retaliate(this.movement, prey);
   }
 
   /** Runs after the movement's update and before its `applyTo`. */
@@ -214,12 +248,16 @@ export class Vitals implements Damageable {
 
     const ground = world.sampleHeight(movement.x, movement.z);
     if (ground === null) return;
+    const floats = death.drift === 'float';
+    const probe = floats ? this.updateProbe() : -1;
     const wet =
-      world.sampleWater(movement.x, movement.z, water) &&
+      world.sampleWater(movement.x, movement.z, water, probe) &&
       water.wet &&
       water.level > ground;
+    const surface = water.surface;
     // A body above the water, as a bird's, falls to the surface first.
-    const inWater = wet && movement.y <= water.level;
+    const inWater =
+      wet && movement.y <= surface + (probe >= 0 ? RIDE_MARGIN : 0);
     const settle = 1 - Math.exp(-dt / SETTLE);
 
     let sway = 0;
@@ -227,9 +265,12 @@ export class Vitals implements Damageable {
       let bottom = ground;
       if (movement.habitat.heightRange?.(movement.x, movement.z, _range))
         bottom = Math.min(_range.min, water.level);
-      if (death.drift !== 'stay') {
-        const floats = death.drift === 'float';
-        const target = floats ? water.level - FLOAT_DEPTH : bottom;
+      const afloat = surface - (death.floatDepth ?? FLOAT_DEPTH);
+      if (floats && Math.abs(afloat - movement.y) < RIDE_REACH)
+        movement.y +=
+          (afloat - movement.y) * (1 - Math.exp(-dt / RIDE_SMOOTHING));
+      else if (death.drift !== 'stay') {
+        const target = floats ? afloat : bottom;
         const most = (floats ? FLOAT_SPEED : SINK_SPEED) * dt;
         movement.y += clamp((target - movement.y) * settle, -most, most);
       }
@@ -243,7 +284,7 @@ export class Vitals implements Damageable {
         this.heading + Math.sin(this.sway * 0.5) * SWAY_YAW * free;
       if (this.swims) this.roll(Math.PI * this.side, dt);
     } else {
-      const rest = wet ? water.level : ground + this.lift;
+      const rest = wet ? surface : ground + this.lift;
       movement.verticalSpeed -= GRAVITY * dt;
       movement.y += movement.verticalSpeed * dt;
       if (movement.y <= rest) {
@@ -263,6 +304,20 @@ export class Vitals implements Damageable {
     }
     movement.pitch *= 1 - settle;
     movement.lie = this.turned + sway;
+  }
+
+  /** Holds a probe while the body is near the player, so it rides the
+   *  waves there. */
+  private updateProbe(): number {
+    const { movement, point } = this;
+    const { world } = movement;
+    const near =
+      !this.gone &&
+      world.playerPosition(point) &&
+      Math.hypot(point.x - movement.x, point.z - movement.z) < PROBE_RANGE;
+    if (near && this.probe < 0) this.probe = world.acquireProbe?.() ?? -1;
+    else if (!near) this.release();
+    return this.probe;
   }
 
   private roll(target: number, dt: number): void {

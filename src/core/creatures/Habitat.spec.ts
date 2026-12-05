@@ -88,6 +88,28 @@ describe('WaterHabitat', () => {
     expect(range.max).toBeCloseTo(-1.5);
   });
 
+  it('keeps under the troughs of a rough sea', () => {
+    const world = new TestWorld();
+    world.height = () => -5;
+    world.depth = () => 4;
+    world.trough = 1;
+    const habitat = new WaterHabitat(WATER, world);
+    expect(habitat.heightRange(0, 0, range)).toBe(true);
+    expect(range.min).toBeCloseTo(-4.5);
+    expect(range.max).toBeCloseTo(-2.5);
+  });
+
+  it('is not stranded by the troughs where the water is shallow', () => {
+    const world = new TestWorld();
+    world.height = () => -5;
+    world.depth = () => 4;
+    world.trough = 10;
+    const habitat = new WaterHabitat(WATER, world);
+    expect(habitat.stranded(0, 0)).toBe(false);
+    expect(habitat.heightRange(0, 0, range)).toBe(true);
+    expect(range.max).toBeGreaterThan(range.min);
+  });
+
   it('is stranded on land and in water too shallow for its margins', () => {
     const world = new TestWorld();
     const habitat = new WaterHabitat(WATER, world);
@@ -204,6 +226,7 @@ describe('spawnRange', () => {
     expect(water).toEqual({
       spawn: WATER_SPAWN_RADIUS,
       despawn: WATER_DESPAWN_RADIUS,
+      spacing: 0,
     });
     expect(spawnRange(LAND).spawn).toBeGreaterThan(water.spawn);
   });
@@ -216,11 +239,13 @@ describe('spawnRange', () => {
         surfaceMargin: 0,
         spawnRadius: 120,
         despawnRadius: 150,
+        groupSpacing: 400,
       })
-    ).toEqual({ spawn: 120, despawn: 150 });
+    ).toEqual({ spawn: 120, despawn: 150, spacing: 400 });
     expect(spawnRange({ ...LAND, spawnRadius: 200 })).toEqual({
       spawn: 200,
       despawn: 200,
+      spacing: 0,
     });
   });
 });
@@ -347,6 +372,7 @@ describe('BedHabitat', () => {
     expect(spawnRange({ type: 'bed' })).toEqual({
       spawn: WATER_SPAWN_RADIUS,
       despawn: WATER_DESPAWN_RADIUS,
+      spacing: 0,
     });
   });
 });

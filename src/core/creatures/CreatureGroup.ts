@@ -12,6 +12,8 @@ export class CreatureGroup {
   level = 0.5;
   /** The hunt members share, while one is on. */
   pack: PackHunt | null = null;
+  /** Its pack hunters hunt on sight until they are fed. */
+  hungry = false;
 
   /** Whether the home is on the move, so members travel as one. */
   get moving(): boolean {
@@ -32,6 +34,7 @@ export class CreatureGroup {
   /** Lets every member go. */
   clear(): void {
     this.pack = null;
+    this.hungry = false;
     for (let i = 0; i < this.members.length; i++)
       if (this.members[i].group === this) this.members[i].group = null;
     this.members.length = 0;

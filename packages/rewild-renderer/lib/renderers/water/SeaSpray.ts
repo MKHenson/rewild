@@ -26,8 +26,15 @@ const PARTICLE_BYTES = 48;
 const MASK_TEXELS = 64;
 const MASK_REFRESH = 1;
 
+/** Blows asked for in one frame, at most: MAX_BLOWS in sea-spray-common.wgsl. */
+export const MAX_BLOWS = 8;
+/** Particles at the end of the pool kept for blows. */
+export const BLOW_PARTICLES = 512;
+/** Particles each blow takes, about. */
+const BLOW_PUFFS = 60;
+
 // SprayParams in sea-spray-common.wgsl.
-const PARAMS_FLOATS = 76;
+const PARAMS_FLOATS = 84 + MAX_BLOWS * 4;
 
 /** How a puff looks; blended by the windiness between two ends. */
 export interface SprayShape {
@@ -63,6 +70,8 @@ export interface SpraySettings {
   shoreShare: number;
   /** Windiness 0..1 below which no surf rises. */
   surfMinWindiness: number;
+  /** A whale's blow at size 1. */
+  blow: SprayShape;
   /** Metres of wave height a plume needs. */
   impactMinHeight: number;
   /** Metres of wave height at which surf and plumes are at full strength. */
@@ -82,6 +91,7 @@ export const DEFAULT_SPRAY: SpraySettings = {
   drift: 2,
   surf: { size: 12, rise: 1.8, lifetime: 2.2, opacity: 0.05 },
   impact: { size: 7, rise: 6, lifetime: 3, opacity: 0.15 },
+  blow: { size: 10.5, rise: 7, lifetime: 6, opacity: 0.2 },
   shoreShare: 0.25,
   surfMinWindiness: 0.7,
   impactMinHeight: 1,
@@ -122,7 +132,11 @@ export class SeaSpray {
     storm: { ...DEFAULT_SPRAY.storm },
     surf: { ...DEFAULT_SPRAY.surf },
     impact: { ...DEFAULT_SPRAY.impact },
+    blow: { ...DEFAULT_SPRAY.blow },
   };
+
+  private blowCount = 0;
+  private blowData = new Float32Array(MAX_BLOWS * 4);
 
   private particles: GPUBuffer;
   private params: GPUBuffer;
@@ -204,6 +218,14 @@ export class SeaSpray {
     });
   }
 
+  /** Throws up a whale's blow from world (x, y, z) next update, `size` times
+   *  the blow shape. Past MAX_BLOWS in one frame it is dropped. */
+  blow(x: number, y: number, z: number, size: number): void {
+    if (this.blowCount >= MAX_BLOWS) return;
+    this.blowData.set([x, y, z, size], this.blowCount * 4);
+    this.blowCount++;
+  }
+
   /**
    * Advances the spray by `deltaSeconds` and spawns new puffs. `wind` is the
    * sky's wind (direction xz, windiness); `sun` the key light's radiance, rgb;
@@ -252,7 +274,7 @@ export class SeaSpray {
     );
     d.set([sun[0], sun[1], sun[2], 1], 20);
     this.packCamera(camera);
-    const { surf, impact } = settings;
+    const { surf, impact, blow } = settings;
     d.set([surf.size, surf.rise, surf.lifetime, surf.opacity], 64);
     d.set([impact.size, impact.rise, impact.lifetime, impact.opacity], 68);
     d.set(
@@ -264,6 +286,13 @@ export class SeaSpray {
       ],
       72
     );
+    d.set([blow.size, blow.rise, blow.lifetime, blow.opacity], 76);
+    d.set(
+      [this.blowCount, SPRAY_PARTICLES - BLOW_PARTICLES, BLOW_PUFFS, 0],
+      80
+    );
+    d.set(this.blowData, 84);
+    this.blowCount = 0;
     device.queue.writeBuffer(this.params, 0, d);
 
     const encoder = device.createCommandEncoder({ label: 'sea spray update' });

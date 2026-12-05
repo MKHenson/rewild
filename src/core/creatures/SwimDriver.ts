@@ -1,3 +1,4 @@
+import { ChainFlop } from './ChainFlop';
 import { SwimSettings } from './CreaturePresets';
 import { wrapAngle } from './MovementSystem';
 import {
@@ -27,8 +28,18 @@ export interface SwimSource {
   readonly heading: number;
   /** Radians, positive nose up. */
   readonly pitch: number;
+  /** Radians it rolls about its length, and lies over as it dies or strands. */
+  readonly roll?: number;
+  readonly lie?: number;
   readonly stranded: boolean;
   readonly activeMode: string | null;
+  /** Share of its stroke it beats. Left out, all of it. */
+  readonly strokeGain?: number;
+  /** Radians its spine curves up, in place of the curve of its climb. Left
+   *  out or NaN, its climb sets it. */
+  readonly bend?: number;
+  /** Tail beats a second it holds to. Left out or NaN, its gait sets it. */
+  readonly beat?: number;
 }
 
 /** What the driver bends. SkinnedInstance is one. */
@@ -39,6 +50,13 @@ export interface SwimTarget {
     curve: number,
     weight: number,
     rise: number
+  ): void;
+  /** Radians the chain turns at each flop point behind its pivot, positive
+   *  turning the back toward +X, up, and rolling it as the body rolls. */
+  setChainFlop?(
+    yaw: ArrayLike<number>,
+    pitch: ArrayLike<number>,
+    roll: ArrayLike<number>
   ): void;
 }
 
@@ -60,6 +78,8 @@ export class SwimDriver {
   private lastHeading = 0;
   private lastPitch = 0;
   private lastMode: string | null = null;
+  private readonly flop: ChainFlop | null;
+  private lastRoll = 0;
 
   /** `length` is the bent chain's length in metres. */
   constructor(
@@ -74,6 +94,7 @@ export class SwimDriver {
     this.target = target;
     this.animator = animator;
     this.gaits = new SwimGaits(settings, 1, random);
+    this.flop = settings.flop ? new ChainFlop(settings.flop) : null;
   }
 
   get gait(): SwimGait {
@@ -111,6 +132,8 @@ export class SwimDriver {
     this.lastPitch = pitch;
     this.lastMode = null;
     this.gaits.reset(0);
+    this.lastRoll = 0;
+    this.flop?.reset();
   }
 
   /** `body` is a BODY_ constant; left out, it swims, or lies still while
@@ -121,9 +144,11 @@ export class SwimDriver {
     body = source.stranded ? BODY_STILL : BODY_SWIM
   ): void {
     if (dt <= 0) return;
-    const turn = wrapAngle(source.heading - this.lastHeading) / dt;
+    const turned = wrapAngle(source.heading - this.lastHeading);
+    const turn = turned / dt;
     this.lastHeading = source.heading;
-    const climb = (source.pitch - this.lastPitch) / dt;
+    const pitched = source.pitch - this.lastPitch;
+    const climb = pitched / dt;
     this.lastPitch = source.pitch;
 
     const mode = source.activeMode;
@@ -136,16 +161,47 @@ export class SwimDriver {
       this.dash();
     this.lastMode = mode;
 
-    if (this.gaits.step(0, dt, source.speed, turn, this.length, body, climb))
+    const beat = source.beat ?? NaN;
+    if (
+      this.gaits.step(0, dt, source.speed, turn, this.length, body, climb, beat)
+    )
       this.dash();
 
+    const bend = source.bend ?? NaN;
+    const rise = Number.isNaN(bend) ? this.rise : bend;
     this.target.setChainWave(
       this.phase,
-      this.amplitude,
+      this.amplitude * (source.strokeGain ?? 1),
       this.curve,
       1,
-      this.rise
+      rise
     );
+
+    if (this.flop) this.flopBy(dt, source, turned, pitched, rise);
+  }
+
+  /** Turns the change in heading, pitch and roll into turns about the body's
+   *  own axes, and steps the flop by them. */
+  private flopBy(
+    dt: number,
+    source: SwimSource,
+    turned: number,
+    pitched: number,
+    rise: number
+  ): void {
+    const flop = this.flop!;
+    const roll = (source.roll ?? 0) + (source.lie ?? 0);
+    const rolled = wrapAngle(roll - this.lastRoll);
+    this.lastRoll = roll;
+    const cosPitch = Math.cos(source.pitch);
+    const sinPitch = Math.sin(source.pitch);
+    const cosRoll = Math.cos(roll);
+    const sinRoll = Math.sin(roll);
+    const up = cosRoll * pitched - sinRoll * cosPitch * turned;
+    const round = sinRoll * pitched + cosRoll * cosPitch * turned;
+    const along = sinPitch * turned + rolled;
+    flop.update(dt, round, up, along, this.curve, rise);
+    this.target.setChainFlop?.(flop.yaw.flop, flop.pitch.flop, flop.roll.flop);
   }
 
   private dash(): void {
