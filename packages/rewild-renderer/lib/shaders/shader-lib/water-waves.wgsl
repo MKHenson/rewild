@@ -46,6 +46,8 @@ struct Waves {
   // xy: the shore trains' phases the previous frame drew with, for motion
   // vectors. See shorePrevious in shore-waves.wgsl.
   previous : vec4f,
+  // xy: the surface foam map's centre from the origin (SurfaceFoam).
+  surfaceFoam : vec4f,
 }
 
 // 0..1: the share of the sea's height water `depth` metres deep holds, for

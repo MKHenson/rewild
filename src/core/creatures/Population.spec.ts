@@ -16,7 +16,7 @@ const SPAN = 200;
 class TestSite implements PopulationSite {
   weight: (x: number, z: number) => number = () => 1;
   habitats: Record<string, Habitat> = {};
-  range: SpawnRange = { spawn: 60, despawn: 80 };
+  range: SpawnRange = { spawn: 60, despawn: 80, spacing: 0 };
 
   biomeWeight(_name: string, x: number, z: number): number {
     return this.weight(x, z);
@@ -103,6 +103,24 @@ describe('Population', () => {
       )
     ).toBeGreaterThan(50);
     expect(far.home.x).toBe(farX);
+  });
+
+  it('keeps each group of a kind its spacing from the others', () => {
+    const dense = setup({ ...DEER, density: 2 });
+    dense.population.planAround(0, 0);
+    const spaced = setup({ ...DEER, density: 2 });
+    spaced.site.range = { ...spaced.site.range, spacing: 150 };
+    spaced.population.planAround(0, 0);
+
+    const { records } = spaced.population;
+    expect(records.length).toBeGreaterThan(1);
+    expect(records.length).toBeLessThan(dense.population.records.length);
+    for (const a of records)
+      for (const b of records)
+        if (a !== b)
+          expect(
+            Math.hypot(a.home.x - b.home.x, a.home.z - b.home.z)
+          ).toBeGreaterThanOrEqual(150);
   });
 
   it('leaves a shown home to its actors', () => {

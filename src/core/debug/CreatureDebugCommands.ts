@@ -4,6 +4,7 @@ import { Player } from '../routing/player/Player';
 import { SCHOOL_BUDGET, getCreatureSpawner } from '../routing/CreatureSpawner';
 import { SIM_RADIUS } from '../creatures/Population';
 import { Hunt } from '../creatures/modes/Hunt';
+import { CreatureWatch } from './CreatureWatch';
 
 /** Metres from a creature `goToCreature` puts the player. */
 const VISIT_DISTANCE = 4;
@@ -51,6 +52,32 @@ function pickCreature(command: string, index: number): Creature | null {
 // mounted, the chunk under it having heights, the biome weight and the habitat
 // at its home, and its distance; these print them apart.
 export function registerCreatureDebugCommands() {
+  (window as any).watchCreatures = (kind?: string) => {
+    CreatureWatch.watch(kind ?? null);
+    console.log(
+      kind
+        ? `watchCreatures('${kind}') — the panel follows the nearest group of ` +
+            `${kind}, and keeps to it until none of it is left. Columns: mode ` +
+            `(! while alarmed), the action that has its body, play (its turn ` +
+            `and seconds left, or seconds to its next bout), hunt (phase, ` +
+            `fullness, prey), breath (phase, seconds), health, speed, depth ` +
+            `under the surface, metres from its home and from you. A school ` +
+            `kind, such as 'sardine-school', shows the nearest school as a ` +
+            `whole: its state, members, threat, home, spread and speed. ` +
+            `watchCreatures() closes it.`
+        : 'watchCreatures() — closed. watchCreatures(kind) watches a kind, ' +
+            "such as 'orca'."
+    );
+  };
+
+  (window as any).watchedAct = (action = 'leap', index = 0) => {
+    console.log(
+      `watchedAct('${action}', ${index}) — ${CreatureWatch.act(action, index)}. ` +
+        "Actions: 'leap', 'slap', 'spyhop', 'play', 'inspect'. index is the " +
+        "panel's # column."
+    );
+  };
+
   (window as any).showCreatureSpawns = (limit = 20, creature?: string) => {
     const spawner = getCreatureSpawner();
     if (!spawner) {

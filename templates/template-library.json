@@ -234,6 +234,28 @@
       }
     },
     {
+      "name": "orca",
+      "type": "asset",
+      "preset": "orca",
+      "clips": { "idle": "pose", "walk": "swim", "run": "swim" },
+      "clipSpeeds": { "swim": 2 },
+      "bones": {
+        "spine": [
+          "Orca_spine3_Bone",
+          "Orca_spine2_Bone",
+          "Orca_spine1_Bone",
+          "Orca_tail1_Bone",
+          "Orca_tail2_Bone",
+          "Orca_tail3_Bone",
+          "Orca_tail4_Bone"
+        ],
+        "lookAt": ["Orca_head_Bone"]
+      },
+      "resource": {
+        "geometryId": "orca"
+      }
+    },
+    {
       "name": "sardine-school",
       "type": "asset",
       "school": "sardine",

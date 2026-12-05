@@ -20,15 +20,29 @@ import { Threat, ThreatSample } from './Threats';
 export interface CreatureWorld {
   /** Ground height at world (x, z); null where it is not loaded. */
   sampleHeight(x: number, z: number): number | null;
-  /** The water at world (x, z) into `out`. */
-  sampleWater(x: number, z: number, out: WaterQuerySample): boolean;
+  /** The water at world (x, z) into `out`. With a `probe` from
+   *  `acquireProbe`, `out.surface` takes the waves there too, a few frames
+   *  late. */
+  sampleWater(
+    x: number,
+    z: number,
+    out: WaterQuerySample,
+    probe?: number
+  ): boolean;
+  /** Metres the waves' troughs fall below the rest level over `water`.
+   *  Left out, the water is calm. */
+  troughDepth?(water: WaterQuerySample): number;
+  /** Takes a probe that reads the waves; -1 when none is free. */
+  acquireProbe?(): number;
+  releaseProbe?(probe: number): void;
   /** A water type's index in the palette `typeWeights` follows, or -1. */
   waterTypeIndex(name: WaterType['name']): number;
   /** The player's position into `out`; false when there is no player. */
   playerPosition(out: Vector3): boolean;
   /** The threat that frightens most at (x, y, z) within `reach` metres for
    *  its fright, into `out`, other than `ignore` and among those that
-   *  frighten `kind`. False when none is that near. */
+   *  frighten `kind`, leaving out the player with `predatorsOnly`. False when
+   *  none is that near. */
   nearestThreat(
     x: number,
     y: number,
@@ -36,7 +50,8 @@ export interface CreatureWorld {
     reach: number,
     out: ThreatSample,
     ignore?: Threat | null,
-    kind?: string | null
+    kind?: string | null,
+    predatorsOnly?: boolean
   ): boolean;
   /** The prey a predator at (x, y, z) wants most, as `PreyField.nearest`. */
   nearestPrey(
@@ -46,7 +61,8 @@ export interface CreatureWorld {
     appetite: Appetite,
     reach: number,
     out: PreySample,
-    range?: PreyRange | null
+    range?: PreyRange | null,
+    dive?: number
   ): boolean;
 }
 
@@ -76,8 +92,12 @@ export interface Habitat {
   /** Whether the point is the wrong medium, where the creature stays still. */
   stranded?(x: number, z: number): boolean;
   /** The heights over a point into `out`; false where there are none. Left
-   *  out, the creature stands on the ground. */
-  heightRange?(x: number, z: number, out: HeightRange): boolean;
+   *  out, the creature stands on the ground. `dive` is metres a swimmer may go
+   *  under its band, as far as its bed margin. */
+  heightRange?(x: number, z: number, out: HeightRange, dive?: number): boolean;
+  /** World height of the water surface at (x, z), with the waves `probe`
+   *  reads, or at rest with -1. Null over dry ground. */
+  surface?(x: number, z: number, probe: number): number | null;
 }
 
 /** Spawn radius on land and in the air, where the player sees far. */
@@ -91,6 +111,8 @@ export const WATER_DESPAWN_RADIUS = 80;
 export const SLOPE_STEP = 0.5;
 /** Metres of water a bed creature that walks on land treats as land. */
 export const WADE_DEPTH = 0.1;
+/** Metres of swim band the troughs leave, at least, where the water has it. */
+const TROUGH_ROOM = 0.1;
 /** Selector coverage above which a point passes. */
 export const HABITAT_PASS = 0.5;
 
@@ -146,10 +168,11 @@ function slopeDegrees(
 }
 
 /** Metres from the player inside which a group spawns and past which it
- *  despawns. */
+ *  despawns, and a new group keeps from others of its kind. */
 export interface SpawnRange {
   spawn: number;
   despawn: number;
+  spacing: number;
 }
 
 /** The spawn range a habitat sets, or its type's default. */
@@ -159,7 +182,11 @@ export function spawnRange(settings: HabitatSettings): SpawnRange {
     settings.spawnRadius ?? (water ? WATER_SPAWN_RADIUS : SPAWN_RADIUS);
   const despawn =
     settings.despawnRadius ?? (water ? WATER_DESPAWN_RADIUS : DESPAWN_RADIUS);
-  return { spawn, despawn: Math.max(despawn, spawn) };
+  return {
+    spawn,
+    despawn: Math.max(despawn, spawn),
+    spacing: settings.groupSpacing ?? 0,
+  };
 }
 
 export class LandHabitat implements Habitat {
@@ -229,13 +256,27 @@ export class WaterHabitat implements Habitat {
     return !this.heightRange(x, z, this.range);
   }
 
+  surface(x: number, z: number, probe: number): number | null {
+    const { water } = this;
+    if (!this.world.sampleWater(x, z, water, probe) || !water.wet) return null;
+    return water.surface;
+  }
+
   /** The swim band over any water with room for it, whatever its depth, shore
    *  or type. */
-  heightRange(x: number, z: number, out: HeightRange): boolean {
+  heightRange(x: number, z: number, out: HeightRange, dive = 0): boolean {
     const { settings, water } = this;
     if (!this.world.sampleWater(x, z, water) || !water.wet) return false;
+    // Measured from the troughs, so it stays under the waves in a rough sea,
+    // as far as the water has room: rough water never strands it.
     out.min = water.ground + settings.bedMargin;
-    out.max = water.level - settings.surfaceMargin;
+    const room = water.level - settings.surfaceMargin - out.min - TROUGH_ROOM;
+    const trough = Math.min(
+      this.world.troughDepth?.(water) ?? 0,
+      Math.max(0, room)
+    );
+    const top = water.level - trough;
+    out.max = top - settings.surfaceMargin;
     const { swim } = settings;
     if (swim) {
       const [near, far] = swim.band;
@@ -243,8 +284,8 @@ export class WaterHabitat implements Habitat {
         out.min = Math.max(out.min, water.ground + near);
         out.max = Math.min(out.max, water.ground + far);
       } else {
-        out.min = Math.max(out.min, water.level - far);
-        out.max = Math.min(out.max, water.level - near);
+        out.min = Math.max(out.min, top - far - dive);
+        out.max = Math.min(out.max, top - near);
       }
     }
     return out.min < out.max;

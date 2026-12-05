@@ -49,6 +49,10 @@ import { assetUrls } from './managers/AssetUrls';
 import { FrameMotion } from './renderers/motion/FrameMotion';
 import { MotionDebugRenderer } from './renderers/motion/MotionDebugRenderer';
 import {
+  ParticleStage,
+  ParticleSystem,
+} from './renderers/particles/ParticleSystem';
+import {
   TemporalUpscalePass,
   UPSCALE_FACTOR,
 } from './post-processes/TemporalUpscalePass';
@@ -210,6 +214,9 @@ export class Renderer {
 
   /** The opaque scene copied for water to refract, when water is in view. */
   readonly refraction = new RefractionCapture();
+
+  /** Bursts of particles: blood, dust, splashes. */
+  readonly particles = new ParticleSystem();
 
   /** Portals updated every frame, in view or not. */
   private readonly portals: PortalPass[] = [];
@@ -632,6 +639,7 @@ export class Renderer {
     this.sceneGpuTimer.dispose();
     this.uiGpuTimer.dispose();
     this.refraction.dispose();
+    this.particles.dispose();
     for (const effect of this.frameEffects) effect.dispose();
     this.ambientOcclusion.dispose();
     this.frameCompositor.dispose();
@@ -1235,6 +1243,7 @@ export class Renderer {
     this.delta = deltaTime;
     this.totalDeltaTime += deltaTime;
     this.lastTime = currentTime;
+    this.particles.update(deltaTime / 1000);
 
     const metrics = this.metrics;
     metrics.beginFrame();
@@ -1491,12 +1500,26 @@ export class Renderer {
         sceneColorView
       );
 
-      // Above the water, see-through skins land in the refraction capture,
-      // so the water refracts and absorbs them like the bed. Under it they
-      // draw after the composite and fog themselves.
+      // Above the water, see-through skins and particles under the sea land
+      // in the refraction capture, so the water refracts and absorbs them
+      // like the bed. Under it they draw after the composite and fog
+      // themselves.
       const seeThroughFirst = !this.terrainRenderer.underWater.submerged;
-      if (seeThroughFirst)
-        this.renderSeeThrough(encoder, renderList, compositeEnd, sceneColorView);
+      if (seeThroughFirst) {
+        this.renderSeeThrough(
+          encoder,
+          renderList,
+          compositeEnd,
+          sceneColorView
+        );
+        this.particles.render(
+          this,
+          encoder,
+          sceneColorView,
+          camera.camera,
+          ParticleStage.BelowSea
+        );
+      }
 
       if (hasWater) {
         this.refraction.capture(
@@ -1504,6 +1527,7 @@ export class Renderer {
           encoder,
           this.sceneColorTexture!,
           this.depthTexture,
+          this.particles.seaDepth,
           camera.camera,
           this.sceneGpuTimer.writes('refraction')
         );
@@ -1586,8 +1610,8 @@ export class Renderer {
           sceneColorView
         );
 
-      // Spray and marine snow fog themselves, so they draw over the composite,
-      // not under it.
+      // Spray, marine snow and particles fog themselves, so they draw over
+      // the composite, not under it.
       this.terrainRenderer.renderSeaSpray(
         this,
         postProcessingEncoder,
@@ -1598,6 +1622,13 @@ export class Renderer {
         postProcessingEncoder,
         sceneColorView,
         camera.camera
+      );
+      this.particles.render(
+        this,
+        postProcessingEncoder,
+        sceneColorView,
+        camera.camera,
+        seeThroughFirst ? ParticleStage.AboveSea : ParticleStage.InWater
       );
 
       device.queue.submit([postProcessingEncoder.finish()]);

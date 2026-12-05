@@ -3,6 +3,7 @@ import { Transform } from 'rewild-renderer';
 import { BehaviourState } from 'rewild-routing';
 import { MovementSettings } from './CreaturePresets';
 import { AirHabitat, BedHabitat, Habitat, WaterHabitat } from './Habitat';
+import { CreatureGroup } from './CreatureGroup';
 import { IMovementMode, MovementSystem } from './MovementSystem';
 import { TestAnimator, TestSounds, TestWorld } from './testWorld';
 
@@ -658,5 +659,106 @@ describe('MovementSystem on the bed', () => {
     for (let t = 0; t < 3; t += 0.05) system.update(0.05);
     expect(system.roll).toBeCloseTo(Math.atan(0.5), 2);
     expect(system.pitch).toBeCloseTo(0, 5);
+  });
+});
+
+describe('MovementSystem keeping space', () => {
+  function pair(space: number | undefined) {
+    const world = new TestWorld();
+    const group = new CreatureGroup();
+    const settings: MovementSettings = { ...SETTINGS, space };
+    const systems = [0, 1].map(() => {
+      const system = new MovementSystem(settings, anywhere, world, [
+        new GoalMode('a'),
+      ]);
+      system.length = 4;
+      group.join(system);
+      return system;
+    });
+    return { systems };
+  }
+
+  it('steers round a group mate ahead of it', () => {
+    const { systems } = pair(1);
+    const [mover, still] = systems;
+    (mover.modes[0] as GoalMode).goalZ = 20;
+    (still.modes[0] as GoalMode).wants = 0;
+    mover.place(0, 0, 0, 0);
+    still.place(0.2, 0, 8, 0);
+    let closest = Infinity;
+    for (let t = 0; t < 25; t += 0.05) {
+      mover.update(0.05);
+      closest = Math.min(closest, Math.hypot(mover.x - 0.2, mover.z - 8));
+    }
+    expect(closest).toBeGreaterThan(2);
+    expect(mover.z).toBeGreaterThan(15);
+  });
+
+  it('eases out of a group mate it overlaps', () => {
+    const { systems } = pair(1);
+    for (const system of systems) (system.modes[0] as GoalMode).wants = 0;
+    systems[0].place(0, 0, 0, 0);
+    systems[1].place(1, 0, 0, 0);
+    for (let t = 0; t < 3; t += 0.05)
+      for (const system of systems) system.update(0.05);
+    expect(Math.abs(systems[1].x - systems[0].x)).toBeGreaterThan(3.5);
+  });
+
+  it('keeps no space without the setting', () => {
+    const { systems } = pair(undefined);
+    for (const system of systems) (system.modes[0] as GoalMode).wants = 0;
+    systems[0].place(0, 0, 0, 0);
+    systems[1].place(1, 0, 0, 0);
+    for (let t = 0; t < 1; t += 0.05)
+      for (const system of systems) system.update(0.05);
+    expect(systems[1].x - systems[0].x).toBeCloseTo(1);
+  });
+});
+
+describe('MovementSystem stamina', () => {
+  function sprinter() {
+    const mode = new GoalMode('a');
+    mode.goalZ = 1000;
+    mode.speed = 10;
+    const system = new MovementSystem(
+      {
+        ...SETTINGS,
+        runSpeed: 10,
+        acceleration: 20,
+        stamina: { easy: 4, sprint: 5, recover: 10 },
+      },
+      anywhere,
+      new TestWorld(),
+      [mode]
+    );
+    system.place(0, 0, 0, 0);
+    const run = (seconds: number) => {
+      for (let t = 0; t < seconds; t += 0.05) system.update(0.05);
+    };
+    return { mode, system, run };
+  }
+
+  it('sprints at its run speed while fresh', () => {
+    const { system, run } = sprinter();
+    run(1);
+    expect(system.speed).toBeCloseTo(10);
+  });
+
+  it('tires to its easy speed', () => {
+    const { system, run } = sprinter();
+    run(10);
+    expect(system.stamina).toBeLessThan(0.1);
+    expect(system.speed).toBeLessThan(5);
+  });
+
+  it('recovers below its easy speed', () => {
+    const { mode, system, run } = sprinter();
+    run(10);
+    mode.speed = 2;
+    run(10);
+    expect(system.stamina).toBe(1);
+    mode.speed = 10;
+    run(1);
+    expect(system.speed).toBeCloseTo(10);
   });
 });

@@ -14,6 +14,12 @@ export class TestWorld implements CreatureWorld {
   height: (x: number, z: number) => number | null = () => 0;
   depth: (x: number, z: number) => number = () => 0;
   shore: (x: number, z: number) => number = () => 0;
+  /** Metres the waves lift the surface over its level, where a probe reads them. */
+  wave: (x: number, z: number) => number = () => 0;
+  /** Metres the troughs fall below the rest level. */
+  trough = 0;
+  /** Probes taken, by index; true while taken. */
+  probes: boolean[] = [];
   /** Water type names by palette index. All the water is the first type. */
   palette: string[] = ['lake'];
   player: Vector3 | null = null;
@@ -24,7 +30,12 @@ export class TestWorld implements CreatureWorld {
     return this.height(x, z);
   }
 
-  sampleWater(x: number, z: number, out: WaterQuerySample): boolean {
+  sampleWater(
+    x: number,
+    z: number,
+    out: WaterQuerySample,
+    probe = -1
+  ): boolean {
     const ground = this.height(x, z);
     if (ground === null) return false;
     const depth = this.depth(x, z);
@@ -33,9 +44,26 @@ export class TestWorld implements CreatureWorld {
     out.depth = depth;
     out.level = depth > 0 ? ground + depth : -Infinity;
     out.shore = depth > 0 ? this.shore(x, z) : 0;
+    out.waveHeight = depth > 0 && this.probes[probe] ? this.wave(x, z) : 0;
+    out.surface = out.level + out.waveHeight;
     out.typeWeights.fill(0);
     out.typeWeights[0] = 1;
     return true;
+  }
+
+  troughDepth(): number {
+    return this.trough;
+  }
+
+  acquireProbe(): number {
+    const free = this.probes.indexOf(false);
+    const probe = free < 0 ? this.probes.length : free;
+    this.probes[probe] = true;
+    return probe;
+  }
+
+  releaseProbe(probe: number): void {
+    if (probe >= 0) this.probes[probe] = false;
   }
 
   waterTypeIndex(name: string): number {
@@ -56,11 +84,21 @@ export class TestWorld implements CreatureWorld {
     reach: number,
     out: ThreatSample,
     ignore: Threat | null = null,
-    kind: string | null = null
+    kind: string | null = null,
+    predatorsOnly = false
   ): boolean {
     if (this.threats)
-      return this.threats.nearest(x, y, z, reach, out, ignore, kind);
-    if (!this.player) return false;
+      return this.threats.nearest(
+        x,
+        y,
+        z,
+        reach,
+        out,
+        ignore,
+        kind,
+        predatorsOnly
+      );
+    if (!this.player || predatorsOnly) return false;
     const distance = Math.hypot(
       this.player.x - x,
       this.player.y - y,
@@ -83,9 +121,10 @@ export class TestWorld implements CreatureWorld {
     appetite: Appetite,
     reach: number,
     out: PreySample,
-    range: PreyRange | null = null
+    range: PreyRange | null = null,
+    dive = 0
   ): boolean {
-    return this.prey.nearest(x, y, z, appetite, reach, out, range);
+    return this.prey.nearest(x, y, z, appetite, reach, out, range, dive);
   }
 }
 
@@ -93,12 +132,23 @@ export class TestWorld implements CreatureWorld {
 export class TestPrey implements Prey {
   readonly members: Vector3[];
   readonly health: number[];
+  /** Bites left on each member's body once dead. */
+  readonly food: number[];
   /** Blows dealt, as their amounts. */
   readonly blows: number[] = [];
+  /** Shares of a body each bite took. */
+  readonly eaten: number[] = [];
 
-  constructor(readonly kind: string, points: number[][], health = 1) {
+  /** With `food`, a killed member leaves a body of that many bites. */
+  constructor(
+    readonly kind: string,
+    points: number[][],
+    health = 1,
+    readonly bodyFood = 0
+  ) {
     this.members = points.map(([x, y, z]) => new Vector3(x, y, z));
     this.health = points.map(() => health);
+    this.food = points.map(() => bodyFood);
   }
 
   get count(): number {
@@ -127,9 +177,25 @@ export class TestPrey implements Prey {
     this.blows.push(amount);
     this.health[i] -= amount;
     if (this.health[i] > 0) return false;
+    if (!this.bodyFood) this.remove(i);
+    return true;
+  }
+
+  bites(i: number): number {
+    return this.health[i] <= 0 ? this.food[i] : 0;
+  }
+
+  eat(i: number): number {
+    if (this.bites(i) <= 0) return 0;
+    this.eaten.push(1 / this.bodyFood);
+    if (--this.food[i] <= 0) this.remove(i);
+    return 1 / this.bodyFood;
+  }
+
+  private remove(i: number): void {
     this.members.splice(i, 1);
     this.health.splice(i, 1);
-    return true;
+    this.food.splice(i, 1);
   }
 }
 
@@ -181,5 +247,13 @@ export class TestSounds implements CreatureSounds {
 
   named(name: string): number[][] {
     return this.calls.filter((c) => c.name === name).map((c) => c.args);
+  }
+
+  blow(x: number, y: number, z: number, size: number): void {
+    this.calls.push({ name: 'blow', args: [x, y, z, size] });
+  }
+
+  call(sound: string, x: number, y: number, z: number, size: number): void {
+    this.calls.push({ name: `call ${sound}`, args: [x, y, z, size] });
   }
 }

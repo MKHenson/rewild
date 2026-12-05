@@ -31,7 +31,8 @@ const LAKE_OFFSET = SWASH_OFFSET + 4;
 const LAKE_TYPES_OFFSET = LAKE_OFFSET + 4;
 const LAKE_FOAM_WIDTH_OFFSET = LAKE_TYPES_OFFSET + 4;
 export const WAVE_PREVIOUS_OFFSET = LAKE_FOAM_WIDTH_OFFSET + 4;
-export const WAVE_UNIFORM_FLOATS = WAVE_PREVIOUS_OFFSET + 4;
+const SURFACE_FOAM_OFFSET = WAVE_PREVIOUS_OFFSET + 4;
+export const WAVE_UNIFORM_FLOATS = SURFACE_FOAM_OFFSET + 4;
 
 /** Per frame, what the water shader takes besides the ocean textures. */
 export interface WaveFrame {
@@ -80,6 +81,9 @@ export interface WaveFrame {
   swash: number;
   /** Strength of the terrain's wet band; 1 is the default. */
   wetBand: number;
+  /** World xz of the surface foam map's centre (SurfaceFoam). */
+  surfaceFoamX: number;
+  surfaceFoamZ: number;
 }
 
 /**
@@ -216,6 +220,10 @@ export class WaterWaves {
       out[LAKE_TYPES_OFFSET + t] = this.lapping[t];
       out[LAKE_FOAM_WIDTH_OFFSET + t] = this.shoreFoamWidths[t];
     }
+    out[SURFACE_FOAM_OFFSET] = frame.surfaceFoamX - this.originX;
+    out[SURFACE_FOAM_OFFSET + 1] = frame.surfaceFoamZ - this.originZ;
+    out[SURFACE_FOAM_OFFSET + 2] = 0;
+    out[SURFACE_FOAM_OFFSET + 3] = 0;
   }
 }
 

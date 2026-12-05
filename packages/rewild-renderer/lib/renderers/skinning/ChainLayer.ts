@@ -11,16 +11,23 @@ export interface ChainShape {
   /** Part of the amplitude the stiff front still swings with, as a head
    *  swings against the tail. Left out, 0. */
   head?: number;
+  /** Runs the wave up and down, as a whale's stroke, instead of side to side. */
+  vertical?: boolean;
 }
 
-/** Floats a slot takes: phase, amplitude, curve, weight, rise. */
-const VALUES = 5;
+/** Points behind the pivot a slot's flop is set at, evenly to the last bone. */
+export const CHAIN_FLOP_POINTS = 4;
+/** Floats a slot takes: phase, amplitude, curve, weight, rise, then the flop's
+ *  yaws, pitches and rolls. */
+const FLOP = 5;
+const VALUES = FLOP + 3 * CHAIN_FLOP_POINTS;
 const TWO_PI = Math.PI * 2;
 
 const _world = new Float32Array(4);
 const _local = new Float32Array(4);
 const _turn = new Float32Array(4);
 const _bend = new Float32Array(4);
+const _twist = new Float32Array(4);
 const _done = new Float32Array(4);
 const _a = new Float32Array(4);
 const _b = new Float32Array(4);
@@ -34,8 +41,13 @@ const _b = new Float32Array(4);
  * Each bone sets the direction of the chain behind it. At a point `s` along
  * the chain, 0 at the first bone and 1 at the last, that direction turns
  * `amplitude × envelope(s) × sin(2πs / wavelength − phase) − curve × (s − pivot)`
- * radians about model +Y, after `rise × (s − pivot)` about model +X. The envelope is `head` over the stiff front, rising as the
- * square of the way through the rest to 1 at the last bone. It runs after ClipPlayer.update, on the slots it rewrote,
+ * radians about model +Y, after `rise × (s − pivot)` about model +X. A
+ * `vertical` chain takes the wave about +X instead, so it beats up and down
+ * while it still curves to the side. The envelope is `head` over the stiff front, rising as the
+ * square of the way through the rest to 1 at the last bone. A flop adds to the
+ * direction behind the pivot, and rolls it about model +Z after the rest, set
+ * at CHAIN_FLOP_POINTS and linear between them.
+ * It runs after ClipPlayer.update, on the slots it rewrote,
  * and turns the player's `alwaysPose` on so a slot with no clip still poses.
  */
 export class ChainLayer implements PoseSlotData {
@@ -49,6 +61,7 @@ export class ChainLayer implements PoseSlotData {
   pivot = 0;
   private chain: string[] | null = null;
   private wavelength = 1;
+  private vertical = false;
   /** Every joint from the root to the last bone of the chain. */
   private path = new Int32Array(0);
   /** Per `path` joint: where it lies along the chain, or −1 off it. */
@@ -102,6 +115,7 @@ export class ChainLayer implements PoseSlotData {
     this.envelope = new Float32Array(path.length);
     this.readRest(at, shape.stiff, shape.head ?? 0);
     this.wavelength = shape.wavelength;
+    this.vertical = !!shape.vertical;
     this.chain = bones.slice();
     this.player.alwaysPose = true;
   }
@@ -130,6 +144,27 @@ export class ChainLayer implements PoseSlotData {
     this.values[v + 4] = rise;
   }
 
+  /**
+   * Sets a slot's flop: radians the chain turns at each of the
+   * CHAIN_FLOP_POINTS behind the pivot, `yaw` as the curve's and `pitch` as
+   * the rise's, positive turning the back toward +X and up, and `roll`
+   * positive rolling it back about model +Z, against a body's roll. Weight
+   * scales it.
+   */
+  setFlop(
+    slot: number,
+    yaw: ArrayLike<number>,
+    pitch: ArrayLike<number>,
+    roll: ArrayLike<number>
+  ): void {
+    const v = slot * VALUES + FLOP;
+    for (let i = 0; i < CHAIN_FLOP_POINTS; i++) {
+      this.values[v + i] = -yaw[i];
+      this.values[v + CHAIN_FLOP_POINTS + i] = pitch[i];
+      this.values[v + 2 * CHAIN_FLOP_POINTS + i] = -roll[i];
+    }
+  }
+
   /** Writes every slot's bend into the working pose. */
   apply(): void {
     if (this.path.length === 0) return;
@@ -142,6 +177,8 @@ export class ChainLayer implements PoseSlotData {
       if (weight <= 0 || !player.posed(slot)) continue;
       this.applySlot(
         slot * poseSize,
+        v + FLOP,
+        weight,
         values[v],
         values[v + 1] * weight,
         values[v + 2] * weight,
@@ -171,13 +208,16 @@ export class ChainLayer implements PoseSlotData {
    */
   private applySlot(
     offset: number,
+    flop: number,
+    weight: number,
     phase: number,
     amplitude: number,
     curve: number,
     rise: number
   ): void {
-    const { path, along, envelope, pivot } = this;
+    const { path, along, envelope, pivot, vertical, values } = this;
     const { pose } = this.poses;
+    const behind = 1 - pivot;
     const k = TWO_PI / this.wavelength;
     _done[0] = 0;
     _done[1] = 0;
@@ -194,12 +234,25 @@ export class ChainLayer implements PoseSlotData {
 
       const s = along[i];
       if (s >= 0) {
-        const yaw =
-          amplitude * envelope[i] * Math.sin(k * s - phase) -
-          curve * (s - pivot);
+        const wave = amplitude * envelope[i] * Math.sin(k * s - phase);
+        let yaw = (vertical ? 0 : wave) - curve * (s - pivot);
+        let pitch = (vertical ? wave : 0) + rise * (s - pivot);
+        let twist = 0;
+        if (s > pivot && behind > 1e-6) {
+          const u = Math.min(1, (s - pivot) / behind) * CHAIN_FLOP_POINTS;
+          const at = Math.min(CHAIN_FLOP_POINTS - 1, Math.floor(u));
+          const f = u - at;
+          yaw += flopAt(values, flop, at, f) * weight;
+          pitch += flopAt(values, flop + CHAIN_FLOP_POINTS, at, f) * weight;
+          twist = flopAt(values, flop + 2 * CHAIN_FLOP_POINTS, at, f) * weight;
+        }
         Quaternion.setFromAxisAngleFlat(_turn, 0, 0, 1, 0, yaw);
-        Quaternion.setFromAxisAngleFlat(_bend, 0, 1, 0, 0, rise * (s - pivot));
+        Quaternion.setFromAxisAngleFlat(_bend, 0, 1, 0, 0, pitch);
         Quaternion.multiplyQuaternionsFlat(_bend, 0, _turn, 0, _bend, 0);
+        if (twist !== 0) {
+          Quaternion.setFromAxisAngleFlat(_twist, 0, 0, 0, 1, twist);
+          Quaternion.multiplyQuaternionsFlat(_bend, 0, _bend, 0, _twist, 0);
+        }
         Quaternion.conjugateFlat(_a, 0, _done, 0);
         Quaternion.multiplyQuaternionsFlat(_turn, 0, _a, 0, _bend, 0);
         _done.set(_bend);
@@ -276,4 +329,10 @@ export class ChainLayer implements PoseSlotData {
       this.envelope[index] = head + (1 - head) * e * e;
     });
   }
+}
+
+/** The flop at `f` of the way from point `at` − 1 to `at`, the pivot being 0. */
+function flopAt(values: Float32Array, start: number, at: number, f: number) {
+  const from = at > 0 ? values[start + at - 1] : 0;
+  return from + (values[start + at] - from) * f;
 }

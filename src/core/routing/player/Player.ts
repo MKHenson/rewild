@@ -47,19 +47,21 @@ export class Player extends Node {
   readonly threat: Threat = {
     fright: 1,
     jolt: 0,
+    player: true,
     position: (out) => {
       if (!this.asset) return false;
       out.copy(this.asset.transform.position);
       return true;
     },
   };
+  /** The player as something predators hunt and jellyfish sting. */
+  readonly prey: Prey = new PlayerPrey(this);
   /** The player as the dealer of a blow. */
   readonly source: DamageSource = {
     kind: 'player',
     position: (out) => this.threat.position(out),
+    prey: this.prey,
   };
-  /** The player as something predators hunt and jellyfish sting. */
-  readonly prey: Prey = new PlayerPrey(this);
   /** Flies where the camera looks, faster, with hunger and oxygen held. */
   godMode: boolean = false;
   /** Called once when health reaches zero. */
@@ -352,7 +354,7 @@ export class Player extends Node {
     vitals.showBars();
 
     const sounds = this._sounds;
-    if (!flying && sounds && alive) {
+    if (sounds && alive) {
       const s = sounds.state;
       s.wetness = sky?.rainWetness.soak ?? 0;
       s.windiness = sky?.wind.vec[2] ?? 0;

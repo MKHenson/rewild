@@ -5,9 +5,10 @@ import { Attack } from '../Attack';
 import { AttackSettings, HuntSettings } from '../CreaturePresets';
 import { DamageSource } from '../Health';
 import { IMovementMode, MovementSystem, wrapAngle } from '../MovementSystem';
-import { Prey, closestMember, createPreySample } from '../Prey';
+import type { CreatureGroup } from '../CreatureGroup';
+import { Prey, closestMember, createPreySample, inRange } from '../Prey';
 
-/** Outscores shoal and wander, and loses to seek, evade and an alarm, so a
+/** Outscores roam and wander, and loses to seek, evade and an alarm, so a
  *  hunter that is itself hunted flees. */
 export const HUNT_SCORE = 1.8;
 /** Seconds between looks for prey while it rests. */
@@ -34,6 +35,16 @@ const SPOT_TRIES = 6;
 const PACK_SPREAD = Math.PI * (3 - Math.sqrt(5));
 /** Radians either way a pack member's spot wanders from its side. */
 const PACK_JITTER = Math.PI / 6;
+/** Seconds a called pack member takes to answer, picked in this range. */
+export const PACK_ANSWER: [number, number] = [0.5, 4];
+/** Mean fullness of a pack's group under which it grows hungry, and at which
+ *  it is fed again. */
+export const GROUP_HUNGRY = 0.5;
+export const GROUP_FULL = 0.85;
+/** Metres a pack member snatches prey within on its own while its group is
+ *  fed, and metres past which it lets the snatch go. */
+export const SNATCH_RADIUS = 10;
+const SNATCH_RELEASE = 20;
 
 /** A hunt members of one group share: the prey, and the side each takes. */
 export class PackHunt {
@@ -43,11 +54,13 @@ export class PackHunt {
   constructor(
     readonly prey: Prey,
     /** Radians round the prey of the first member's side. */
-    readonly side: number
+    readonly side: number,
+    /** Turned on what hurt a member, so it does not stop as they fill. */
+    readonly defend = false
   ) {}
 }
 
-export type HuntPhase = 'rest' | 'place' | 'turn' | 'run';
+export type HuntPhase = 'rest' | 'place' | 'turn' | 'run' | 'feed';
 
 /**
  * Hunts prey from the world's prey: after a rest it picks the prey it wants
@@ -57,15 +70,25 @@ export type HuntPhase = 'rest' | 'place' | 'turn' | 'run';
  * run ends on a bite, as it passes its target, or on time. A kill, its last
  * run or losing the prey ends the hunt and starts a rest.
  *
+ * Prey that leaves a body with bites on it is eaten bite by bite: the kill
+ * is the first, then it and any other hunter of that kind circle the body
+ * and feed on it, each bite filling it by its share of the meal, until it is
+ * full or the body is gone.
+ *
  * It digests as it goes, and a kill fills it by the meal its kind makes. Past
  * its rest, each look for prey starts a hunt by a chance that grows with its
  * hunger, and the hungrier it is the further it looks. A full one does not
  * hunt.
  *
- * With `pack` set, a member of a group that starts a hunt calls the others
- * near it, and each joins by a chance of its own hunger. Pack members run
- * from sides spread round the prey. One that strays from its group hunts
- * alone.
+ * With `pack` set, a group hunts together: no member starts a hunt alone
+ * until the group's mean fullness falls under GROUP_HUNGRY. The group is then
+ * hungry until its mean reaches GROUP_FULL: each member hunts any prey it
+ * finds without rest, the one that picks prey calls the members within
+ * `pack` metres, and each joins a moment later by its appetite for the prey.
+ * Pack members run from sides spread round the prey.
+ * One out of reach of the pack does not hunt, and rejoins its group first.
+ * While the group is fed, a hungry member may snatch prey within
+ * SNATCH_RADIUS with a single run.
  */
 export class Hunt implements IMovementMode {
   readonly name = 'hunt';
@@ -82,9 +105,15 @@ export class Hunt implements IMovementMode {
 
   /** The group hunt it is in, if any. */
   pack: PackHunt | null = null;
+  /** A pack hunt it has been called to and will join. */
+  private called: PackHunt | null = null;
+  /** Seconds until it answers its call. */
+  private answer = 0;
 
   private search = 0;
   private hurried = false;
+  /** This hunt is a single run at prey close by, while its group is fed. */
+  snatch = false;
   /** Its turn in its pack, which sets its side. */
   private slot = 0;
   private spotX = 0;
@@ -108,6 +137,33 @@ export class Hunt implements IMovementMode {
     return Number.isNaN(this.fullness) ? 0 : 1 - this.fullness;
   }
 
+  /** Whether it is hunting `prey` now. */
+  hunting(prey: Prey): boolean {
+    return this.prey === prey && this.phase !== 'rest';
+  }
+
+  /**
+   * Turns on `prey` whatever its hunger or appetite, as on what hurt it. A
+   * pack hunter calls its group within `pack` metres whatever theirs. False
+   * when `prey` is out of its reach.
+   */
+  retaliate(system: MovementSystem, prey: Prey): boolean {
+    if (this.hunting(prey)) return true;
+    const { centre, settings } = this;
+    if (prey.count <= 0 || !prey.centre(centre)) return false;
+    if (!inRange(system.habitat, centre.x, centre.y, centre.z, settings.dive))
+      return false;
+    this.prey = prey;
+    this.pack = null;
+    this.called = null;
+    this.hurried = false;
+    this.snatch = false;
+    this.runsLeft = settings.runs;
+    if (settings.pack && system.group) this.lead(system, true);
+    this.startPlace(system);
+    return true;
+  }
+
   /** Ends its rest, and its next look for prey hunts whatever its hunger. */
   hurry(): void {
     if (this.phase === 'rest') this.timer = 0;
@@ -119,27 +175,55 @@ export class Hunt implements IMovementMode {
     const dt = system.dt;
     if (Number.isNaN(this.fullness)) this.fullness = system.random();
     this.fullness = Math.max(0, this.fullness - dt / this.settings.digest);
+    const group = this.packGroup(system);
+    const hungry = !!group && groupHungry(group);
+    if (this.phase === 'rest' && this.called) {
+      this.answer -= dt;
+      if (this.answer > 0) return 0;
+      const pack = this.called;
+      this.called = null;
+      return this.join(system, pack) ? HUNT_SCORE : 0;
+    }
     if (this.phase === 'rest') {
       if (Number.isNaN(this.timer)) this.rest(system);
       this.timer -= dt;
       this.search -= dt;
-      if (this.timer > 0 || this.search > 0) return 0;
+      if ((this.timer > 0 && !hungry) || this.search > 0) return 0;
       this.search = HUNT_SEARCH_INTERVAL;
-      if (!this.hurried && !this.eager(system)) return 0;
-      if (!this.pick(system)) return 0;
+      let snatch = false;
+      if (!this.hurried) {
+        if (!group) {
+          if (!this.eager(system, this.hunger)) return 0;
+        } else {
+          const on = group.pack;
+          const reach = this.settings.pack!;
+          if (on && packActive(group.members, on)) {
+            if (!packNear(group.members, on, system, reach)) return 0;
+          }
+          if (!hungry) {
+            if (!this.eager(system, this.hunger)) return 0;
+            snatch = true;
+          }
+        }
+      }
+      if (!this.pick(system, snatch)) return 0;
       this.hurried = false;
       return HUNT_SCORE;
     }
-    if (!this.follow(system)) {
+    if (!this.follow(system) || this.packFed(system)) {
       this.end(system);
       return 0;
     }
+    if (this.phase !== 'feed' && this.onBody()) this.startFeed(system);
     return HUNT_SCORE;
   }
 
-  enter(): void {}
+  enter(system: MovementSystem): void {
+    system.dive = this.settings.dive ?? 0;
+  }
 
   exit(system: MovementSystem): void {
+    system.dive = 0;
     if (this.settings.locomotion) system.animator?.setLocomotion(DEFAULT_SET);
   }
 
@@ -151,6 +235,7 @@ export class Hunt implements IMovementMode {
     if (this.phase === 'place') this.place(system);
     else if (this.phase === 'turn') this.turn(system);
     else if (this.phase === 'run') this.run(system);
+    else if (this.phase === 'feed') this.feed(system);
   }
 
   serialize(): BehaviourState {
@@ -165,49 +250,77 @@ export class Hunt implements IMovementMode {
     this.phase = 'rest';
     this.prey = null;
     this.pack = null;
+    this.called = null;
     if (typeof state.timer === 'number') this.timer = state.timer;
     if (typeof state.fullness === 'number') this.fullness = state.fullness;
   }
 
-  /** Whether this look for prey starts a hunt: at `eagerness` a second at its
-   *  hungriest, scaled by its hunger. */
-  private eager(system: MovementSystem): boolean {
-    const rate = this.settings.eagerness * this.hunger;
+  /** Whether this look for prey starts a hunt: at `eagerness` a second,
+   *  scaled by `hunger`. */
+  private eager(system: MovementSystem, hunger: number): boolean {
+    const rate = this.settings.eagerness * hunger;
     return system.random() < 1 - Math.exp(-rate * HUNT_SEARCH_INTERVAL);
   }
 
-  /** Picks prey to hunt. False when none is near. */
-  private pick(system: MovementSystem): boolean {
+  /** Its group, when it hunts with one. */
+  private packGroup(system: MovementSystem) {
+    const { group } = system;
+    return this.settings.pack && group && group.members.length > 1
+      ? group
+      : null;
+  }
+
+  /** Whether its pack's group has eaten its fill, so the hunt stops. */
+  private packFed(system: MovementSystem): boolean {
+    const { pack } = this;
+    if (!pack || pack.defend || !system.group) return false;
+    return groupFullness(system.group.members) >= GROUP_FULL;
+  }
+
+  /** Picks prey to hunt, only within SNATCH_RADIUS for a `snatch`. False
+   *  when none is near. */
+  private pick(system: MovementSystem, snatch = false): boolean {
     const { sample, settings } = this;
+    const radius = snatch
+      ? SNATCH_RADIUS
+      : settings.radius +
+        this.hunger *
+          ((settings.starvingRadius ?? settings.radius) - settings.radius);
     if (
       !system.world.nearestPrey(
         system.x,
         system.y,
         system.z,
         settings.prey,
-        settings.radius +
-          this.hunger *
-            ((settings.starvingRadius ?? settings.radius) - settings.radius),
+        radius,
         sample,
-        system.habitat
+        system.habitat,
+        this.settings.dive
       )
     )
       return false;
     this.prey = sample.prey;
     this.centre.set(sample.x, sample.y, sample.z);
-    this.runsLeft = settings.runs;
-    if (settings.pack && system.group) this.lead(system);
+    this.snatch = snatch;
+    this.runsLeft = snatch ? 1 : settings.runs;
+    if (!snatch && settings.pack && system.group) this.lead(system);
     this.startPlace(system);
     return true;
   }
 
   /** Joins its group's pack hunt if one is on near it, else starts one and
-   *  calls the members within `pack` metres. */
-  private lead(system: MovementSystem): void {
+   *  calls the members within `pack` metres: by their appetite, or all of
+   *  them to `defend` it. */
+  private lead(system: MovementSystem, defend = false): void {
     const group = system.group!;
     const on = group.pack;
     const reach = this.settings.pack!;
-    if (on && on.prey.count > 0 && packNear(group.members, on, system, reach)) {
+    if (
+      on &&
+      on.prey.count > 0 &&
+      (!defend || on.prey === this.prey) &&
+      packNear(group.members, on, system, reach)
+    ) {
       this.enterPack(on);
       this.prey = on.prey;
       on.prey.centre(this.centre);
@@ -216,7 +329,8 @@ export class Hunt implements IMovementMode {
     const { centre } = this;
     const pack = new PackHunt(
       this.prey!,
-      Math.atan2(system.x - centre.x, system.z - centre.z)
+      Math.atan2(system.x - centre.x, system.z - centre.z),
+      defend
     );
     group.pack = pack;
     this.enterPack(pack);
@@ -225,21 +339,32 @@ export class Hunt implements IMovementMode {
       const member = members[i];
       if (member === system) continue;
       const hunt = huntOf(member);
-      if (!hunt || hunt.phase !== 'rest') continue;
+      if (!hunt || hunt.phase !== 'rest' || hunt.called) continue;
       if (member.distanceTo(system.x, system.y, system.z) > reach) continue;
-      if (member.random() >= hunt.hunger) continue;
-      hunt.join(member, pack);
+      const appetite = hunt.settings.prey[pack.prey.kind] ?? 0;
+      if (!defend && member.random() >= Math.min(1, appetite)) continue;
+      hunt.call(member, pack);
     }
   }
 
-  /** Answers a pack mate's call: hunts its prey from the next side. */
-  join(system: MovementSystem, pack: PackHunt): void {
-    if (!pack.prey.centre(this.centre)) return;
+  /** Calls it to a pack hunt, which it joins a moment later. */
+  call(system: MovementSystem, pack: PackHunt): void {
+    this.called = pack;
+    const [min, max] = PACK_ANSWER;
+    this.answer = min + system.random() * (max - min);
+  }
+
+  /** Answers a pack mate's call: hunts its prey from the next side. False
+   *  once the prey is gone. */
+  join(system: MovementSystem, pack: PackHunt): boolean {
+    if (pack.prey.count <= 0 || !pack.prey.centre(this.centre)) return false;
     this.prey = pack.prey;
     this.runsLeft = this.settings.runs;
     this.hurried = false;
+    this.snatch = false;
     this.enterPack(pack);
     this.startPlace(system);
+    return true;
   }
 
   private enterPack(pack: PackHunt): void {
@@ -247,15 +372,20 @@ export class Hunt implements IMovementMode {
     this.slot = pack.size++;
   }
 
-  /** Reads where the prey is. False once it is gone or out of reach. */
+  /** Reads where the prey is. False once it is gone, out of reach, or has
+   *  left where it can follow, as the player climbing out of the sea. */
   private follow(system: MovementSystem): boolean {
     const { prey, centre } = this;
     if (!prey || prey.count <= 0 || !prey.centre(centre)) return false;
+    if (
+      !inRange(system.habitat, centre.x, centre.y, centre.z, this.settings.dive)
+    )
+      return false;
     const distance =
       prey.count === 1
         ? prey.distance(0, system.x, system.y, system.z)
         : system.distanceTo(centre.x, centre.y, centre.z);
-    return distance < this.settings.release;
+    return distance < (this.snatch ? SNATCH_RELEASE : this.settings.release);
   }
 
   private place(system: MovementSystem): void {
@@ -314,14 +444,56 @@ export class Hunt implements IMovementMode {
     if (!closestMember(prey, system.x, system.y, system.z, sample)) return;
     if (sample.distance > reach) return;
     system.sounds?.bite(sample.x, sample.y, sample.z);
-    if (prey.damage(sample.index, damage, this.source)) {
+    const { index } = sample;
+    if ((prey.bites?.(index) ?? 0) > 0) this.eat(system, prey, index);
+    else if (prey.damage(index, damage, this.source)) {
       this.kills++;
-      this.fullness = Math.min(
-        1,
-        this.fullness + (this.settings.meals[prey.kind] ?? 0)
-      );
-      this.end(system);
+      this.eat(system, prey, index);
     } else this.startPlace(system);
+  }
+
+  /** Takes a bite of member `i`'s body, the whole of it for prey that leaves
+   *  none, and feeds on what is left unless it is full. */
+  private eat(system: MovementSystem, prey: Prey, i: number): void {
+    const share = (prey.bites?.(i) ?? 0) > 0 ? prey.eat!(i) : 1;
+    const meal = this.settings.meals[prey.kind] ?? 0;
+    this.fullness = Math.min(1, this.fullness + meal * share);
+    if (
+      this.fullness >= 1 ||
+      (prey.bites?.(i) ?? 0) <= 0 ||
+      this.packFed(system)
+    )
+      this.end(system);
+    else if (this.phase !== 'feed') this.startFeed(system);
+  }
+
+  /** Whether its prey is a body with bites left on it. */
+  private onBody(): boolean {
+    const { prey } = this;
+    return !!prey && prey.count === 1 && (prey.bites?.(0) ?? 0) > 0;
+  }
+
+  private startFeed(system: MovementSystem): void {
+    if (this.phase === 'run' && this.settings.locomotion)
+      system.animator?.setLocomotion(DEFAULT_SET);
+    this.phase = 'feed';
+  }
+
+  /** Circles the body at its hunting speed, biting as it comes within reach. */
+  private feed(system: MovementSystem): void {
+    const { sample, attack } = this;
+    if (!closestMember(this.prey!, system.x, system.y, system.z, sample)) {
+      this.end(system);
+      return;
+    }
+    system.aimAt(sample.y);
+    this.head(
+      system,
+      this.bearing(system, sample.x, sample.z),
+      this.settings.speed
+    );
+    if (attack.ready && sample.distance <= attack.settings.reach)
+      attack.start(system.animator);
   }
 
   /** Radians from its heading to (x, z), positive toward its +X. */
@@ -394,6 +566,7 @@ export class Hunt implements IMovementMode {
       system.animator?.setLocomotion(DEFAULT_SET);
     this.prey = null;
     this.pack = null;
+    this.snatch = false;
     this.rest(system);
   }
 
@@ -406,7 +579,7 @@ export class Hunt implements IMovementMode {
 }
 
 /** The hunt mode of a movement system, if it has one. */
-function huntOf(system: MovementSystem): Hunt | null {
+export function huntOf(system: MovementSystem): Hunt | null {
   const { modes } = system;
   for (let i = 0; i < modes.length; i++)
     if (modes[i] instanceof Hunt) return modes[i] as Hunt;
@@ -427,4 +600,58 @@ function packNear(
     if (member.distanceTo(system.x, system.y, system.z) <= reach) return true;
   }
   return false;
+}
+
+/** Whether any of `members` still hunts in `pack`. */
+function packActive(members: MovementSystem[], pack: PackHunt): boolean {
+  for (let i = 0; i < members.length; i++) {
+    const hunt = huntOf(members[i]);
+    if (hunt?.pack === pack && hunt.phase !== 'rest') return true;
+  }
+  return false;
+}
+
+/** Whether the group is hungry: from its mean fullness falling under
+ *  GROUP_HUNGRY until it reaches GROUP_FULL. */
+export function groupHungry(group: CreatureGroup): boolean {
+  const full = groupFullness(group.members);
+  if (full < GROUP_HUNGRY) group.hungry = true;
+  else if (full >= GROUP_FULL) group.hungry = false;
+  return group.hungry;
+}
+
+/** Mean fullness of the `members` that hunt, 1 when none has picked one yet. */
+export function groupFullness(members: MovementSystem[]): number {
+  let sum = 0;
+  let count = 0;
+  for (let i = 0; i < members.length; i++) {
+    const fullness = huntOf(members[i])?.fullness;
+    if (fullness === undefined || Number.isNaN(fullness)) continue;
+    sum += fullness;
+    count++;
+  }
+  return count ? sum / count : 1;
+}
+
+/**
+ * Puts the middle of the members of `group` hunting in its pack into `out`.
+ * False while no pack hunt is on.
+ */
+export function packCentre(group: CreatureGroup, out: Vector3): boolean {
+  const { pack, members } = group;
+  if (!pack) return false;
+  let count = 0;
+  out.set(0, 0, 0);
+  for (let i = 0; i < members.length; i++) {
+    const member = members[i];
+    const hunt = huntOf(member);
+    if (hunt?.pack !== pack || hunt.phase === 'rest') continue;
+    out.x += member.x;
+    out.y += member.y;
+    out.z += member.z;
+    count++;
+  }
+  if (!count) return false;
+  out.multiplyScalar(1 / count);
+  return true;
 }

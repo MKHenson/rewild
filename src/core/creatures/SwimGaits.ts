@@ -149,8 +149,9 @@ export class SwimGaits {
   /**
    * Steps member `i`, `length` metres long, moving at `speed` m/s, turning
    * at `turn` rad/s and pitching up at `climb` rad/s, with its body in state
-   * `body` (a BODY_ constant). True when a burst starts and the settings'
-   * dash chance comes up.
+   * `body` (a BODY_ constant). `beat`, when set, holds its tail beats a
+   * second while it swims. True when a burst starts and the settings' dash
+   * chance comes up.
    */
   step(
     i: number,
@@ -159,7 +160,8 @@ export class SwimGaits {
     turn: number,
     length: number,
     body: number,
-    climb = 0
+    climb = 0,
+    beat = NaN
   ): boolean {
     const { settings } = this;
     this.dashed = false;
@@ -231,6 +233,7 @@ export class SwimGaits {
       }
     }
 
+    if (body === BODY_SWIM && !Number.isNaN(beat)) frequency = beat;
     this.frequency[i] = Math.min(frequency, settings.maxBeat);
     this.amplitude[i] += (amplitude - this.amplitude[i]) * ease(dt, smoothing);
     this.curve[i] = snapCurve

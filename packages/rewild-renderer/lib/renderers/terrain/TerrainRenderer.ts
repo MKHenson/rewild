@@ -65,6 +65,7 @@ import { WaterQuery, WaterQuerySource } from '../water/WaterQuery';
 import { NeighbourWet, WATER_MAP_STEP, WaterMap } from './WaterMap';
 import { shoreWaveHeight } from '../water/ShoreWaves';
 import { SHORE_FIELD_SPAN, ShoreField } from '../water/ShoreField';
+import { SurfaceFoam } from '../water/SurfaceFoam';
 import { WaterLevelField } from '../water/WaterLevelField';
 import { MAX_WATER_TYPES, OCEAN_WATER } from './Water';
 import { MAX_WATER_GRID_BANDS, waterGridBands } from '../water/WaterGrid';
@@ -321,6 +322,8 @@ export class TerrainRenderer implements WaterQuerySource {
   waterWetBand = 1;
   /** Where the ocean's shore waves run, around the camera. Made in init. */
   shoreField!: ShoreField;
+  /** Foam churned up where things break the water. Made in init. */
+  surfaceFoam!: SurfaceFoam;
   private sampleOceanDepthDelegate = this.sampleOceanDepth.bind(this);
   private waterMapAtDelegate = this.waterMapAt.bind(this);
   private oceanType = -1;
@@ -555,6 +558,7 @@ export class TerrainRenderer implements WaterQuerySource {
     this.scatterModels = new ScatterModels();
     this.horizonOcean = new HorizonOcean(renderer);
     this.shoreField = new ShoreField(renderer.device);
+    this.surfaceFoam = new SurfaceFoam(renderer.device);
     this.oceanTimer = new GpuPassTimer(renderer.metrics, 'gpu/water');
     this.oceanTimer.init(renderer.device, ['ocean']);
     this.causticsTimer = new GpuPassTimer(renderer.metrics, 'gpu/water');
@@ -1391,6 +1395,7 @@ export class TerrainRenderer implements WaterQuerySource {
       eye.z,
       this.sampleOceanDepthDelegate
     );
+    this.surfaceFoam.update(renderer.device, deltaSeconds, eye.x, eye.z);
     this.waterLevels.update(
       renderer.device,
       deltaSeconds,
@@ -1442,6 +1447,8 @@ export class TerrainRenderer implements WaterQuerySource {
       shoreSpan: SHORE_FIELD_SPAN,
       swash: this.waterSwash,
       wetBand: this.waterWetBand,
+      surfaceFoamX: this.surfaceFoam.centreX,
+      surfaceFoamZ: this.surfaceFoam.centreZ,
     });
 
     if (!this.seaSpray)
@@ -1532,6 +1539,27 @@ export class TerrainRenderer implements WaterQuerySource {
     const chunks = this.terrainChunksVisibleLastUpdate;
     for (let i = 0; i < chunks.length; i++) if (chunks[i].water) return true;
     return false;
+  }
+
+  /**
+   * Metres the waves' troughs fall below the rest level, about, over water of
+   * these palette type weights: half the significant height of the open sea
+   * they hold. 0 before the ocean runs.
+   */
+  troughDepth(typeWeights: ArrayLike<number>): number {
+    const ocean = this.ocean;
+    if (!ocean) return 0;
+    const types = this.waterWaves.waves.cascadeTypes;
+    const rms = ocean.cascadeRms;
+    let variance = 0;
+    for (let c = 0; c < rms.length; c++) {
+      let weight = 0;
+      for (let t = 0; t < MAX_WATER_TYPES; t++)
+        weight += types[c * MAX_WATER_TYPES + t] * typeWeights[t];
+      const held = rms[c] * weight;
+      variance += held * held;
+    }
+    return 2 * Math.sqrt(variance);
   }
 
   // The water at the camera's weight on cascade `c`; 0 out of the water.
@@ -1847,6 +1875,7 @@ export class TerrainRenderer implements WaterQuerySource {
     this.horizonOcean?.dispose();
     this.horizonOcean = null;
     this.shoreField?.dispose();
+    this.surfaceFoam?.dispose();
     this.waterWaves.dispose();
     this.seaSpray?.dispose();
     this.seaSpray = null;

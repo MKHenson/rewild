@@ -73,6 +73,17 @@ export interface SoundDemand {
 /** The level every soundscape bed plays at, under the rules' gains. */
 export const SOUNDSCAPE_LEVEL = 0.5;
 
+/** Metres from dry ground over which the land's sound fades out at sea. */
+export const LAND_HEARD = 30;
+export const LAND_GONE = 150;
+
+/** 0..1: how much of the land's sound reaches a listener over water
+ *  `shore` metres from dry ground. 1 on land. */
+export function landShare(wet: boolean, shore: number): number {
+  if (!wet) return 1;
+  return 1 - smoothstep(shore, LAND_HEARD, LAND_GONE);
+}
+
 /** Bed fade-in and fade-out, seconds, over the biome probe's steps. */
 const ATTACK = 2;
 const RELEASE = 4;
@@ -81,7 +92,8 @@ const RELEASE = 4;
  * Each biome's sound, changed by the weather. Every profile compiles once into
  * a RuleSet over the base profile's rules. Each frame the profiles of the
  * biomes at the listener give a gain and a cutoff per sound; the gains, times
- * each biome's weight, sum, and the lowest cutoff wins. One bed per sound, on
+ * each biome's weight and the share of the land heard, sum, and the lowest
+ * cutoff wins. One bed per sound, on
  * the ambience bus. Only the sounds of the climate's own biomes are wanted
  * from the bank, so a world loads none of another climate's sounds.
  */
@@ -161,10 +173,13 @@ export class Soundscape {
     return this._reverb;
   }
 
+  /** `land` is the share of the land's sound that reaches the listener,
+   *  as `landShare` gives it, so the biomes under the sea go unheard. */
   update(
     weather: SoundscapeWeather,
     biomes: SoundscapeBiomes,
-    seconds: number
+    seconds: number,
+    land = 1
   ): void {
     const signals = this.signals;
     signals.set('windiness', weather.windiness);
@@ -202,7 +217,7 @@ export class Soundscape {
     if (ids && weights)
       for (let i = 0; i < biomes.count; i++) {
         const p = this._byBiome[ids[i]];
-        if (p >= 0) profileWeights[p] += weights[i];
+        if (p >= 0) profileWeights[p] += weights[i] * land;
       }
 
     let reverb = 0;

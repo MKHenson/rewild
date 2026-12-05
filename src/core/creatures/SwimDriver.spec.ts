@@ -54,6 +54,9 @@ function setup(settings: SwimSettings = SWIM, random = () => 0.5) {
     pitch: 0,
     stranded: false,
     activeMode: 'wander' as string | null,
+    strokeGain: 1,
+    bend: NaN,
+    beat: NaN,
   };
   driver.reset(0);
   const run = (seconds: number, yawRate = 0, pitchRate = 0) => {
@@ -67,6 +70,33 @@ function setup(settings: SwimSettings = SWIM, random = () => 0.5) {
 }
 
 describe('SwimDriver', () => {
+  it('holds an action beat, then goes back to its gait', () => {
+    const { driver, source, run } = setup();
+    source.beat = 0.8;
+    run(0.5);
+    expect(driver.frequency).toBeCloseTo(0.8);
+    source.beat = NaN;
+    run(DT);
+    expect(driver.frequency).toBeCloseTo(SWIM.hoverBeat);
+  });
+
+  it('beats only its share of the stroke, and takes an action bend', () => {
+    const { driver, target, source, run } = setup();
+    source.speed = 2;
+    run(1, 0, 0.5);
+    const rise = driver.rise;
+    source.strokeGain = 0.25;
+    source.bend = 0.7;
+    run(DT);
+    expect(target.amplitude).toBeCloseTo(driver.amplitude * 0.25);
+    expect(target.rise).toBe(0.7);
+
+    source.bend = NaN;
+    run(DT);
+    expect(target.rise).not.toBe(0.7);
+    expect(Math.abs(target.rise - rise)).toBeLessThan(0.1);
+  });
+
   it('beats faster as it swims faster, one beat a stride', () => {
     const { driver, source, run } = setup();
     source.speed = 1;

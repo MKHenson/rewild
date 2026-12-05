@@ -1,7 +1,9 @@
 import {
+  CATCH_BREATH,
   DROWN_DAMAGE,
   OXYGEN_FULL,
   OXYGEN_RECOVER,
+  OXYGEN_RECOVER_FAST,
   OXYGEN_USE,
   Oxygen,
 } from './Oxygen';
@@ -23,14 +25,29 @@ describe('Oxygen', () => {
     expect(oxygen.drowning).toBe(false);
   });
 
-  it('refills slowly above water', () => {
+  it('refills slowly above water, then fast once the breath is caught', () => {
     const oxygen = new Oxygen();
-    run(oxygen, 15, true);
+    run(oxygen, 25, true);
     const low = oxygen.value;
     run(oxygen, 1, false);
     expect(oxygen.value).toBeCloseTo(low + OXYGEN_RECOVER, 3);
-    run(oxygen, OXYGEN_FULL / OXYGEN_RECOVER, false);
+    run(oxygen, CATCH_BREATH - 1 + 0.5, false);
+    expect(oxygen.value).toBeCloseTo(
+      low + CATCH_BREATH * OXYGEN_RECOVER + 0.5 * OXYGEN_RECOVER_FAST,
+      1
+    );
+    run(oxygen, OXYGEN_FULL / OXYGEN_RECOVER_FAST, false);
     expect(oxygen.value).toBe(OXYGEN_FULL);
+  });
+
+  it('starts the catch again after a dip under', () => {
+    const oxygen = new Oxygen();
+    run(oxygen, 20, true);
+    run(oxygen, CATCH_BREATH - 0.5, false);
+    run(oxygen, 0.1, true);
+    const low = oxygen.value;
+    run(oxygen, 1, false);
+    expect(oxygen.value).toBeCloseTo(low + OXYGEN_RECOVER, 3);
   });
 
   it('drowns once the air runs out, from the moment it does', () => {

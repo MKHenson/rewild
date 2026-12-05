@@ -1,19 +1,28 @@
+import { Vector3 } from 'rewild-common';
 import {
   AttackSettings,
   CREATURE_PRESETS,
   HuntSettings,
   MovementSettings,
 } from '../CreaturePresets';
-import { Habitat } from '../Habitat';
+import { Habitat, HeightRange } from '../Habitat';
 import { WORLD_DAMAGE } from '../Health';
 import { MovementSystem } from '../MovementSystem';
 import { TestAnimator, TestPrey, TestSounds, TestWorld } from '../testWorld';
 import { ThreatField } from '../Threats';
-import { Hunt } from './Hunt';
+import {
+  GROUP_FULL,
+  GROUP_HUNGRY,
+  Hunt,
+  PACK_ANSWER,
+  SNATCH_RADIUS,
+  groupFullness,
+  packCentre,
+} from './Hunt';
 import { Seek } from './Seek';
 import { getSchoolFishPreset } from '../SchoolFishPresets';
 import { CreatureGroup } from '../CreatureGroup';
-import { Shoal } from './Shoal';
+import { Roam } from './Roam';
 import { Wander } from './Wander';
 
 const HUNT: HuntSettings = {
@@ -144,6 +153,59 @@ describe('Hunt', () => {
     expect(system.activeMode).toBe('hunt');
   });
 
+  it('does not hunt prey above the water', () => {
+    const { world, mode, run } = setup({
+      swims: true,
+      canBe: () => true,
+      surface: () => 0,
+    });
+    world.prey.add(new TestPrey('fish', [[10, 3, 0]], 1));
+    run(2);
+    expect(mode.prey).toBeNull();
+  });
+
+  it('hunts prey only as deep as it dives', () => {
+    const band = {
+      swims: true,
+      canBe: () => true,
+      surface: () => 0,
+      heightRange: (_x: number, _z: number, out: HeightRange, dive = 0) => {
+        out.min = -10 - dive;
+        out.max = -1;
+        return true;
+      },
+    };
+    const shallow = setup(band);
+    shallow.world.prey.add(new TestPrey('fish', [[5, -15, 0]], 1));
+    shallow.run(2);
+    expect(shallow.mode.prey).toBeNull();
+
+    const diver = setup(band, { ...HUNT, dive: 20 });
+    diver.world.prey.add(new TestPrey('fish', [[5, -15, 0]], 1));
+    diver.run(2);
+    expect(diver.mode.prey).not.toBeNull();
+    expect(diver.system.dive).toBe(20);
+    diver.mode.prey!.damage(0, 1, WORLD_DAMAGE);
+    diver.run(1);
+    expect(diver.system.dive).toBe(0);
+  });
+
+  it('gives up as its prey leaves the water', () => {
+    const { world, mode, system, run } = setup({
+      swims: true,
+      canBe: (x) => x < 15,
+      surface: () => 0,
+    });
+    const prey = new TestPrey('fish', [[10, 0, 0]], 1);
+    world.prey.add(prey);
+    run(1);
+    expect(system.activeMode).toBe('hunt');
+    prey.members[0].set(20, 1.7, 0);
+    run(0.1);
+    expect(system.activeMode).toBeNull();
+    expect(mode.prey).toBeNull();
+  });
+
   it('looks further as it empties', () => {
     const settings = { ...HUNT, starvingRadius: 60, release: 80 };
     const full = setup(undefined, settings);
@@ -187,6 +249,29 @@ describe('Hunt', () => {
     expect(mode.kills).toBe(1);
     expect(mode.fullness).toBeGreaterThan(0.2);
     expect(mode.fullness).toBeLessThanOrEqual(0.25);
+  });
+
+  it('feeds on the body it kills, bite by bite', () => {
+    const { world, mode, run } = setup(undefined, { ...HUNT, digest: 1e9 });
+    const fish = new TestPrey('fish', [[10, 0, 0]], 1, 4);
+    world.prey.add(fish);
+    mode.hurry();
+    run(120, () => fish.count === 0);
+    expect(mode.kills).toBe(1);
+    expect(fish.eaten).toEqual([0.25, 0.25, 0.25, 0.25]);
+    expect(mode.fullness).toBeCloseTo(HUNT.meals.fish);
+    expect(mode.prey).toBeNull();
+  });
+
+  it('leaves a body once full', () => {
+    const { world, mode, run } = setup(undefined, { ...HUNT, digest: 1e9 });
+    const fish = new TestPrey('fish', [[10, 0, 0]], 1, 4);
+    world.prey.add(fish);
+    mode.fullness = 0.95;
+    mode.hurry();
+    run(120, () => mode.kills > 0 && mode.phase === 'rest');
+    expect(fish.eaten.length).toBe(1);
+    expect(fish.count).toBe(1);
   });
 
   it('breaks off to flee when it is hunted itself', () => {
@@ -387,17 +472,40 @@ describe('Hunt', () => {
     expect(mode.phase).toBe('rest');
     expect(system.activeMode).toBeNull();
   });
+
+  it('turns on what hurt it whatever its hunger or appetite', () => {
+    const { mode, system, run } = setup();
+    mode.fullness = 1;
+    const diver = new TestPrey('diver', [[10, 0, 0]], 100);
+    expect(mode.retaliate(system, diver)).toBe(true);
+    expect(mode.hunting(diver)).toBe(true);
+    system.update(0.05);
+    expect(system.activeMode).toBe('hunt');
+    run(15, () => diver.blows.length > 0);
+    expect(diver.blows).toEqual([BITE.damage]);
+  });
+
+  it('cannot turn on what is out of its reach', () => {
+    const { mode, system } = setup({ swims: true, canBe: (x) => x < 5 });
+    const diver = new TestPrey('diver', [[10, 0, 0]], 100);
+    expect(mode.retaliate(system, diver)).toBe(false);
+    expect(mode.prey).toBeNull();
+  });
 });
 
 describe('Hunt in a pack', () => {
   const PACK: HuntSettings = { ...HUNT, pack: 15, standoff: 8 };
 
   /** Hunters of one group at `at`, each with its fullness. */
-  function pack(at: [number, number, number][], fullness: number[]) {
+  function pack(
+    at: [number, number, number][],
+    fullness: number[],
+    settings = PACK
+  ) {
     const world = new TestWorld();
     const group = new CreatureGroup();
     const members = at.map(([x, y, z], i) => {
-      const mode = new Hunt(PACK, BITE, WORLD_DAMAGE);
+      const mode = new Hunt(settings, BITE, WORLD_DAMAGE);
       const system = new MovementSystem(
         SETTINGS,
         { swims: true, canBe: () => true },
@@ -417,7 +525,7 @@ describe('Hunt in a pack', () => {
     return { world, group, members, step };
   }
 
-  it('calls the hungry members near it; full or far ones stay out', () => {
+  it('calls every member near it, full or not; far ones stay out', () => {
     const { world, members, step } = pack(
       [
         [0, 0, 0],
@@ -432,13 +540,133 @@ describe('Hunt in a pack', () => {
     leader.mode.hurry();
     step();
     expect(leader.mode.pack).not.toBeNull();
+    expect(hungry.mode.pack).toBeNull();
+    for (let t = 0; t < PACK_ANSWER[1]; t += 0.05) step();
     expect(hungry.mode.pack).toBe(leader.mode.pack);
     expect(hungry.mode.prey).toBe(leader.mode.prey);
-    expect(full.mode.pack).toBeNull();
+    expect(full.mode.pack).toBe(leader.mode.pack);
     expect(far.mode.pack).toBeNull();
     step();
     expect(hungry.system.activeMode).toBe('hunt');
-    expect(full.system.activeMode).toBeNull();
+    expect(full.system.activeMode).toBe('hunt');
+  });
+
+  it('hunts only once the group is hungry, then all together', () => {
+    const { world, group, members, step } = pack(
+      [
+        [0, 0, 0],
+        [3, 0, 0],
+        [0, 0, 3],
+      ],
+      [0, 0.9, 0.9]
+    );
+    world.prey.add(new TestPrey('fish', [[0, 0, 15]], 100));
+    for (let t = 0; t < 5; t += 0.05) step();
+    for (const { mode } of members) expect(mode.prey).toBeNull();
+
+    for (const { mode } of members) mode.fullness = 0.3;
+    expect(groupFullness(group.members)).toBeLessThan(GROUP_HUNGRY);
+    for (let t = 0; t < 2 + PACK_ANSWER[1]; t += 0.05) step();
+    const { pack: shared } = members[0].mode;
+    expect(shared).not.toBeNull();
+    for (const { mode } of members) expect(mode.pack).toBe(shared);
+  });
+
+  it('gives the middle of its hunters for the home to follow', () => {
+    const { world, group, members, step } = pack(
+      [
+        [0, 0, 0],
+        [4, 0, 0],
+      ],
+      [0, 0]
+    );
+    const centre = new Vector3();
+    expect(packCentre(group, centre)).toBe(false);
+    world.prey.add(new TestPrey('fish', [[0, 0, 15]], 100));
+    members[0].mode.hurry();
+    for (let t = 0; t < PACK_ANSWER[1]; t += 0.05) step();
+    expect(packCentre(group, centre)).toBe(true);
+    const [a, b] = members.map((m) => m.system);
+    expect(centre.x).toBeCloseTo((a.x + b.x) / 2);
+    expect(centre.z).toBeCloseTo((a.z + b.z) / 2);
+  });
+
+  it('stops as the group has eaten its fill', () => {
+    const { world, members, step } = pack(
+      [
+        [0, 0, 0],
+        [3, 0, 0],
+      ],
+      [0, 0]
+    );
+    world.prey.add(new TestPrey('fish', [[0, 0, 15]], 100));
+    members[0].mode.hurry();
+    for (let t = 0; t < PACK_ANSWER[1]; t += 0.05) step();
+    expect(members[1].mode.pack).not.toBeNull();
+    for (const { mode } of members) mode.fullness = GROUP_FULL + 0.05;
+    step();
+    for (const { mode } of members) {
+      expect(mode.phase).toBe('rest');
+      expect(mode.pack).toBeNull();
+    }
+  });
+
+  it('snatches prey close by with one run while its group is fed', () => {
+    const { world, members, step } = pack(
+      [
+        [0, 0, 0],
+        [3, 0, 0],
+      ],
+      [0.2, 1]
+    );
+    const far = new TestPrey('fish', [[0, 0, SNATCH_RADIUS + 5]], 100);
+    world.prey.add(far);
+    for (let t = 0; t < 3; t += 0.05) step();
+    expect(members[0].mode.prey).toBeNull();
+
+    world.prey.remove(far);
+    world.prey.add(new TestPrey('fish', [[0, 0, SNATCH_RADIUS - 2]], 100));
+    for (let t = 0; t < 1; t += 0.05) step();
+    const [hungry, fed] = members;
+    expect(hungry.mode.snatch).toBe(true);
+    expect(hungry.mode.runsLeft).toBeLessThanOrEqual(1);
+    expect(hungry.mode.pack).toBeNull();
+    expect(fed.mode.prey).toBeNull();
+  });
+
+  it('calls no mates to prey they have little appetite for', () => {
+    const { world, members, step } = pack(
+      [
+        [0, 0, 0],
+        [3, 0, 0],
+      ],
+      [0, 0],
+      { ...PACK, prey: { seal: 0.1 } }
+    );
+    world.prey.add(new TestPrey('seal', [[0, 0, 1.5]], 100));
+    members[0].mode.hurry();
+    for (let t = 0; t < PACK_ANSWER[1] + 0.1; t += 0.05) step();
+    expect(members[0].mode.prey?.kind).toBe('seal');
+    expect(members[1].mode.pack).toBeNull();
+    expect(members[1].mode.prey).toBeNull();
+  });
+
+  it('shares a kill: its mates feed on the body', () => {
+    const { world, members, step } = pack(
+      [
+        [0, 0, 0],
+        [3, 0, 0],
+      ],
+      [0, 0]
+    );
+    const fish = new TestPrey('fish', [[0, 0, 15]], 1, 6);
+    world.prey.add(fish);
+    members[0].mode.hurry();
+    for (let t = 0; t < 120 && fish.count > 0; t += 0.05) step();
+    expect(fish.count).toBe(0);
+    expect(members[0].mode.kills + members[1].mode.kills).toBe(1);
+    expect(members[0].mode.fullness).toBeGreaterThan(0);
+    expect(members[1].mode.fullness).toBeGreaterThan(0);
   });
 
   it('spreads its members round the prey', () => {
@@ -452,13 +680,15 @@ describe('Hunt in a pack', () => {
     );
     world.prey.add(new TestPrey('fish', [[0, 0, 15]], 100));
     members[0].mode.hurry();
+    const sides: number[] = members.map(() => NaN);
     for (let i = 0; i < 400; i++) {
       step();
-      if (members.every(({ mode }) => mode.phase !== 'place')) break;
+      members.forEach(({ mode, system }, m) => {
+        if (Number.isNaN(sides[m]) && mode.pack && mode.phase === 'turn')
+          sides[m] = Math.atan2(system.x, system.z - 15);
+      });
     }
-    const sides = members.map(({ system }) =>
-      Math.atan2(system.x, system.z - 15)
-    );
+    expect(sides.every((side) => !Number.isNaN(side))).toBe(true);
     for (let a = 0; a < sides.length; a++)
       for (let b = a + 1; b < sides.length; b++) {
         const apart = Math.abs(
@@ -471,25 +701,53 @@ describe('Hunt in a pack', () => {
       }
   });
 
-  it('lets a stray from its pack hunt alone', () => {
+  it('hunts on sight without rest while the group is hungry, until it is fed', () => {
+    const { world, group, members, step } = pack(
+      [
+        [0, 0, 0],
+        [3, 0, 0],
+      ],
+      [0.2, 0.3]
+    );
+    const [first] = members;
+    first.mode.timer = 100;
+    world.prey.add(new TestPrey('fish', [[0, 0, 12]], 100));
+    step();
+    expect(group.hungry).toBe(true);
+    expect(first.mode.phase).not.toBe('rest');
+
+    for (const { mode } of members) {
+      mode.fullness = (GROUP_HUNGRY + GROUP_FULL) / 2;
+      mode.hurry();
+      mode.timer = 100;
+    }
+    step();
+    expect(group.hungry).toBe(true);
+    for (const { mode } of members) mode.fullness = GROUP_FULL + 0.05;
+    step();
+    expect(group.hungry).toBe(false);
+  });
+
+  it('keeps a stray out of hunting until it is back near its pack', () => {
     const { world, members, step } = pack(
       [
         [0, 0, 0],
         [3, 0, 0],
         [60, 0, 0],
       ],
-      [0, 0.2, 0]
+      [0, 0, 0]
     );
     world.prey.add(new TestPrey('fish', [[0, 0, 12]], 100));
     world.prey.add(new TestPrey('fish', [[60, 0, 12]], 100));
     const [leader, , stray] = members;
     leader.mode.hurry();
-    step();
-    stray.mode.hurry();
-    step();
-    expect(stray.mode.prey).not.toBeNull();
-    expect(stray.mode.pack).not.toBe(leader.mode.pack);
-    expect(stray.mode.prey).not.toBe(leader.mode.prey);
+    for (let t = 0; t < 3; t += 0.05) step();
+    expect(leader.mode.pack).not.toBeNull();
+    expect(stray.mode.prey).toBeNull();
+
+    stray.system.place(4, 0, 4, 0);
+    for (let t = 0; t < 3; t += 0.05) step();
+    expect(stray.mode.pack).toBe(leader.mode.pack);
   });
 
   it('breaks off travelling with its group to hunt', () => {
@@ -507,7 +765,7 @@ describe('Hunt in a pack', () => {
         world,
         [
           hunt,
-          new Shoal(tuna.movement.modes.shoal!),
+          new Roam(tuna.movement.modes.roam!),
           new Wander(tuna.movement.modes.wander!),
         ],
         new TestAnimator(),
@@ -518,9 +776,9 @@ describe('Hunt in a pack', () => {
       hunt.fullness = 1;
       return { hunt, system };
     });
-    for (let i = 0; i < 20; i++)
+    for (let i = 0; i < 40; i++)
       for (const { system } of hunts) system.update(0.05);
-    expect(hunts[0].system.activeMode).toBe('shoal');
+    expect(hunts[0].system.activeMode).toBe('roam');
 
     world.prey.add(new TestPrey('fish', [[0, 0, 10]], 100));
     hunts[0].hunt.fullness = 0;
@@ -548,5 +806,36 @@ describe('Hunt in a pack', () => {
       expect(mode.phase).toBe('rest');
       expect(mode.pack).toBeNull();
     }
+  });
+
+  it('calls its whole pack to turn on what hurt it, full or not', () => {
+    const { members, step } = pack(
+      [
+        [0, 0, 0],
+        [3, 0, 0],
+      ],
+      [1, 1]
+    );
+    const diver = new TestPrey('diver', [[15, 0, 0]], 100);
+    members[0].mode.retaliate(members[0].system, diver);
+    for (let t = 0; t < PACK_ANSWER[1] + 0.1; t += 0.05) step();
+    expect(members[1].mode.prey).toBe(diver);
+    expect(members[1].mode.pack).toBe(members[0].mode.pack);
+  });
+
+  it('turns on what hurt it alone when it does not hunt in a pack', () => {
+    const { members, step } = pack(
+      [
+        [0, 0, 0],
+        [3, 0, 0],
+      ],
+      [0, 0],
+      HUNT
+    );
+    const diver = new TestPrey('diver', [[15, 0, 0]], 100);
+    members[0].mode.retaliate(members[0].system, diver);
+    for (let t = 0; t < PACK_ANSWER[1] + 0.1; t += 0.05) step();
+    expect(members[0].mode.prey).toBe(diver);
+    expect(members[1].mode.prey).toBeNull();
   });
 });

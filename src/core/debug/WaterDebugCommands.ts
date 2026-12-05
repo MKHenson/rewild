@@ -17,7 +17,9 @@ export function registerWaterDebugCommands(renderer: Renderer) {
     renderer.terrainRenderer.waterFoamDebug = enabled;
     console.log(
       `setWaterFoamDebug(${enabled}) — ${
-        enabled ? 'water shows its raw foam coverage in grey' : 'water shaded'
+        enabled
+          ? 'water shows its raw foam coverage in grey, and foam churned up by creatures in red'
+          : 'water shaded'
       }. Black means the ocean makes none there.`
     );
   };

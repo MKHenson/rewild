@@ -1,4 +1,5 @@
 import { Vector3 } from 'rewild-common';
+import type { Prey } from './Prey';
 
 export type DamageKind = 'player' | 'creature' | 'world';
 
@@ -7,6 +8,8 @@ export interface DamageSource {
   readonly kind: DamageKind;
   /** Where it is now into `out`; false while it is nowhere, as the world is. */
   position(out: Vector3): boolean;
+  /** It as prey, so what it hurt can turn on it. */
+  readonly prey?: Prey;
 }
 
 /** Stranding, falls, hunger and drowning. */

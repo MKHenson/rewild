@@ -18,6 +18,9 @@ export class RefractionCapture {
   private bindGroup: GPUBindGroup | null = null;
   private boundColor: GPUTexture | null = null;
   private boundDepth: GPUTexture | null = null;
+  private boundParticles: GPUTexture | null = null;
+  /** Stands in for the particles' depth when none drew: none covered. */
+  private noParticles: GPUTexture | null = null;
 
   /** The capture; replaced when the scene targets are resized. */
   get texture(): GPUTexture | null {
@@ -27,16 +30,18 @@ export class RefractionCapture {
   /**
    * Copies `color` and `depth`, the opaque scene's targets, into the capture.
    * Encode it after the opaque pass ends and before the water draws.
+   * `particles` is ParticleSystem's depth, or null when none drew.
    */
   capture(
     device: GPUDevice,
     encoder: GPUCommandEncoder,
     color: GPUTexture,
     depth: GPUTexture,
+    particles: GPUTexture | null,
     camera: Camera,
     timestampWrites?: GPURenderPassTimestampWrites
   ): void {
-    this.prepare(device, color, depth);
+    this.prepare(device, encoder, color, depth, particles);
     this.paramsData.set(camera.projectionMatrixInverse.elements);
     device.queue.writeBuffer(this.params!, 0, this.paramsData);
 
@@ -56,15 +61,24 @@ export class RefractionCapture {
   dispose(): void {
     this._texture?.destroy();
     this.params?.destroy();
+    this.noParticles?.destroy();
+    this.noParticles = null;
     this._texture = null;
     this.view = null;
     this.params = null;
     this.bindGroup = null;
     this.boundColor = null;
     this.boundDepth = null;
+    this.boundParticles = null;
   }
 
-  private prepare(device: GPUDevice, color: GPUTexture, depth: GPUTexture) {
+  private prepare(
+    device: GPUDevice,
+    encoder: GPUCommandEncoder,
+    color: GPUTexture,
+    depth: GPUTexture,
+    particles: GPUTexture | null
+  ) {
     if (!this.pipeline) {
       const module = device.createShaderModule({ code: shader });
       this.pipeline = device.createRenderPipeline({
@@ -80,6 +94,28 @@ export class RefractionCapture {
         usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
       });
     }
+    if (!this.noParticles) {
+      this.noParticles = device.createTexture({
+        label: 'refraction capture no particles',
+        size: [1, 1],
+        format: FORMAT,
+        usage:
+          GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      encoder
+        .beginRenderPass({
+          colorAttachments: [
+            {
+              view: this.noParticles.createView(),
+              clearValue: [0, 0, 0, 1],
+              loadOp: 'clear',
+              storeOp: 'store',
+            },
+          ],
+        })
+        .end();
+    }
+    particles ??= this.noParticles!;
 
     if (
       !this._texture ||
@@ -97,7 +133,11 @@ export class RefractionCapture {
       this.view = this._texture.createView();
     }
 
-    if (color !== this.boundColor || depth !== this.boundDepth) {
+    if (
+      color !== this.boundColor ||
+      depth !== this.boundDepth ||
+      particles !== this.boundParticles
+    ) {
       this.bindGroup = device.createBindGroup({
         label: 'refraction capture',
         layout: this.pipeline.getBindGroupLayout(0),
@@ -105,10 +145,12 @@ export class RefractionCapture {
           { binding: 0, resource: color.createView() },
           { binding: 1, resource: depth.createView() },
           { binding: 2, resource: { buffer: this.params! } },
+          { binding: 3, resource: particles.createView() },
         ],
       });
       this.boundColor = color;
       this.boundDepth = depth;
+      this.boundParticles = particles;
     }
   }
 }

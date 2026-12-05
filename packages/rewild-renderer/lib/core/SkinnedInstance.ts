@@ -179,6 +179,19 @@ export class SkinnedInstance {
     this.model.chain.set(this.slot, phase, amplitude, curve, weight, rise);
   }
 
+  /**
+   * Flops the chain behind its pivot: radians it turns at each of
+   * CHAIN_FLOP_POINTS, positive turning the back toward +X and up, and
+   * rolling it back against a body's roll.
+   */
+  setChainFlop(
+    yaw: ArrayLike<number>,
+    pitch: ArrayLike<number>,
+    roll: ArrayLike<number>
+  ): void {
+    this.model.chain.setFlop(this.slot, yaw, pitch, roll);
+  }
+
   /** Names the bones look-at turns, parent first. One chain per model. */
   setLookChain(bones: string[]): void {
     this.model.lookAt.setChain(bones);

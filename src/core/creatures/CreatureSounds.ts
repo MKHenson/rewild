@@ -17,4 +17,8 @@ export interface CreatureSounds {
   bite(x: number, y: number, z: number): void;
   /** A sting lands. */
   sting(x: number, y: number, z: number): void;
+  /** A whale blows at the surface, `size` times a full-sized one. */
+  blow(x: number, y: number, z: number, size: number): void;
+  /** A creature `size` times full-sized calls with `sound`. */
+  call(sound: string, x: number, y: number, z: number, size: number): void;
 }

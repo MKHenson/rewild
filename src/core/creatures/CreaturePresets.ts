@@ -10,6 +10,9 @@ export interface SpawnRangeSettings {
   /** Metres from the player past which a group despawns. Larger than
    *  `spawnRadius`. Defaults by type. */
   despawnRadius?: number;
+  /** Metres a new group keeps from every other group of its kind. Left out,
+   *  groups land where they fall. */
+  groupSpacing?: number;
 }
 
 /** Where a land creature may be. Selectors read as in biome scatter rules. */
@@ -132,10 +135,34 @@ export interface SeekSettings {
   /** Evade only: as one member starts to evade, its group's home moves on
    *  away from the threat and the rest follow. Left out, true. */
   spookGroup?: boolean;
+  /** Evade only: whether it flees the player, or only predators. Left out,
+   *  true. */
+  player?: boolean;
+  /** m/s it moves at while in control. Left out, its run speed. */
+  speed?: number;
+  /** Evade only, for a swimmer: the chance it flees up to the surface, not
+   *  away from the threat's depth. Left out, 0. */
+  surface?: number;
 }
 
 /** How a creature travels with its group while their home is on the move. */
-export type ShoalSettings = FlockSettings;
+export interface RoamSettings extends FlockSettings {
+  /** Seconds it may take, at most, to notice its home start or stop, picked
+   *  at random each time, so a group does not move as one. Defaults to
+   *  DEFAULT_ROAM_LAG. */
+  lag?: number;
+  /** Each member follows a mate ahead of it, and only the first its home, so
+   *  a turn passes back through the group, as in a pod of whales. The home
+   *  must travel at the cruise speed or faster, or the first overtakes it and
+   *  circles back. */
+  follow?: boolean;
+  /** m/s it swims at most to keep up with its group, at least the home's
+   *  speed. Left out, its run speed. */
+  maxSpeed?: number;
+  /** It keeps with its group while their home rests too, milling round it,
+   *  as a pod does. Left out, it lets go and wanders on its own. */
+  rest?: boolean;
+}
 
 /**
  * How a predator hunts: it picks prey near it and makes runs at it. Before
@@ -175,10 +202,12 @@ export interface HuntSettings {
   rest: [number, number];
   /** Locomotion set used during runs. */
   locomotion?: LocomotionSetName;
-  /** Metres within which a member that starts a hunt calls the rest of its
-   *  group to join it. Each comes by a chance of its own hunger, and the pack
-   *  spreads round the prey. Left out, it hunts alone. */
+  /** Its group hunts together: none starts a hunt until the group is
+   *  hungry, then the one that picks prey calls the members within this many
+   *  metres, and the pack spreads round the prey. Left out, it hunts alone. */
   pack?: number;
+  /** Metres under its swim band it dives to while it hunts. Left out, 0. */
+  dive?: number;
 }
 
 /** A blow a creature deals by playing an action clip, such as a bite. */
@@ -214,6 +243,8 @@ export interface MovementSettings {
   acceleration: number;
   /** m/s it never slows below inside its habitat. */
   cruiseSpeed?: number;
+  /** Left out, it runs at its run speed for as long as it likes. */
+  stamina?: StaminaSettings;
   /** Seconds its speed takes to fall by about two thirds as it coasts, as
    *  water drags on a fish. Left out, it slows at `acceleration`. */
   glide?: number;
@@ -223,14 +254,109 @@ export interface MovementSettings {
   bank?: number;
   /** Radians it tilts its nose toward its climb, at most. Needs `climbSpeed`. */
   pitch?: number;
+  /** Body lengths it keeps between itself and a group mate, steering round
+   *  and easing out of them. Left out, it keeps none. */
+  space?: number;
   modes: {
     wander?: WanderSettings;
     evade?: SeekSettings;
     seek?: SeekSettings;
-    shoal?: ShoalSettings;
+    roam?: RoamSettings;
     /** Needs the preset's `attack`. */
     hunt?: HuntSettings;
+    play?: PlaySettings;
+    inspect?: InspectSettings;
   };
+}
+
+/**
+ * Visits to a still player while it is curious: it circles them, hangs near
+ * them, spy hops while they are above the water, and opens its mouth.
+ */
+export interface InspectSettings {
+  /** Its curiosity, 0 to 1, starts at a level of its own picked in this
+   *  range, nearer the top the smaller it is. */
+  level: [number, number];
+  /** Seconds its curiosity takes to rise from nothing to its level. */
+  rise: number;
+  /** Curiosity it must have to visit: its group's, on average, in a group. */
+  threshold: number;
+  /** Share of its curiosity a visit leaves it. */
+  after: number;
+  /** Seconds after a visit before its curiosity rises again, picked in this
+   *  range. */
+  rest: [number, number];
+  /** Metres from the player it notices them within. */
+  radius: number;
+  /** m/s the player must move under to be visited. */
+  still: number;
+  /** Seconds a visit lasts, picked in this range. */
+  visit: [number, number];
+  /** Metres from the player it circles at, picked in this range. */
+  circle: [number, number];
+  /** m/s it swims at through a visit. */
+  speed: number;
+}
+
+/**
+ * Bouts of play: leaps, following something near and tail slaps, as the
+ * preset's `leap` and `tailSlap` allow. Group mates near it join by chance.
+ */
+export interface PlaySettings {
+  /** Seconds between bouts, picked in this range. */
+  every: [number, number];
+  /** Seconds a bout lasts, picked in this range. */
+  length: [number, number];
+  /** Fullness, 0 to 1, its hunt must have for it to play. */
+  fed: number;
+  /** Chance, 0 to 1, each group mate within `joinRadius` joins a bout. */
+  join: number;
+  joinRadius: number;
+  /** Prey kinds it follows besides its group mates, and how keen it is on
+   *  each, as a hunt's appetite. */
+  follows: Record<string, number>;
+  /** Metres it looks for something to follow. */
+  followRadius: number;
+  /** m/s it plays at, at most. */
+  speed: number;
+  /** Metres from its home it strays, at most, while it plays, so it keeps
+   *  near its group. */
+  leash: number;
+}
+
+/** A ballistic arc out of the water and back. */
+export interface LeapSettings {
+  /** m/s it leaves the water at. */
+  speed: number;
+  /** Radians nose up it leaves the water at. */
+  angle: number;
+  /** Metres under the surface its run up starts, as far as the water allows. */
+  depth: number;
+  /** Seconds between leaps as its group travels, picked in this range. Left
+   *  out, it leaps only in play. */
+  travel?: [number, number];
+  /** Chance, 0 to 1, a leap breaches near straight up at `angle` radians and
+   *  falls back on its side. */
+  steep?: { chance: number; angle: number };
+}
+
+/** Lifting the flukes out at the surface and bringing them down hard. */
+export interface TailSlapSettings {
+  /** Slaps each time, picked in this range. */
+  slaps: [number, number];
+  /** Metres under the surface its pivot sits as it slaps, at scale 1. */
+  depth: number;
+  /** Seconds between slaps as it keeps with its group, picked in this
+   *  range. Left out, it slaps only in play. */
+  every?: [number, number];
+}
+
+/** It stands nose up with its head out of the water and looks round. */
+export interface SpyHopSettings {
+  /** Seconds it stands, picked in this range. */
+  stand: [number, number];
+  /** Radians nose up it stands at. */
+  pitch: number;
 }
 
 /** How a creature's head follows the player. */
@@ -287,6 +413,18 @@ export interface SwimSettings extends ChainShape {
   escape?: number;
   /** An action played as it starts to flee, and by chance as a burst starts. */
   dash?: DashSettings;
+  /** Left out, the back of its spine keeps step with its body. */
+  flop?: FlopSettings;
+}
+
+/** How the back of the spine trails the body's turns. */
+export interface FlopSettings {
+  /** Seconds, about, each point behind the pivot trails the one in front.
+   *  Higher is floppier. */
+  delay: number;
+  /** 0 to 1: higher swings each point further past where it settles, and
+   *  for longer. */
+  bounce: number;
 }
 
 export interface DashSettings {
@@ -321,6 +459,76 @@ export interface DeathSettings {
   /** An action played once as it dies, then held on its last frame. Left
    *  out, it holds the pose it died in. */
   clip?: string;
+  /** Metres under the surface a floating body's pivot rides, so only as
+   *  much of it shows as should. Left out, FLOAT_DEPTH. */
+  floatDepth?: number;
+}
+
+/** How a creature comes up to breathe, as a whale does. */
+export interface BreathSettings {
+  /** Seconds under water between breaths, picked at random in this range. */
+  every: [number, number];
+  /** Blows each time it comes up, picked at random in this range. */
+  breaths: [number, number];
+  /** Seconds between blows while up, picked at random in this range. */
+  gap: [number, number];
+  /** Metres under the surface its pivot sits while up, at scale 1. */
+  depth: number;
+  /** Metres ahead of its pivot its blowhole lies, at scale 1. */
+  blowhole: number;
+  /** Size of its blow, as a share of the sea spray's blow at scale 1. */
+  spout: number;
+}
+
+/** How a creature calls, as a pod of orcas does. */
+export interface CallSettings {
+  /** The sound it plays. */
+  sound: string;
+  /** Seconds between calls, picked at random in this range. */
+  every: [number, number];
+}
+
+/**
+ * How a creature bleeds: a cloud from each wound a creature or the player
+ * gives it, then smaller ones while it is badly hurt, and on until its body
+ * is gone once it dies of its wounds.
+ */
+export interface BleedSettings {
+  /** The particle effect it bleeds, by name (PARTICLE_EFFECTS). */
+  effect: string;
+  /** Scale of a wound's cloud. */
+  size: number;
+  /** Share of its health under which it keeps bleeding. */
+  below: number;
+  /** Seconds between clouds while it keeps bleeding, picked in this range. */
+  every: [number, number];
+  /** Scale of each of those clouds, as a share of a wound's. */
+  trickle: number;
+}
+
+/**
+ * How long a creature can run flat out. Above `easy` it tires, the faster
+ * the quicker; below it, it recovers. As it tires its top speed falls from
+ * its run speed to `easy`.
+ */
+export interface StaminaSettings {
+  /** m/s it can keep up for ever. At least its cruise speed. */
+  easy: number;
+  /** Seconds it lasts at its run speed, fresh. */
+  sprint: number;
+  /** Seconds it takes to recover from spent, below `easy`. */
+  recover: number;
+}
+
+/** How a hurt creature turns on what hurt it in place of fleeing, by
+ *  hunting it. Needs a hunt. */
+export interface RetaliateSettings {
+  /** Chance, 0 to 1, each blow turns it. */
+  chance: number;
+  /** Share of its health under which it always flees. */
+  below: number;
+  /** Prey kinds it turns on: template names, or 'player'. */
+  against: string[];
 }
 
 /** A creature's settings. A template names one with `preset`. */
@@ -337,6 +545,8 @@ export interface CreaturePreset {
   habitat: HabitatSettings[];
   /** Health at full. Defaults to DEFAULT_HEALTH. */
   health?: number;
+  /** Scale a spawned one is drawn at, picked in this range. Left out, 1. */
+  size?: [number, number];
   /** Left out, it stands still in the wrong medium and comes to no harm. */
   stranded?: StrandedSettings;
   /** Left out, a body sinks and lasts DEFAULT_DESPAWN seconds. */
@@ -346,7 +556,22 @@ export interface CreaturePreset {
   fright?: number;
   /** The blow its hunt deals. */
   attack?: AttackSettings;
+  /** Left out, a hurt creature always flees. */
+  retaliate?: RetaliateSettings;
+  /** Needs `climbSpeed` and the water's surface. */
+  leap?: LeapSettings;
+  tailSlap?: TailSlapSettings;
+  /** Needs the water's surface. */
+  spyHop?: SpyHopSettings;
   sting?: StingSettings;
+  /** Left out, it never comes up to breathe. */
+  breath?: BreathSettings;
+  /** Left out, it makes no calls. */
+  calls?: CallSettings;
+  bleed?: BleedSettings;
+  /** Bites a hunter can take of its body, the kill's included, each a share
+   *  of the meal it makes. Left out, 1: the killer eats it whole. */
+  food?: number;
 }
 
 export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
@@ -403,10 +628,17 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
       glide: 1.5,
       climbSpeed: 0.6,
       pitch: 0.4,
+      stamina: { easy: 3.5, sprint: 3, recover: 6 },
       modes: {
         wander: { radius: 15, wait: [0, 0], actions: [] },
-        evade: { radius: 3, release: 7, startle: 0.5, spookGroup: false },
-        shoal: {
+        evade: {
+          radius: 3,
+          release: 7,
+          startle: 0.5,
+          spookGroup: false,
+          surface: 0.5,
+        },
+        roam: {
           cruiseSpeed: 1.2,
           neighbourRadius: 6,
           spacing: 1.8,
@@ -439,10 +671,19 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
         bedMargin: 0.4,
         surfaceMargin: 1,
         depth: { from: 4, to: 6 },
+        swim: { from: 'surface', band: [1, 12] },
         waterTypes: ['ocean'],
       },
     ],
     health: 60,
+    food: 2,
+    bleed: {
+      effect: 'blood',
+      size: 0.6,
+      below: 0.6,
+      every: [0.8, 1.6],
+      trickle: 0.5,
+    },
     stranded: { act: 'flail', damage: 2 },
     death: { drift: 'sink', despawn: 90 },
     fright: 1,
@@ -611,6 +852,7 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
       glide: 2,
       climbSpeed: 3,
       pitch: 0.5,
+      stamina: { easy: 5, sprint: 3, recover: 8 },
       modes: {
         wander: {
           radius: 25,
@@ -634,6 +876,7 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           rest: [10, 20],
           locomotion: 'flee',
         },
+        evade: { radius: 5, release: 15, locomotion: 'flee', player: false },
       },
     },
     habitat: [
@@ -649,6 +892,14 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
       },
     ],
     health: 150,
+    food: 6,
+    bleed: {
+      effect: 'blood',
+      size: 1.2,
+      below: 0.5,
+      every: [0.6, 1.2],
+      trickle: 0.5,
+    },
     stranded: { act: 'flail', damage: 5 },
     death: { drift: 'sink', despawn: 120 },
     fright: 2.5,
@@ -659,6 +910,143 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
       hitAt: 0.42,
       cooldown: 3,
     },
+    retaliate: { chance: 0.5, below: 0.3, against: ['player'] },
+  },
+  orca: {
+    driver: 'swim',
+    swim: {
+      stiff: 0,
+      wavelength: 1.2,
+      head: 0.15,
+      vertical: true,
+      amplitude: 0.35,
+      stride: 3,
+      hoverBeat: 0.5,
+      maxBeat: 2.6,
+      turnCurve: 0.6,
+      burst: { beats: [3, 6], coast: [0.6, 1.2] },
+      flop: { delay: 0.08, bounce: 0.6 },
+    },
+    movement: {
+      walkSpeed: 3,
+      runSpeed: 13,
+      turnRate: 0.9,
+      acceleration: 4,
+      cruiseSpeed: 2.5,
+      glide: 3,
+      climbSpeed: 1.5,
+      pitch: 0.45,
+      space: 1.1,
+      stamina: { easy: 4.5, sprint: 6, recover: 8 },
+      modes: {
+        wander: { radius: 30, wait: [0, 0], actions: [] },
+        play: {
+          every: [60, 180],
+          length: [20, 40],
+          fed: 0.4,
+          join: 0.6,
+          joinRadius: 40,
+          follows: { player: 1, jellyfish: 1, 'sardine-school': 0.5 },
+          followRadius: 30,
+          speed: 5,
+          leash: 30,
+        },
+        inspect: {
+          level: [0.3, 1],
+          rise: 150,
+          threshold: 0.5,
+          after: 0.2,
+          rest: [240, 420],
+          radius: 40,
+          still: 2,
+          visit: [20, 30],
+          circle: [10, 15],
+          speed: 3,
+        },
+        roam: {
+          cruiseSpeed: 3,
+          neighbourRadius: 30,
+          spacing: 8,
+          separation: 2.5,
+          alignment: 1.2,
+          cohesion: 0.8,
+          home: 0.6,
+          homeRadius: 20,
+          lag: 8,
+          follow: true,
+          maxSpeed: 3.5,
+          rest: true,
+        },
+        hunt: {
+          prey: { tuna: 1, 'great-white-shark': 1, player: 0.05 },
+          radius: 30,
+          starvingRadius: 120,
+          meals: { tuna: 0.6, 'great-white-shark': 0.85, player: 0.3 },
+          digest: 1200,
+          eagerness: 0.1,
+          release: 100,
+          standoff: 20,
+          speed: 4,
+          runTime: 8,
+          runs: 5,
+          rest: [30, 60],
+          pack: 40,
+          dive: 30,
+        },
+      },
+    },
+    lookAt: { radius: 20, yawLimit: 0.5, pitchLimit: 0.35, smoothing: 0.6 },
+    habitat: [
+      {
+        type: 'water',
+        bedMargin: 2,
+        surfaceMargin: 1,
+        swim: { from: 'surface', band: [1, 10] },
+        depth: { from: 3.5, to: 4.5 },
+        waterTypes: ['ocean'],
+        spawnRadius: 250,
+        despawnRadius: 300,
+        groupSpacing: 600,
+      },
+    ],
+    health: 400,
+    size: [0.45, 1.1],
+    breath: {
+      every: [25, 50],
+      breaths: [1, 1],
+      gap: [3, 3],
+      depth: 0.5,
+      blowhole: 1.8,
+      spout: 1,
+    },
+    calls: { sound: 'orca-call', every: [20, 60] },
+    bleed: {
+      effect: 'blood',
+      size: 1.4,
+      below: 0.5,
+      every: [0.6, 1.2],
+      trickle: 0.5,
+    },
+    stranded: { act: 'pose', damage: 1 },
+    death: { drift: 'float', despawn: 180, floatDepth: 0.8 },
+    fright: 3,
+    attack: {
+      meaning: 'bite',
+      reach: 4,
+      damage: 40,
+      hitAt: 0.2,
+      cooldown: 3,
+    },
+    retaliate: { chance: 0.35, below: 0.3, against: ['player'] },
+    leap: {
+      speed: 10,
+      angle: 0.85,
+      depth: 5,
+      travel: [60, 180],
+      steep: { chance: 0.4, angle: 1.35 },
+    },
+    tailSlap: { slaps: [1, 3], depth: 0.6, every: [60, 150] },
+    spyHop: { stand: [3, 5], pitch: 1.35 },
   },
   crow: {
     driver: 'clips',
@@ -686,7 +1074,7 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
       modes: {
         wander: { radius: 15, wait: [4, 10], actions: [] },
         evade: { radius: 10, release: 18 },
-        shoal: {
+        roam: {
           cruiseSpeed: 0.78,
           neighbourRadius: 12,
           spacing: 3,

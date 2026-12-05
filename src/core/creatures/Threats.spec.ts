@@ -37,6 +37,17 @@ describe('ThreatField', () => {
     expect(field.nearest(0, 0, 0, 10, out)).toBe(true);
   });
 
+  it('skips the player when only predators are asked for', () => {
+    const field = new ThreatField();
+    field.add({ ...threat(2), player: true });
+    field.add(threat(6));
+    const out = createThreatSample();
+    field.nearest(0, 0, 0, 10, out, null, null, true);
+    expect(out.x).toBe(6);
+    field.nearest(0, 0, 0, 10, out);
+    expect(out.x).toBe(2);
+  });
+
   it('scales the reach by fright', () => {
     const field = new ThreatField();
     field.add(threat(12, 2));

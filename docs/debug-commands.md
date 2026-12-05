@@ -488,6 +488,10 @@ startHunt(1); // the second nearest
 setFullness(0); // the nearest predator is empty: it hunts soonest and looks furthest
 setFullness(1, 1); // the second nearest is full and does not hunt
 goToCreature(0, 'great-white-shark'); // swim near a shark to watch it hunt, or be hunted
+watchCreatures('orca'); // a panel on the nearest group of a kind: each member's mode, action, play, curiosity, fullness, hunt, breath, health, speed, depth and distances
+watchCreatures('sardine-school'); // a school kind shows the nearest school as a whole
+watchedAct('leap', 0); // a watched member leaps now; also 'slap', 'spyhop', 'play' and 'inspect' (all curiosity)
+watchCreatures(); // closes the panel
 ```
 
 A predator rests, then hunts in runs. Before each run it moves fast to a spot `standoff` metres from

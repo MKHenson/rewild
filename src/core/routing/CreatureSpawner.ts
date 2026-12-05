@@ -15,6 +15,7 @@ import {
 } from '../creatures/Habitat';
 import { CreatureGroup } from '../creatures/CreatureGroup';
 import { HerdHome } from '../creatures/HerdHome';
+import { packCentre } from '../creatures/modes/Hunt';
 import {
   GroupRecord,
   HomeDrift,
@@ -27,6 +28,8 @@ import {
   PlannedCreature,
   SPAWN_ID_PREFIX,
   SpawnBiome,
+  hashString,
+  mix,
 } from '../creatures/SpawnPlanner';
 import { TemplateLoader } from '../TemplateLoader';
 import { Creature, createCreatureWorld } from './Creature';
@@ -41,6 +44,8 @@ export const SCHOOL_BUDGET = 1000;
 export const PLACED_GROUP_RADIUS = 15;
 
 const UP = new Vector3(0, 1, 0);
+/** Salts a creature's id for the size it is drawn at. */
+const SIZE_SALT = 0x5112e;
 const SCHOOLS_METRIC: MetricOptions = {
   label: 'schools',
   group: 'counts',
@@ -60,6 +65,7 @@ const SCHOOL_STEER_METRIC: MetricOptions = {
 };
 const _water = createWaterQuerySample();
 const _range = { min: 0, max: 0 };
+const _packCentre = new Vector3();
 
 let active: CreatureSpawner | null = null;
 
@@ -473,7 +479,11 @@ export class CreatureSpawner extends Container implements PopulationSite {
       const view = this.views.get(record);
       if (!view) {
         if (distance < range.spawn) this.spawn(record);
-      } else if (view.state !== 'failed' && distance > range.despawn)
+      } else if (
+        view.state !== 'failed' &&
+        distance > range.despawn &&
+        this.nearestMember(view) > range.despawn
+      )
         this.despawn(view);
     }
   }
@@ -517,6 +527,20 @@ export class CreatureSpawner extends Container implements PopulationSite {
         }
       })
       .catch((err) => this.failed(group, err));
+  }
+
+  /** Metres from the player to the group's nearest creature. */
+  private nearestMember(group: SpawnGroup): number {
+    const { creatures } = group;
+    let nearest = Infinity;
+    for (let i = 0; i < creatures.length; i++) {
+      const p = creatures[i].transform.position;
+      nearest = Math.min(
+        nearest,
+        Math.hypot(p.x - this.player.x, p.z - this.player.z)
+      );
+    }
+    return nearest;
   }
 
   private failed(group: SpawnGroup, err: unknown): void {
@@ -633,7 +657,8 @@ export class CreatureSpawner extends Container implements PopulationSite {
 
   /** Steps the home and hands it to the members. As a member starts to
    *  evade, the home moves on away from what spooked it, unless its evade
-   *  settings say not to. */
+   *  settings say not to. While the group hunts as a pack, the home follows
+   *  its hunters. */
   private moveHome(
     home: HerdHome,
     group: SpawnGroup | PlacedGroup,
@@ -663,7 +688,9 @@ export class CreatureSpawner extends Container implements PopulationSite {
         home.disturb(this.player.x, this.player.z, clear);
     }
     group.spooked = !!spooked;
-    home.update(dt);
+    if (packCentre(flock, _packCentre))
+      home.follow(_packCentre.x, _packCentre.z, dt);
+    else home.update(dt);
     flock.homeX = home.x;
     flock.homeZ = home.z;
     flock.speed = home.moving ? home.speed : 0;
@@ -833,6 +860,11 @@ export class CreatureSpawner extends Container implements PopulationSite {
     }
     asset.initialPosition.set(x, y, z);
     asset.initialRotation.setFromAxisAngle(UP, planned.heading);
+    const size = asset.preset.size;
+    if (size) {
+      const unit = (mix(hashString(planned.id), SIZE_SALT) >>> 0) / 4294967296;
+      asset.transform.scale.setScalar(size[0] + unit * (size[1] - size[0]));
+    }
     return asset;
   }
 

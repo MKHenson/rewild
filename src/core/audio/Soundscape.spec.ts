@@ -7,11 +7,14 @@ import {
   DEFAULT_CLIMATE,
 } from 'rewild-renderer/lib/renderers/terrain/Biomes';
 import {
+  LAND_GONE,
+  LAND_HEARD,
   SOUNDSCAPE_LEVEL,
   Soundscape,
   SoundscapeBiomes,
   SoundscapeWeather,
   SoundscapesDef,
+  landShare,
 } from './Soundscape';
 
 const DEF: SoundscapesDef = JSON.parse(
@@ -124,6 +127,21 @@ describe('Soundscape', () => {
     )!;
     expect(bed.spec.bus).toBe('ambience');
     expect(bed.gain).toBeCloseTo(SOUNDSCAPE_LEVEL, 6);
+  });
+
+  it('fades the land out over the water, gone far from dry ground', () => {
+    expect(landShare(false, 0)).toBe(1);
+    expect(landShare(true, LAND_HEARD)).toBe(1);
+    expect(landShare(true, LAND_GONE)).toBe(0);
+    const half = landShare(true, (LAND_HEARD + LAND_GONE) / 2);
+    expect(half).toBeCloseTo(0.5, 6);
+
+    scape.update(weather, biomes as SoundscapeBiomes, frame, half);
+    expect(gain('forest-birds-day')).toBeCloseTo(half, 6);
+    scape.update(weather, biomes as SoundscapeBiomes, frame, 0);
+    expect(gain('forest-birds-day')).toBe(0);
+    expect(gain('forest-leaves-calm')).toBe(0);
+    expect(scape.reverb).toBe(0);
   });
 
   it('roars, creaks and quiets the birds in a gale', () => {

@@ -46,6 +46,8 @@ export * from './renderers/terrain/Biomes';
 export * from './renderers/terrain/Water';
 export * from './renderers/terrain/WaterMap';
 export * from './renderers/water/WaterQuery';
+export * from './renderers/particles/ParticlePool';
+export * from './renderers/particles/ParticleSystem';
 export * from './renderers/sky/GustField';
 export * from './renderers/sky/Moon';
 export * from './renderers/sky/Atmosphere';

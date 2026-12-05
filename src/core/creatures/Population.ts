@@ -269,6 +269,7 @@ export class Population {
       world
     );
     for (const plan of plans) {
+      if (this.crowded(plan)) continue;
       const id = plan.school?.id ?? plan.members[0].id;
       const slot = new SpawnSlot(id, cx, cy, plan.biome, plan.rule);
       this.slots.push(slot);
@@ -310,10 +311,26 @@ export class Population {
       );
       if (!plan || Math.hypot(plan.homeX - x, plan.homeZ - z) < spawn)
         continue;
+      if (this.crowded(plan)) continue;
       if (plan.school) plan.school.id = id;
       this.add(slot, id, plan);
       return;
     }
+  }
+
+  /** Whether the plan's home is within its kind's spacing of another group
+   *  of its kind. */
+  private crowded(plan: PlannedGroup): boolean {
+    const { creature } = plan.rule;
+    const { spacing } = this.site.spawnRange(creature);
+    if (spacing <= 0) return false;
+    for (const record of this.records) {
+      if (record.creature !== creature) continue;
+      const { home } = record;
+      if (Math.hypot(home.x - plan.homeX, home.z - plan.homeZ) < spacing)
+        return true;
+    }
+    return false;
   }
 
   private add(slot: SpawnSlot, id: string, plan: PlannedGroup): void {
