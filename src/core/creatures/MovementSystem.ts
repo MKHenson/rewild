@@ -160,8 +160,13 @@ export class MovementSystem {
   surfaceDepth = NaN;
   /** Metres under its swim band it may go, as it does while it hunts. */
   dive = 0;
+  /** Changes height as steeply as its nose can point at its speed, past its
+   *  climb speed, as it does while it hunts. */
+  steep = false;
   /** 0..1 how fresh it is, with `settings.stamina`. */
   stamina = 1;
+  /** Share of its top speed it can reach, below 1 while it is hurt. */
+  pace = 1;
   /** The probe that reads the waves at its surface; -1 reads the water at rest. */
   probe = -1;
   /** WAVES_ bits of what wants the waves now. */
@@ -547,12 +552,15 @@ export class MovementSystem {
   }
 
   /** m/s it can reach now: its run speed fresh, falling to its easy speed
-   *  as it tires. */
+   *  as it tires, and by its `pace` while hurt. */
   topSpeed(): number {
     const { runSpeed, stamina } = this.settings;
-    if (!stamina) return Infinity;
-    const share = Math.min(1, this.stamina / TIRING);
-    return stamina.easy + (runSpeed - stamina.easy) * share;
+    let top = Infinity;
+    if (stamina) {
+      const share = Math.min(1, this.stamina / TIRING);
+      top = stamina.easy + (runSpeed - stamina.easy) * share;
+    }
+    return this.pace < 1 ? Math.min(top, runSpeed) * this.pace : top;
   }
 
   /** Spends stamina above its easy speed, the faster the quicker, and
@@ -643,7 +651,7 @@ export class MovementSystem {
     // A creature that pitches climbs no steeper than its nose can point.
     const steepest = settings.pitch
       ? Math.min(
-          climb,
+          this.steep ? Infinity : climb,
           this.speed * Math.tan(settings.pitch) +
             climb *
               SLOW_CLIMB *

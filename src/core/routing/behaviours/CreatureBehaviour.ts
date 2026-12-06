@@ -1,5 +1,6 @@
 import { SceneBVH } from 'rewild-renderer/lib/acceleration/SceneBVH';
 import { BehaviourState, IAsset, IBehaviour } from 'rewild-routing';
+import { hurtPace } from '../../creatures/Vitals';
 import { Creature } from '../Creature';
 import { Animator } from './Animator';
 
@@ -45,6 +46,10 @@ export class CreatureBehaviour implements IBehaviour {
         bleeding.update(delta, vitals.health.share, creature.dead)
       )
         creature.bleed(bleeding.settings.trickle);
+      if (vitals) {
+        const { share } = vitals.health;
+        movement.pace = hurtPace(share, !!bleeding?.flowing(share));
+      }
       movement.update(delta);
       vitals?.update(delta);
       movement.applyTo(creature.transform);

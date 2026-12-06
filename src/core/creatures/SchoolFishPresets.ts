@@ -3,6 +3,26 @@ import { SwimSettings, WaterHabitatSettings } from './CreaturePresets';
 import { FlockSettings } from './Flocking';
 import { HomeCycle } from './HerdHome';
 
+/** How a hunted school balls up. */
+export interface BaitBall {
+  /** Seconds of evading that ball the school up. Calm time wears it down at
+   *  half the rate. */
+  pressure: number;
+  /** Seconds with no threat before a ball spreads out again. */
+  hold: number;
+  /** Scales spacing while balled. */
+  spacing: number;
+  /** The regroup weight while balled. */
+  regroup: number;
+  /** The pull toward where the ball formed, in place of `home`. */
+  home: number;
+  /** Scales the push away from a threat while balled, so members dodge
+   *  within the ball rather than carry it off. */
+  threat: number;
+  /** Part of the swim band, from its middle to its top, the ball rises to. */
+  rise: number;
+}
+
 /** How each member of a school steers. Weights scale each pull against the others. */
 export interface SchoolSteering extends FlockSettings {
   /** m/s a frightened member swims at. */
@@ -27,6 +47,19 @@ export interface SchoolSteering extends FlockSettings {
    *  the whole school follows. Off, members dodge alone and the home pulls
    *  them back together. Left out, true. */
   spookGroup?: boolean;
+  /** m/s a calm member swims at while the home rests. Left out, cruiseSpeed. */
+  restSpeed?: number;
+  /** Part each member's speed differs from the school's by, at most. Left
+   *  out, 0. */
+  pace?: number;
+  /** Pull of each member's own slowly turning heading, so members do not
+   *  all move alike. Left out, 0. */
+  wander?: number;
+  /** Part of its most frightened neighbour's fear a member catches, so a
+   *  fright runs across the school. Left out, 0. */
+  fearWave?: number;
+  /** Left out, the school never balls up. */
+  ball?: BaitBall;
 }
 
 /** A school fish's settings: drawn by the shader swim, with no skeleton. */
@@ -80,6 +113,19 @@ export const SCHOOL_FISH_PRESETS: Record<string, SchoolFishPreset> = {
       lookAhead: 1.5,
       spookGroup: false,
       regroup: 1,
+      restSpeed: 0.6,
+      pace: 0.15,
+      wander: 0.3,
+      fearWave: 0.8,
+      ball: {
+        pressure: 3,
+        hold: 6,
+        spacing: 0.6,
+        regroup: 6,
+        home: 6,
+        threat: 0.5,
+        rise: 0.8,
+      },
     },
     habitat: {
       type: 'water',
@@ -125,6 +171,19 @@ export const SCHOOL_FISH_PRESETS: Record<string, SchoolFishPreset> = {
       lookAhead: 1.5,
       spookGroup: false,
       regroup: 1,
+      restSpeed: 0.4,
+      pace: 0.15,
+      wander: 0.3,
+      fearWave: 0.8,
+      ball: {
+        pressure: 3,
+        hold: 5,
+        spacing: 0.6,
+        regroup: 6,
+        home: 6,
+        threat: 0.5,
+        rise: 0,
+      },
     },
     habitat: {
       type: 'water',

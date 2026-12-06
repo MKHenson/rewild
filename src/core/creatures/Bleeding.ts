@@ -35,6 +35,11 @@ export class Bleeding {
     return true;
   }
 
+  /** Whether it keeps bleeding at its health's `share` of the whole. */
+  flowing(share: number): boolean {
+    return this.wounded && share < this.settings.below;
+  }
+
   reset(): void {
     this.wounded = false;
     this.timer = 0;

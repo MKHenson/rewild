@@ -29,9 +29,9 @@ Shoal is too much for one drop. It ships in four stages. Each stage is playable 
 | **1. Place and swim** | 3D movement, shore distance, zone rules, the swim driver, school fish, simple schools, bed walking | Tuna, sardine, minnow, trout, guppy, crab, jellyfish |
 | **2. Life and death** | Health, damage and death. Fish die on land. Jellyfish and sharks hurt the player. Sharks hunt     | Shark                         |
 | **3. Spear and catch** | A basic inventory and a spear. Fish can be caught, sharks fought                                  | -                             |
-| **4. Orcas and the deep** | Pods, curiosity, inspect, play, surface actions, fighting back. Richer school shapes. A deep zone | Orca, anglerfish              |
+| **4. Orcas**         | Pods, curiosity, inspect, play, surface actions, fighting back. Richer school shapes               | Orca                          |
 
-Schools in Stage 1 only cruise and get out of the way. Bait balls, fountains and flashes wait for Stage 4, and may come out of tuning rather than new code.
+Schools in Stage 1 only cruise and get out of the way. Resting, the fear wave and bait balls come in Stage 4.
 
 ---
 
@@ -50,11 +50,8 @@ These test assets shape the work. Mat makes them in Blender.
 | **Jellyfish** | Drifts and pulses. Stings on contact      | Ocean, any depth              | Small rig, a pulse clip | 1  |
 | **Shark**     | Large lone predator. Can attack the player | Reef and open water          | Bones, swim driver   | 2     |
 | **Orca**      | Top predator in a pod. Curious and playful. Leaps, spy hops, tail slaps | Shelf to open ocean, surface | Bones, swim driver, clips, look-at | 4 |
-| **Anglerfish** | Slow deep fish with a glowing lure       | The deep                      | Bones, swim driver   | 4     |
 
 **Jellyfish.** A template with a preset needs a skinned model, so a jellyfish has a small rig of a few bones down the bell. Its `idle` clip is the pulse, which the clip driver plays with no new code. The tentacles are drawn in the texture's alpha. Its material is `BLEND`. A see-through skinned mesh writes depth and draws in a pass of its own: above the water, before the refraction capture, so the water refracts and absorbs it like the bed, drawn solid where its alpha passes a cutoff, since the capture holds one depth a pixel; under it, after the atmosphere composite, fogging itself. Either way the water's light reaches the jellyfish, not what lies behind it. If jellyfish blooms need hundreds, the bell pulse moves to the shader like the school fish.
-
-**Anglerfish.** It hangs still in the dark with its lure glowing, and moves in short slow bursts. See The deep.
 
 **Trout and tuna.** Same driver, different presets and habitats. Tuna keep moving, as a group. Trout are loners: each one picks a spot, hovers there with small fin and tail corrections, then moves on. Wander's `hold` does this: through each wait the fish keeps to its spot with small drifts, and the swim driver gives it the hover gait. Any fish can use it.
 
@@ -87,7 +84,7 @@ These test assets shape the work. Mat makes them in Blender.
 | Scope            | Water creatures, their health and death, and the first player tool. Land animals that swim and birds that dive are not Shoal                                                              |
 | Stages           | Four stages, each playable on its own. See Stages                                                                                                                                         |
 | Shore distance   | Built in Rust in the terrain worker, with the water map. See Shore distance                                                                                                               |
-| Zones            | No zone map. Rules select on depth and shore distance with `{ from, to }` selectors. Shallows, shelf, open water and deep are names for common ranges                                     |
+| Zones            | No zone map. Rules select on depth and shore distance with `{ from, to }` selectors. Shallows, shelf and open water are names for common ranges                                     |
 | Sea biomes       | Under water has its own biomes, picked by temperature and zone. They own the bed surface, scatter and creatures under the water. See Sea biomes                            |
 | New habitats     | `bed` in Stage 1 for crabs. Orcas keep the water habitat and come up to the surface from it. See Surface                                                                                 |
 | 3D movement      | Water creatures get pitch, limited per preset. Player distance in modes is 3D for water creatures                                                                                       |
@@ -128,9 +125,6 @@ Depth and shore distance describe the sea well enough. The default continent has
 | Shallows   | 0 – 2 m        | 0 – 20 m        | Guppies, minnows, crabs, seagrass        |
 | Shelf      | 2 – 6 m        | To the shelf edge | Sardines, sharks, kelp, coral          |
 | Open water | 6 m +          | Past the shelf  | Tuna, sardines, sharks, orcas, jellyfish |
-| Deep       | Past the floor | Far out         | Anglerfish                               |
-
-**Deep water.** 45 m is not deep enough to feel dark, so Stage 4 deepens the ocean floor. See The deep.
 
 ## Sea biomes
 
@@ -164,7 +158,7 @@ The default zones:
 | Open ocean      | Any         | Open     | Sand                | Nothing                         | Tuna, jellyfish |
 | Lake bed        | Any         | Lake     | Leaf litter, stones | Pondweed, weed                  | Trout, minnows, crabs |
 
-The arid climate has a warm sea throughout: coral on every shelf. Coral models do not exist yet; the reef grows rock outcrops until they do. The deep comes with Stage 4.
+The arid climate has a warm sea throughout: coral on every shelf. Coral models do not exist yet; the reef grows rock outcrops until they do.
 
 Scatter rules in a sea biome use the same shapes as land rules. Every one grows under water, so it has no `underwater` flag:
 
@@ -278,7 +272,14 @@ Each member steers by:
 - **Habitat.** Stay inside the habitat. Cache the water sample per grid cell.
 - **Threat.** Turn away from the player or a predator.
 
-Stage 1 schools cruise and get out of the way. Stage 4 adds milling, splitting round a threat, the bait ball and the flash, mostly by tuning the weights per state.
+Splitting round a threat comes from each member fleeing on its own, and `regroup` draws the parts back together. Stage 4 adds these. Each is a steering setting a preset may leave out:
+
+- **Rest.** While the home rests, members slow to `restSpeed`, so the school loiters instead of circling the home.
+- **Variety.** Each member has its own `pace` and a slowly turning `wander`, so members do not all move alike.
+- **Fear wave.** A member takes part of the fear of its frightened neighbours, less at each step, so a turn runs across the whole school before the threat reaches its far side.
+- **Bait ball.** A school that has evaded for long enough in a short window balls up where it is. Its home holds there with a stronger pull, spacing shrinks, a stronger `regroup` pulls every member to the middle, and the school rises to the top of its band. Members dodge a hunter with a weaker push and pass no fear on, so the ball stays where the hunt started rather than fleeing out of sight. It goes back to cruising once the pressure ends.
+
+The school stays one shoal by pulls to its whole middle (`regroup`), not by stronger cohesion or a mill. Both of those act on near neighbours only, and break a school into separate balls.
 
 ### Losing members
 
@@ -338,6 +339,7 @@ A small food chain, not a full ecology.
 - **Hunt.** A new mode for predators. It picks a near school and makes runs at it from fresh spots around it. A run that reaches a member kills it. A flee or a group's travel aims at a point ahead and does not brake for it, so a creature that glides still reaches its speed.
 - **Sharks** hunt sardines and tuna, and may hunt the player.
 - **Prey out of reach.** A hunter picks and keeps prey only inside its habitat. A swimmer takes only prey no more than 1.5 m above the surface, so the player is safe on the shore or on a rock, and no more than 2 m under its band. A hunt's `dive` takes it that many metres under its band while it hunts: orcas dive 30 m after tuna that swim deeper than they cruise. Prey that leaves ends the hunt.
+- **Climbing while it hunts.** A hunter changes height as steeply as its `pitch` allows at its speed, past its calm `climbSpeed`, so it can follow prey up and down.
 - **Orcas** hunt tuna and sharks.
 - **Sharks** flee orcas once one is within about 15 m. Their evade sets `player: false`, so it flees predators only and the shark still hunts the player. A shark bursts away at 15 m/s and tires within about 8 s; orcas run at 13 m/s with far more stamina and chase out to 100 m, so a pod wears a shark down.
 - **Stamina.** A preset's `stamina` sets the speed it can keep up for ever (`easy`), how long it lasts flat out (`sprint`) and how long it takes to recover. Above `easy` it tires, the faster the quicker; as it tires its top speed falls to `easy`. Sharks sprint and tire; orcas last.
@@ -467,15 +469,6 @@ A preset's `retaliate` gives a hurt creature a chance to turn on what hurt it in
 
 ---
 
-## The deep (Stage 4)
-
-The default ocean floor is 45 m down, which is not deep or dark enough. Stage 4 deepens it. Past the slope, the floor falls away to a new, deeper `oceanDepth`, and the deep zone and its sea biome live there.
-
-- **Anglerfish** hang still in the dark and move in short, slow bursts.
-- **The lure** is an emissive part of the model, with a small point light attached to it. The renderer already keeps the 32 best lights from up to 256 candidates, so far lures lose their light and keep their glow.
-
----
-
 ## Spawning
 
 Once a group exists, it stays until it dies. It keeps moving while the player is away. A place that loses its animals slowly gets new ones, and rare animals stay rare.
@@ -553,15 +546,18 @@ Until their own files are made, these reuse the step splash and plunge files at 
 - Land animals that swim, and birds that dive for fish.
 - Ocean currents and tides. Jellyfish drift with the wind near the surface.
 - Crafting, cooking and trading what the player catches.
+- Light catching the flanks of school fish as they turn.
+- Predators circling a school.
 - Saving creature state, as in Sinew.
 - Plants that react to creatures, such as kelp pushed aside by a fish.
 - Multiplayer. Two players see the same spawns, but creatures move differently for each.
+- The deep sea and anglerfish. The player runs out of air long before reaching it. A later milestone may explore it.
 
 ---
 
 ## Answered questions
 
-- **Test assets.** Tuna, shark, sardine, minnow, crab, orca, trout, guppy, jellyfish and anglerfish. See Creatures.
+- **Test assets.** Tuna, shark, sardine, minnow, crab, orca, trout, guppy and jellyfish. See Creatures.
 - **School fish weights.** The spine comes from the model's Z. Only a fin mask is painted, in `COLOR_0.r`.
 - **Guppies.** Lone bone fish that dart away to hide, not school fish. Sardines and minnows are the school fish.
 - **Shore distance.** Needed. Rust first, in the terrain worker.
@@ -575,8 +571,6 @@ Until their own files are made, these reuse the step splash and plunge files at 
 - **Crabs.** Clips only, no foot planting.
 - **Inventory and VR.** Data apart from its view, so a VR port draws it in the world.
 - **Sea biomes.** Their own climate grid, by temperature and zone.
-- **Deep water.** The ocean floor gets deeper.
-- **Anglerfish lure.** Emissive, with a small point light.
 - **Breath.** The player already runs out of air under water.
 - **Multiplayer.** Out of scope.
 
@@ -662,29 +656,24 @@ Each TODO is one GitHub ticket in the Shoal milestone. The order follows the dep
   - Scope: the player's arms, a skinned model at the eye with its own clips.
   - Expect: the arms raise the watch for the personal assistant.
 
-- [ ] **15. Spear**
+- [x] **15. Spear**
 
   - Scope: held items in front of the camera, with code-driven poses. Arming and putting away from a quick slot. The thrust, its hit test against creatures and school members, damage, catching into the inventory. The throw: aim, spread, flight, landing and picking it up again. Spear sounds.
   - Expect: the player holds a spear in view and thrusts. The player spears a trout or a sardine and it goes in the inventory. A thrown spear lands and can be picked up. A long aim wanders. A speared shark turns away.
 
-### Stage 4: orcas and the deep
+### Stage 4: orcas
 
-- [ ] **16. Orcas**
+- [x] **16. Orcas**
 
   - Scope: the `surface` habitat, the up and down wave, pods, look-at with small limits, breathing, hunting. Leaps, spy hops and tail slaps in code. Curiosity, Inspect and Play. Shallower water. `retaliate` for orcas and sharks. Orca sounds.
   - Expect: a pod swims near shore and far out, rises to breathe and leaps now and then. One or two of it come to look at a still player, hang there and spy hop, then leave and come back later. A fed pod plays: leaping, chasing each other and slapping their tails. A speared orca may turn on the player with its pod.
 
-- [ ] **17. The deep and anglerfish**
+- [ ] **17. School shapes**
 
-  - Scope: a deeper ocean floor, the deep sea biome, the anglerfish, its emissive lure and point light.
-  - Expect: past the shelf the bed falls away into the dark, and anglerfish hang there with their lures glowing.
+  - Scope: resting, variety between members, the fear wave, and the bait ball under sustained pressure.
+  - Expect: a resting school loiters as one shoal. A fright runs across the whole school at once. Sardines hunted by tuna or a shark ball up near the surface, then spread out again when the hunt ends.
 
-- [ ] **18. School shapes**
-
-  - Scope: milling, splitting, bait ball and flash, by state.
-  - Expect: sardines ball up when a shark circles.
-
-- [ ] **19. Steering LOD and stats**
+- [ ] **18. Steering LOD and stats**
 
   - Scope: steering rate by distance, far schools as one point, perf panel counts and time.
   - Expect: 1,000 members fit the frame budget, and the perf panel shows their cost.
