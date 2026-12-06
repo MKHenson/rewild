@@ -187,7 +187,14 @@ describe('School', () => {
     run(school, 3);
     const threats = new ThreatField();
     world.threats = threats;
-    const at = new Vector3(school.px[0], school.py[0], school.pz[0] - 6);
+    let edge = 0;
+    for (let i = 1; i < school.count; i++)
+      if (school.pz[i] < school.pz[edge]) edge = i;
+    const at = new Vector3(
+      school.px[edge],
+      school.py[edge],
+      school.pz[edge] - 6
+    );
     let fright = 1;
     threats.add({
       get fright() {
@@ -343,6 +350,123 @@ describe('School', () => {
     school.kill(20);
     expect(school.count).toBe(8);
     expect(() => run(school, 1)).not.toThrow();
+  });
+
+  it('slows down while its home rests, and stays one shoal', () => {
+    const { school, home } = setup(150, 0.5);
+    home.cycle = { settle: [100, 100], travel: [20, 20] };
+    home.resting = true;
+    home.timer = 100;
+    run(school, 20);
+    let speed = 0;
+    for (let i = 0; i < school.count; i++)
+      speed += Math.hypot(school.vx[i], school.vz[i]) / school.count;
+    expect(speed).toBeLessThan(SARDINE.steering.restSpeed! * 1.3);
+    expect(Math.max(...nearestGaps(school))).toBeLessThan(2);
+  });
+
+  it('gives each member its own pace', () => {
+    const { school } = setup(60, 0.5);
+    run(school, 10);
+    const speeds = new Set<number>();
+    for (let i = 0; i < school.count; i++)
+      speeds.add(Math.round(Math.hypot(school.vx[i], school.vz[i]) * 20));
+    expect(speeds.size).toBeGreaterThan(4);
+  });
+
+  function frightenedBeyondReach(fearWave?: number): number {
+    const steering = { ...SARDINE.steering, threatRadius: 1.5, fearWave };
+    const { world, school } = setup(120, 0, steering);
+    run(school, 3);
+    let edge = 0;
+    for (let i = 1; i < school.count; i++)
+      if (school.pz[i] < school.pz[edge]) edge = i;
+    const at = new Vector3(
+      school.px[edge],
+      school.py[edge],
+      school.pz[edge] - 0.5
+    );
+    world.player = at;
+    const escaped = new Set<number>();
+    for (let t = 0; t < 0.5; t += 1 / 30) {
+      school.update(1 / 30);
+      for (let i = 0; i < school.count; i++) {
+        const d = Math.hypot(
+          school.px[i] - at.x,
+          school.py[i] - at.y,
+          school.pz[i] - at.z
+        );
+        if (
+          d > steering.threatRadius + 1 &&
+          school.gaits.gait[i] === GAIT_ESCAPE
+        )
+          escaped.add(i);
+      }
+    }
+    return escaped.size;
+  }
+
+  it('passes a fright across the school past the reach of the threat', () => {
+    expect(frightenedBeyondReach(0.8)).toBeGreaterThan(10);
+    expect(frightenedBeyondReach()).toBe(0);
+  });
+
+  it('balls up under a long hunt where it is, holds there, then spreads out', () => {
+    const { world, school, home } = setup(60, 0.5);
+    home.cycle = { settle: [0, 0], travel: [1000, 1000] };
+    home.resting = false;
+    home.timer = 1000;
+    run(school, 3);
+    const threats = new ThreatField();
+    world.threats = threats;
+    const at = new Vector3();
+    threats.add({
+      fright: 1,
+      position: (out) => {
+        out.copy(at);
+        return true;
+      },
+    });
+    const ball = SARDINE.steering.ball!;
+    const mean = () => {
+      let x = 0;
+      let z = 0;
+      for (let i = 0; i < school.count; i++) {
+        x += school.px[i] / school.count;
+        z += school.pz[i] / school.count;
+      }
+      return [x, z];
+    };
+    let t = 0;
+    for (; !school.balled && t < ball.pressure + 2; t += 1 / 30) {
+      at.set(school.px[0] - 1, school.py[0], school.pz[0]);
+      school.update(1 / 30);
+    }
+    expect(school.balled).toBe(true);
+    const [bx, bz] = mean();
+    const { x, z } = home;
+    for (let k = 0; k < 300; k++) {
+      at.set(school.px[k % school.count] - 1, school.py[0], school.pz[0]);
+      school.update(1 / 30);
+    }
+    expect(home.x).toBe(x);
+    expect(home.z).toBe(z);
+    const [mx, mz] = mean();
+    expect(Math.hypot(mx - bx, mz - bz)).toBeLessThan(6);
+    world.threats = null;
+    run(school, ball.hold + 1);
+    expect(school.balled).toBe(false);
+  });
+
+  it('does not ball up from a brief fright', () => {
+    const { world, school } = setup(60);
+    run(school, 1);
+    world.player = new Vector3(school.px[0] - 1, school.py[0], school.pz[0]);
+    run(school, 1);
+    world.player = null;
+    run(school, 3);
+    expect(school.balled).toBe(false);
+    expect(school.pressure).toBeLessThan(SARDINE.steering.ball!.pressure);
   });
 
   it('stops when its last member is killed', () => {

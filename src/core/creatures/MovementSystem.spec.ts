@@ -551,6 +551,33 @@ describe('MovementSystem climbing with pitch', () => {
     expect(system.speed).toBeCloseTo(1);
     expect(system.verticalSpeed).toBeCloseTo(Math.tan(0.3), 2);
   });
+
+  it('climbs past its climb speed while steep, as far as its nose points', () => {
+    const habitat: Habitat = {
+      swims: true,
+      canBe: () => true,
+      heightRange: (_x, _z, out) => {
+        out.min = 20;
+        out.max = 20;
+        return true;
+      },
+    };
+    const mode = new GoalMode('a');
+    mode.goalZ = 100;
+    const world = new TestWorld();
+    const system = new MovementSystem(
+      { ...SETTINGS, climbSpeed: 0.2, pitch: 0.4 },
+      habitat,
+      world,
+      [mode]
+    );
+    system.place(0, 0, 0, 0);
+    for (let i = 0; i < 40; i++) system.update(0.05);
+    expect(system.verticalSpeed).toBeCloseTo(0.2, 2);
+    system.steep = true;
+    for (let i = 0; i < 20; i++) system.update(0.05);
+    expect(system.verticalSpeed).toBeCloseTo(Math.tan(0.4), 2);
+  });
 });
 
 describe('MovementSystem gliding', () => {
@@ -760,5 +787,28 @@ describe('MovementSystem stamina', () => {
     mode.speed = 10;
     run(1);
     expect(system.speed).toBeCloseTo(10);
+  });
+
+  it('reaches only its pace of its top speed while hurt', () => {
+    const { system, run } = sprinter();
+    system.pace = 0.5;
+    run(1);
+    expect(system.speed).toBeCloseTo(5);
+  });
+
+  it('reaches only its pace of its run speed while hurt, without stamina', () => {
+    const mode = new GoalMode('a');
+    mode.goalZ = 1000;
+    mode.speed = 10;
+    const system = new MovementSystem(
+      { ...SETTINGS, runSpeed: 8, acceleration: 20 },
+      anywhere,
+      new TestWorld(),
+      [mode]
+    );
+    system.place(0, 0, 0, 0);
+    system.pace = 0.5;
+    for (let t = 0; t < 1; t += 0.05) system.update(0.05);
+    expect(system.speed).toBeCloseTo(4);
   });
 });

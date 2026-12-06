@@ -10,7 +10,11 @@ import { TestPrey, TestSounds, TestWorld } from './testWorld';
 import {
   BODY_FAR,
   FLOAT_DEPTH,
+  BLEED_PACE,
+  HURT_ACTION,
   HURT_FLEE,
+  HURT_SLOW,
+  hurtPace,
   LIE_CLEARANCE,
   LIE_LIFT,
   Vitals,
@@ -183,6 +187,17 @@ describe('Vitals', () => {
       unarmed.run(DT);
       expect(unarmed.movement.activeMode).toBe('evade');
     });
+  });
+
+  it('plays its hurt action as a blow lands, not when the world hurts it or the blow kills', () => {
+    const { vitals, animator } = setup();
+    vitals.damage(5, WORLD_DAMAGE);
+    expect(animator.calls).not.toContain(`play ${HURT_ACTION}`);
+    vitals.damage(5, atOrigin);
+    expect(animator.calls).toContain(`play ${HURT_ACTION}`);
+    animator.calls.length = 0;
+    vitals.damage(100, atOrigin);
+    expect(animator.calls).not.toContain(`play ${HURT_ACTION}`);
   });
 
   it('does not flee from the world', () => {
@@ -449,5 +464,14 @@ describe('Vitals', () => {
     expect(vitals.health.value).toBe(20);
     expect(movement.lie).toBe(0);
     expect(vitals.gone).toBe(false);
+  });
+});
+
+describe('hurtPace', () => {
+  it('slows as health runs out, and more while bleeding', () => {
+    expect(hurtPace(1, false)).toBe(1);
+    expect(hurtPace(0.5, false)).toBeCloseTo(1 - HURT_SLOW / 2);
+    expect(hurtPace(0.5, true)).toBeCloseTo((1 - HURT_SLOW / 2) * BLEED_PACE);
+    expect(hurtPace(0, true)).toBeCloseTo((1 - HURT_SLOW) * BLEED_PACE);
   });
 });

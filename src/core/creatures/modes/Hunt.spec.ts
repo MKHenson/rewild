@@ -164,7 +164,7 @@ describe('Hunt', () => {
     expect(mode.prey).toBeNull();
   });
 
-  it('hunts prey only as deep as it dives', () => {
+  it('hunts prey only as deep as it dives, and climbs steeply while it hunts', () => {
     const band = {
       swims: true,
       canBe: () => true,
@@ -185,9 +185,11 @@ describe('Hunt', () => {
     diver.run(2);
     expect(diver.mode.prey).not.toBeNull();
     expect(diver.system.dive).toBe(20);
+    expect(diver.system.steep).toBe(true);
     diver.mode.prey!.damage(0, 1, WORLD_DAMAGE);
     diver.run(1);
     expect(diver.system.dive).toBe(0);
+    expect(diver.system.steep).toBe(false);
   });
 
   it('gives up as its prey leaves the water', () => {

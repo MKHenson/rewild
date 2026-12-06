@@ -220,10 +220,12 @@ export class Hunt implements IMovementMode {
 
   enter(system: MovementSystem): void {
     system.dive = this.settings.dive ?? 0;
+    system.steep = true;
   }
 
   exit(system: MovementSystem): void {
     system.dive = 0;
+    system.steep = false;
     if (this.settings.locomotion) system.animator?.setLocomotion(DEFAULT_SET);
   }
 

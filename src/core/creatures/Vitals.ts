@@ -10,6 +10,20 @@ import { huntOf } from './modes/Hunt';
 
 export const DEFAULT_HEALTH = 100;
 export const DEFAULT_DEATH: DeathSettings = { drift: 'sink', despawn: 60 };
+/** Part of its top speed a creature loses as its health runs out. */
+export const HURT_SLOW = 0.3;
+/** Share of its top speed it keeps while it keeps bleeding. */
+export const BLEED_PACE = 0.7;
+
+/** Share of its top speed a creature can reach at its health's `share` of
+ *  the whole, slower again while it keeps bleeding. */
+export function hurtPace(share: number, bleeding: boolean): number {
+  const pace = 1 - HURT_SLOW * (1 - Math.max(0, Math.min(1, share)));
+  return bleeding ? pace * BLEED_PACE : pace;
+}
+
+/** The action a creature plays as a blow lands and it lives. */
+export const HURT_ACTION = 'hurt';
 /** Seconds a hurt creature flees from what hurt it. */
 export const HURT_FLEE = 4;
 /** Metres from the player past which a body despawns at once. */
@@ -151,6 +165,8 @@ export class Vitals implements Damageable {
       this.die();
       return;
     }
+    if (source.kind !== 'world' && !this.movement.stranded)
+      this.animator?.play(HURT_ACTION);
     const { point } = this;
     if (!source.position(point)) return;
     if (this.turnOn(source)) this.movement.alarmTime = 0;

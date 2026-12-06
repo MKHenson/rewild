@@ -32,6 +32,14 @@ describe('Bleeding', () => {
     expect(bleeding.hurt(BITE)).toBe(true);
   });
 
+  it('flows only once wounded and below its share', () => {
+    const bleeding = new Bleeding(SETTINGS, () => 0);
+    expect(bleeding.flowing(0.2)).toBe(false);
+    bleeding.hurt(BITE);
+    expect(bleeding.flowing(0.8)).toBe(false);
+    expect(bleeding.flowing(0.2)).toBe(true);
+  });
+
   it('stops after the wound while only lightly hurt', () => {
     const bleeding = new Bleeding(SETTINGS, () => 0);
     bleeding.hurt(BITE);

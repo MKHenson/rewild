@@ -32,6 +32,14 @@ const COAST_SPEED = 0.85;
 const BURST_SPEED = 1.15;
 /** Half the diagonal of a unit cube: a cell's centre to its corner. */
 const HALF_DIAGONAL = Math.sqrt(3) / 2;
+/** Seconds a member takes to catch a whole fear from a neighbour, or lose it. */
+const FEAR_CATCH = 0.1;
+/** Caught fear below this is none. */
+const FEAR_FLOOR = 0.05;
+/** Radians a member's own wander turns per square root of a second, at most. */
+const WANDER_TURN = 1.5;
+/** Part of the rate it builds at that a bait ball's pressure fades at. */
+const PRESSURE_FADE = 0.5;
 
 /** No water with room to swim. */
 const COLUMN_DRY = 0;
@@ -73,6 +81,10 @@ export class School {
   state: SchoolState = 'waiting';
   /** Members that felt a threat this steering step. */
   threatened = 0;
+  /** Balled up against a hunt. */
+  balled = false;
+  /** Seconds of evading built up toward a bait ball. */
+  pressure = 0;
   /** Its template name, so it fears only the threats that hunt its kind. Null
    *  fears every threat. */
   kind: string | null = null;
@@ -106,6 +118,13 @@ export class School {
   private readonly ay: Float32Array;
   private readonly az: Float32Array;
   private readonly fear: Float32Array;
+  private readonly nextFear: Float32Array;
+  /** Fear each member caught from its neighbours. */
+  private readonly caught: Float32Array;
+  /** Each member's speed as a part of the school's. */
+  private readonly pace: Float32Array;
+  /** Radians about Y each member's own wander heads. */
+  private readonly wanderAngle: Float32Array;
   private readonly lastHeading: Float32Array;
   private readonly cellOf: Int32Array;
   private readonly next: Int32Array;
@@ -119,7 +138,10 @@ export class School {
   private readonly threatX = new Float64Array(MAX_GRID_CELLS);
   /** Where the last threat a member fled from was, across the water. */
   private fledX = 0;
+  private fledY = 0;
   private fledZ = 0;
+  /** Seconds since a member last felt a threat while balled. */
+  private calm = 0;
   private readonly threatY = new Float64Array(MAX_GRID_CELLS);
   private readonly threatZ = new Float64Array(MAX_GRID_CELLS);
   private readonly threatFright = new Float32Array(MAX_GRID_CELLS);
@@ -136,6 +158,7 @@ export class School {
   private readonly player = new Vector3();
   private readonly threat: ThreatSample = createThreatSample();
   private readonly pull: FlockPull;
+  private readonly ballPull: FlockPull | null;
   /** The band of the last column read, when it has one. */
   private bandMin = 0;
   private bandMax = 0;
@@ -155,6 +178,14 @@ export class School {
     this.capacity = size;
     this.home = home;
     this.pull = new FlockPull(steering);
+    const { ball } = steering;
+    this.ballPull = ball
+      ? new FlockPull({
+          ...steering,
+          spacing: steering.spacing * ball.spacing,
+          home: ball.home,
+        })
+      : null;
     const n = Math.max(1, size);
     this.px = new Float64Array(n);
     this.py = new Float64Array(n);
@@ -169,6 +200,10 @@ export class School {
     this.ay = new Float32Array(n);
     this.az = new Float32Array(n);
     this.fear = new Float32Array(n);
+    this.nextFear = new Float32Array(n);
+    this.caught = new Float32Array(n);
+    this.pace = new Float32Array(n).fill(1);
+    this.wanderAngle = new Float32Array(n);
     this.lastHeading = new Float32Array(n);
     this.cellOf = new Int32Array(n);
     this.next = new Int32Array(n);
@@ -188,9 +223,14 @@ export class School {
     const fromX = home.x;
     const fromY = this.homeY;
     const fromZ = home.z;
-    home.update(dt);
-    if (this.habitat.heightRange?.(home.x, home.z, this.range))
-      this.homeY = (this.range.min + this.range.max) / 2;
+    this.updateBall(dt);
+    if (!this.balled) home.update(dt);
+    const { range } = this;
+    if (this.habitat.heightRange?.(home.x, home.z, range)) {
+      const rise = this.balled ? this.steering.ball!.rise : 0;
+      this.homeY =
+        (range.min + range.max) / 2 + ((range.max - range.min) / 2) * rise;
+    }
 
     const hasPlayer = this.world.playerPosition(this.player);
     const far =
@@ -212,8 +252,13 @@ export class School {
       this.steerTimer = FAR_STEER_INTERVAL;
       const calm = this.state !== 'evade';
       this.buildGrid();
-      this.steer();
-      if (calm && this.state === 'evade' && this.steering.spookGroup !== false)
+      this.steer(far ? FAR_STEER_INTERVAL : dt);
+      if (
+        calm &&
+        this.state === 'evade' &&
+        !this.balled &&
+        this.steering.spookGroup !== false
+      )
         home.disturb(
           this.fledX,
           this.fledZ,
@@ -221,6 +266,42 @@ export class School {
         );
     }
     this.integrate(dt);
+  }
+
+  /**
+   * Builds pressure while the school evades and lets it fade while calm. Past
+   * the ball's pressure the school balls up where it is, its home holding
+   * there, and spreads out again after `hold` seconds with no threat.
+   */
+  private updateBall(dt: number): void {
+    const { ball } = this.steering;
+    if (!ball) return;
+    const evading = this.state === 'evade';
+    this.pressure = evading
+      ? this.pressure + dt
+      : Math.max(0, this.pressure - dt * PRESSURE_FADE);
+    if (!this.balled) {
+      if (this.pressure < ball.pressure) return;
+      this.balled = true;
+      this.calm = 0;
+      let x = 0;
+      let z = 0;
+      for (let i = 0; i < this.count; i++) {
+        x += this.px[i];
+        z += this.pz[i];
+      }
+      x /= this.count;
+      z /= this.count;
+      if (this.habitat.canBe(x, z)) {
+        this.home.x = x;
+        this.home.z = z;
+      }
+      return;
+    }
+    this.calm = evading ? 0 : this.calm + dt;
+    if (this.calm < ball.hold) return;
+    this.balled = false;
+    this.pressure = 0;
   }
 
   /** Moves every member by the travel built up while it moved as a point. */
@@ -252,6 +333,9 @@ export class School {
     this.ay[i] = this.ay[last];
     this.az[i] = this.az[last];
     this.fear[i] = this.fear[last];
+    this.caught[i] = this.caught[last];
+    this.pace[i] = this.pace[last];
+    this.wanderAngle[i] = this.wanderAngle[last];
     this.lastHeading[i] = this.lastHeading[last];
     this.gaits.move(last, i);
   }
@@ -299,6 +383,10 @@ export class School {
       this.gaits.amplitude[i] = this.swim.amplitude;
       this.ax[i] = this.ay[i] = this.az[i] = 0;
       this.fear[i] = 0;
+      this.caught[i] = 0;
+      const pace = steering.pace ?? 0;
+      this.pace[i] = 1 + (this.random() * 2 - 1) * pace;
+      if (steering.wander) this.wanderAngle[i] = this.random() * TWO_PI;
     }
     this.count = this.size;
     this.state = 'cruise';
@@ -354,10 +442,18 @@ export class School {
     }
   }
 
-  private steer(): void {
-    const { steering, count, px, py, pz, vx, vy, vz, head, next, pull } = this;
-    const { nx, ny, nz } = this;
+  /** Sets every member's acceleration; `dt` is the seconds since the last steer. */
+  private steer(dt: number): void {
+    const { steering, count, px, py, pz, vx, vy, vz, head, next } = this;
+    const { nx, ny, nz, fear, caught, nextFear, home } = this;
+    const pull = this.balled ? this.ballPull! : this.pull;
     const limit = steering.acceleration * MAX_PULL;
+    const radiusSq = steering.neighbourRadius * steering.neighbourRadius;
+    const wave = this.balled ? 0 : steering.fearWave ?? 0;
+    const threat = this.balled
+      ? steering.threat * steering.ball!.threat
+      : steering.threat;
+    const catchStep = dt / FEAR_CATCH;
     this.threatened = 0;
 
     let meanX = 0;
@@ -371,7 +467,11 @@ export class School {
     meanX /= count || 1;
     meanY /= count || 1;
     meanZ /= count || 1;
-    const regroup = (steering.regroup ?? 0) / steering.homeRadius;
+    const wander = steering.wander ?? 0;
+    const wanderStep = WANDER_TURN * Math.sqrt(dt);
+    const regroup =
+      (this.balled ? steering.ball!.regroup : steering.regroup ?? 0) /
+      steering.homeRadius;
 
     for (let i = 0; i < count; i++) {
       const x = px[i];
@@ -384,6 +484,7 @@ export class School {
 
       pull.begin();
       let scanned = 0;
+      let nearFear = 0;
 
       for (
         let o = 0;
@@ -399,23 +500,21 @@ export class School {
         while (j >= 0 && scanned < MAX_SCANNED) {
           if (j !== i) {
             scanned++;
-            pull.neighbour(
-              px[j] - x,
-              py[j] - y,
-              pz[j] - z,
-              vx[j],
-              vy[j],
-              vz[j]
-            );
+            const ox = px[j] - x;
+            const oy = py[j] - y;
+            const oz = pz[j] - z;
+            pull.neighbour(ox, oy, oz, vx[j], vy[j], vz[j]);
+            if (fear[j] > nearFear && ox * ox + oy * oy + oz * oz < radiusSq)
+              nearFear = fear[j];
           }
           j = next[j];
         }
       }
 
       pull.gather(vx[i], vy[i], vz[i]);
-      const hx = this.home.x - x;
+      const hx = home.x - x;
       const hy = this.homeY - y;
-      const hz = this.home.z - z;
+      const hz = home.z - z;
       pull.home(hx, hy, hz);
       pull.x += (meanX - x) * regroup;
       pull.y += (meanY - y) * regroup;
@@ -424,6 +523,14 @@ export class School {
       let fx = pull.x;
       let fy = pull.y;
       let fz = pull.z;
+
+      if (wander > 0) {
+        const angle =
+          this.wanderAngle[i] + (this.random() * 2 - 1) * wanderStep;
+        this.wanderAngle[i] = angle;
+        fx += Math.sin(angle) * wander;
+        fz += Math.cos(angle) * wander;
+      }
 
       const toHomeX = homeDistance > 1e-6 ? hx / homeDistance : 0;
       const toHomeZ = homeDistance > 1e-6 ? hz / homeDistance : 0;
@@ -448,34 +555,64 @@ export class School {
         }
       }
 
-      let fear = 0;
+      let feared = 0;
+      let fromX = 0;
+      let fromZ = 0;
       if (this.cellThreat(c)) {
         const ox = this.threatX[c] - x;
         const oy = this.threatY[c] - y;
         const oz = this.threatZ[c] - z;
         pull.x = pull.y = pull.z = 0;
-        fear = pull.flee(
+        feared = pull.flee(
           ox,
           oy,
           oz,
           steering.threatRadius * this.threatFright[c],
-          steering.threat
+          threat
         );
-        if (fear > 0) {
-          this.fledX = this.threatX[c];
-          this.fledZ = this.threatZ[c];
+        if (feared > 0) {
+          this.fledX = fromX = this.threatX[c];
+          this.fledY = this.threatY[c];
+          this.fledZ = fromZ = this.threatZ[c];
           fx += pull.x;
           fy += pull.y;
           fz += pull.z;
           this.threatened++;
-          if (this.fear[i] === 0)
-            this.gaits.escape(
-              i,
-              wrapAngle(Math.atan2(-ox, -oz) - this.heading[i])
-            );
         }
       }
-      this.fear[i] = fear;
+
+      if (wave > 0) {
+        let caughtFear = caught[i];
+        caughtFear += Math.max(
+          -catchStep,
+          Math.min(catchStep, nearFear * wave - caughtFear)
+        );
+        if (caughtFear < FEAR_FLOOR) caughtFear = 0;
+        caught[i] = caughtFear;
+        if (caughtFear > feared) {
+          const ax = x - this.fledX;
+          const ay = y - this.fledY;
+          const az = z - this.fledZ;
+          const d = Math.sqrt(ax * ax + ay * ay + az * az);
+          if (d > 1e-6) {
+            const push = (steering.threat * (caughtFear - feared)) / d;
+            fx += ax * push;
+            fy += ay * push * 0.5;
+            fz += az * push;
+          }
+          if (feared === 0) {
+            fromX = this.fledX;
+            fromZ = this.fledZ;
+          }
+          feared = caughtFear;
+        }
+      }
+      if (feared > 0 && fear[i] === 0)
+        this.gaits.escape(
+          i,
+          wrapAngle(Math.atan2(x - fromX, z - fromZ) - this.heading[i])
+        );
+      nextFear[i] = feared;
 
       const acc = steering.acceleration;
       fx *= acc;
@@ -492,6 +629,7 @@ export class School {
       this.ay[i] = fy;
       this.az[i] = fz;
     }
+    for (let i = 0; i < count; i++) fear[i] = nextFear[i];
     this.state = this.threatened > 0 ? 'evade' : 'cruise';
   }
 
@@ -499,6 +637,10 @@ export class School {
     const { steering, count, px, py, pz, vx, vy, vz, gaits } = this;
     const maxPitch = Math.tan(steering.pitch);
     const speedEase = 1 - Math.exp(-dt / SPEED_SMOOTHING);
+    const calm =
+      this.home.resting && !this.balled
+        ? steering.restSpeed ?? steering.cruiseSpeed
+        : steering.cruiseSpeed;
 
     for (let i = 0; i < count; i++) {
       let ux = vx[i] + this.ax[i] * dt;
@@ -508,8 +650,8 @@ export class School {
       let flat = Math.hypot(ux, uz);
       const gait = gaits.gait[i];
       const target =
-        (steering.cruiseSpeed +
-          (steering.fleeSpeed - steering.cruiseSpeed) * this.fear[i]) *
+        (calm + (steering.fleeSpeed - calm) * this.fear[i]) *
+        this.pace[i] *
         (gait === GAIT_COAST
           ? COAST_SPEED
           : gait === GAIT_BURST

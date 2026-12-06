@@ -142,7 +142,7 @@ export function describeSchool(
     ? 'drifts'
     : `${home.resting ? 'rests' : 'travels'} ${home.timer.toFixed(0)}s`;
   return [
-    `${school.state}, ${count}/${capacity} alive, ${school.threatened} feel a threat` +
+    `${school.state}${school.balled ? ', balled' : ''}, ${count}/${capacity} alive, ${school.threatened} feel a threat` +
       (school.asPoint
         ? ', moving as one point'
         : school.far
