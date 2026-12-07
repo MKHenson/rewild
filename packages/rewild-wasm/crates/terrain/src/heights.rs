@@ -674,6 +674,10 @@ fn validate(climate: &ClimateConfig) -> Result<(), String> {
         }
     }
 
+    if climate.evaporation.is_nan() || climate.evaporation <= 0.0 {
+        return Err("Climate evaporation must be a positive number.".into());
+    }
+
     let t_bands = climate.temperature.cuts.len() + 1;
     let m_bands = climate.moisture.cuts.len() + 1;
     if climate.cells.len() != t_bands {

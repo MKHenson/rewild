@@ -210,6 +210,8 @@ export function validateClimateLayers(climate: ClimateConfig): void {
       );
   }
 
+  if (!(climate.evaporation > 0))
+    throw new Error('Climate evaporation must be a positive number.');
   validateLakes(climate);
   validateSea(climate);
 
