@@ -1,7 +1,14 @@
 import { Vector3 } from 'rewild-common';
 import { WaterHabitat } from './Habitat';
 import { HerdHome } from './HerdHome';
-import { School } from './School';
+import {
+  FAR_STEER_INTERVAL,
+  NEAR_STEER_DISTANCE,
+  NEAR_STEER_INTERVAL,
+  STEER_LOD_DISTANCE,
+  School,
+  steerInterval,
+} from './School';
 import { SCHOOL_FISH_PRESETS } from './SchoolFishPresets';
 import { GAIT_ESCAPE } from './SwimGaits';
 import { ThreatField } from './Threats';
@@ -229,6 +236,59 @@ describe('School', () => {
     school.settle();
     expect(school.px[5]).toBeCloseTo(x + offsetX, 5);
     expect(school.offsetX).toBe(0);
+  });
+
+  it('steers less often with distance from the player', () => {
+    expect(steerInterval(0)).toBe(NEAR_STEER_INTERVAL);
+    expect(steerInterval(NEAR_STEER_DISTANCE)).toBe(NEAR_STEER_INTERVAL);
+    const mid = steerInterval((NEAR_STEER_DISTANCE + STEER_LOD_DISTANCE) / 2);
+    expect(mid).toBeGreaterThan(NEAR_STEER_INTERVAL);
+    expect(mid).toBeLessThan(FAR_STEER_INTERVAL);
+    expect(steerInterval(STEER_LOD_DISTANCE)).toBe(FAR_STEER_INTERVAL);
+    expect(steerInterval(Infinity)).toBe(FAR_STEER_INTERVAL);
+  });
+
+  it('spreads steering so each member steers once an interval', () => {
+    const { world, school } = setup(60);
+    world.player = new Vector3(0, -4, 0);
+    run(school, 1, 1 / 120);
+    expect(school.interval).toBe(NEAR_STEER_INTERVAL);
+    let steered = 0;
+    const frames = Math.round(NEAR_STEER_INTERVAL * 120) * 10;
+    for (let f = 0; f < frames; f++) {
+      school.update(1 / 120);
+      expect(school.steered).toBeLessThan(school.count);
+      steered += school.steered;
+    }
+    expect(steered).toBeGreaterThanOrEqual(school.count * 10 - 1);
+    expect(steered).toBeLessThanOrEqual(school.count * 10 + 1);
+  });
+
+  it('steers at the far rate while unseen', () => {
+    const { world, school } = setup(60);
+    world.player = new Vector3(0, -4, 0);
+    run(school, 1);
+    school.update(1 / 30, false);
+    expect(school.asPoint).toBe(false);
+    expect(school.interval).toBe(FAR_STEER_INTERVAL);
+  });
+
+  it('keeps steering the survivors as members die mid sweep', () => {
+    const { world, school } = setup(60);
+    world.player = new Vector3(0, -4, 0);
+    run(school, 1, 1 / 120);
+    for (let f = 0; f < 240; f++) {
+      if (f % 10 === 0 && school.count > 1)
+        school.kill(Math.floor(school.count / 2));
+      school.update(1 / 120);
+    }
+    expect(school.count).toBe(36);
+    for (let i = 0; i < school.count; i++) {
+      expect(Number.isFinite(school.px[i])).toBe(true);
+      expect(Number.isFinite(school.vx[i])).toBe(true);
+    }
+    expect(school.threatened).toBeGreaterThanOrEqual(0);
+    expect(school.threatened).toBeLessThanOrEqual(school.count);
   });
 
   it('swims member by member while unseen but near the player', () => {

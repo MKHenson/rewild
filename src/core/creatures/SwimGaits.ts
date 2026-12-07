@@ -90,6 +90,11 @@ export class SwimGaits {
   /** Part of the cruise amplitude the current flailing burst swings; 0 at rest. */
   private readonly flail: Float32Array;
   private dashed = false;
+  /** The step `dt` the eases below were worked out for. */
+  private easeDt = NaN;
+  private amplitudeEase = 0;
+  private curveEase = 0;
+  private limpEase = 0;
 
   constructor(
     readonly settings: SwimSettings,
@@ -165,6 +170,12 @@ export class SwimGaits {
   ): boolean {
     const { settings } = this;
     this.dashed = false;
+    if (dt !== this.easeDt) {
+      this.easeDt = dt;
+      this.amplitudeEase = ease(dt, AMPLITUDE_SMOOTHING);
+      this.curveEase = ease(dt, CURVE_SMOOTHING);
+      this.limpEase = ease(dt, LIMP_SMOOTHING);
+    }
     const cruiseBeat = Math.max(settings.hoverBeat, speed / settings.stride);
     let amplitude = settings.amplitude;
     let frequency = cruiseBeat;
@@ -175,7 +186,7 @@ export class SwimGaits {
     const rise =
       body === BODY_SWIM ? Math.max(-limit, Math.min(limit, arc * climb)) : 0;
     let snapCurve = false;
-    let smoothing = AMPLITUDE_SMOOTHING;
+    let amplitudeEase = this.amplitudeEase;
 
     if (body === BODY_LIMP) {
       if (this.gait[i] !== GAIT_LIMP) {
@@ -183,9 +194,9 @@ export class SwimGaits {
         this.escapeSign[i] = this.random() < 0.5 ? -1 : 1;
       }
       amplitude = 0;
-      frequency = this.frequency[i] * (1 - ease(dt, LIMP_SMOOTHING));
+      frequency = this.frequency[i] * (1 - this.limpEase);
       curve = LIMP_CURL * this.escapeSign[i];
-      smoothing = LIMP_SMOOTHING;
+      amplitudeEase = this.limpEase;
     } else if (body === BODY_FLAIL) {
       if (this.gait[i] !== GAIT_FLAIL) {
         this.gait[i] = GAIT_FLAIL;
@@ -235,14 +246,14 @@ export class SwimGaits {
 
     if (body === BODY_SWIM && !Number.isNaN(beat)) frequency = beat;
     this.frequency[i] = Math.min(frequency, settings.maxBeat);
-    this.amplitude[i] += (amplitude - this.amplitude[i]) * ease(dt, smoothing);
+    this.amplitude[i] += (amplitude - this.amplitude[i]) * amplitudeEase;
     this.curve[i] = snapCurve
       ? curve
       : this.curve[i] +
         (curve - this.curve[i]) *
-          ease(dt, body === BODY_LIMP ? LIMP_SMOOTHING : CURVE_SMOOTHING);
+          (body === BODY_LIMP ? this.limpEase : this.curveEase);
 
-    this.rise[i] += (rise - this.rise[i]) * ease(dt, CURVE_SMOOTHING);
+    this.rise[i] += (rise - this.rise[i]) * this.curveEase;
 
     let phase = this.phase[i] + TWO_PI * this.frequency[i] * dt;
     if (phase >= TWO_PI) {

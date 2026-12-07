@@ -33,7 +33,11 @@ import {
 } from '../creatures/SpawnPlanner';
 import { TemplateLoader } from '../TemplateLoader';
 import { Creature, createCreatureWorld } from './Creature';
-import { SchoolAsset, takeSchoolSteerTime } from './SchoolAsset';
+import {
+  SchoolAsset,
+  takeSchoolSteerTime,
+  takeSchoolSteered,
+} from './SchoolAsset';
 import { StateMachineData } from './Types';
 
 /** Seconds between spawn checks. */
@@ -58,10 +62,16 @@ const SCHOOL_MEMBERS_METRIC: MetricOptions = {
   kind: 'count',
   order: 10,
 };
+const SCHOOL_STEERED_METRIC: MetricOptions = {
+  label: 'school members steered',
+  group: 'counts',
+  kind: 'count',
+  order: 11,
+};
 const SCHOOL_STEER_METRIC: MetricOptions = {
   label: 'school steering',
-  group: 'cpu',
-  order: 8,
+  group: 'game',
+  order: 0,
 };
 const _water = createWaterQuerySample();
 const _range = { min: 0, max: 0 };
@@ -777,6 +787,7 @@ export class CreatureSpawner extends Container implements PopulationSite {
     const metrics = this.data?.renderer.metrics;
     if (!metrics?.enabled) {
       takeSchoolSteerTime();
+      takeSchoolSteered();
       return;
     }
     let schools = 0;
@@ -788,7 +799,12 @@ export class CreatureSpawner extends Container implements PopulationSite {
     }
     metrics.record('counts.schools', schools, SCHOOLS_METRIC);
     metrics.record('counts.schoolMembers', members, SCHOOL_MEMBERS_METRIC);
-    metrics.record('cpu.schools', takeSchoolSteerTime(), SCHOOL_STEER_METRIC);
+    metrics.record(
+      'counts.schoolSteered',
+      takeSchoolSteered(),
+      SCHOOL_STEERED_METRIC
+    );
+    metrics.record('game.schools', takeSchoolSteerTime(), SCHOOL_STEER_METRIC);
   }
 
   private async createSchool(record: GroupRecord): Promise<SchoolAsset> {

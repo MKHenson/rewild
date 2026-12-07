@@ -40,10 +40,17 @@ export class FlockPull {
   private cohX = 0;
   private cohY = 0;
   private cohZ = 0;
+  private radiusSq = 0;
+  private spacing = 0;
+  private spacingSq = 0;
 
   constructor(readonly settings: FlockSettings) {}
 
   begin(): void {
+    const { neighbourRadius, spacing } = this.settings;
+    this.radiusSq = neighbourRadius * neighbourRadius;
+    this.spacing = spacing;
+    this.spacingSq = spacing * spacing;
     this.x = this.y = this.z = 0;
     this.seen = 0;
     this.sepX = this.sepY = this.sepZ = 0;
@@ -64,11 +71,11 @@ export class FlockPull {
     vy: number,
     vz: number
   ): void {
-    const { neighbourRadius, spacing } = this.settings;
     const dSq = ox * ox + oy * oy + oz * oz;
-    if (dSq >= neighbourRadius * neighbourRadius) return;
-    const d = Math.sqrt(dSq);
-    if (d < spacing && d > 1e-6) {
+    if (dSq >= this.radiusSq) return;
+    if (dSq < this.spacingSq && dSq > 1e-12) {
+      const { spacing } = this;
+      const d = Math.sqrt(dSq);
       const push = (spacing - d) / (spacing * d);
       this.sepX -= ox * push;
       this.sepY -= oy * push;
