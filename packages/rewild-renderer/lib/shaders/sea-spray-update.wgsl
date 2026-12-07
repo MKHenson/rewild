@@ -155,7 +155,8 @@ fn spawnShore(world : vec2f, seed : u32, now : f32) -> SprayParticle {
     return next;
   }
   let windy = smoothstep(params.shore.y, params.shore.y + 0.3, params.wind.z);
-  let strength = saturate(state.height / full) * state.breaking;
+  let tall = saturate((state.height - params.shore.z) / max(full - params.shore.z, 1e-3));
+  let strength = tall * state.breaking;
   if (roll >= strength * windy * crestPassing(state, shore.x)) {
     return next;
   }
@@ -252,8 +253,9 @@ fn impactAt(world : vec2f, seed : u32, lift : ptr<function, f32>) -> f32 {
 }
 
 // How hard a shore wave breaks at `world` this frame, 0..1, on try `seed`:
-// 0 where none does. Every breaking crest splashes, however small: its
-// strength sizes the splash, not how often it comes. `lift` gets the metres its crest stands above rest, and
+// 0 where none does, or where it stands under params.shore.z metres. Every
+// breaking crest above that splashes: its strength sizes the splash, not how
+// often it comes. `lift` gets the metres its crest stands above rest, and
 // `carry` the m/s it carries its water toward the coast.
 fn surfAt(
   world : vec2f,
@@ -272,10 +274,11 @@ fn surfAt(
     return 0.0;
   }
   let full = max(params.shore.w, 1e-3);
-  let strength = saturate(state.height / full) * state.breaking;
-  if (unit(pcg(seed + 6u)) >= crestPassing(state, shore.x)) {
+  let tall = saturate((state.height - params.shore.z) / max(full - params.shore.z, 1e-3));
+  if (tall <= 0.0 || unit(pcg(seed + 6u)) >= crestPassing(state, shore.x)) {
     return 0.0;
   }
+  let strength = tall * state.breaking;
   // The crest stands about half its height above rest.
   *lift = openSea(world).x + 0.5 * state.height;
   *carry = state.toCoast * (SURF_CARRY / max(state.slowness, 1e-3));

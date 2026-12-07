@@ -75,7 +75,7 @@ export interface SpraySettings {
   shoreShare: number;
   /** Windiness 0..1 below which no surf rises. */
   surfMinWindiness: number;
-  /** Metres of wave height a crest needs to splash on rock. */
+  /** Metres of wave height a crest needs to splash on rock, or to throw surf. */
   impactMinHeight: number;
   /** Metres of wave height at which surf and impacts are at full strength. */
   shoreFullHeight: number;
@@ -126,7 +126,7 @@ export const DEFAULT_SPRAY: SpraySettings = {
   surf: { size: 20, rise: 1, lifetime: 2.6, opacity: 0.12 },
   shoreShare: 0.25,
   surfMinWindiness: 0.7,
-  impactMinHeight: 1,
+  impactMinHeight: 1.2,
   shoreFullHeight: 5,
   impactReach: 100,
   rocksPerSecond: 2,

@@ -10,8 +10,8 @@
 // fades softly against the scene behind it. A particle above the sea takes
 // the shape of a puff (particle-lighting.wgsl) and the scene's fog
 // (fog.wgsl, composed ahead of this file). Each shows one image of its
-// texture's grid. It spins, or it turns its image's top along its motion and
-// stretches by it. A normal map in the same grid gives it a surface in place
+// texture's grid. It spins, or it turns its image's top along its throw and
+// stretches by its motion. A normal map in the same grid gives it a surface in place
 // of the ball.
 
 #include "./sky/atmosphere-uniforms.wgsl"
@@ -176,14 +176,16 @@ fn vs(@builtin(vertex_index) vertex : u32, @builtin(instance_index) instance : u
   let half = 0.5 * mix(particle.shape.x, particle.shape.y, grown);
 
   // The image's right (axis) and top (topAxis) on screen, and how far its top
-  // reaches: turned along its motion and stretched by it, or spun.
+  // reaches: turned along its throw and stretched by its motion, or spun.
   var axis : vec2f;
   var reach = half;
   if ((flags & LOOK_ALIGNED) != 0u) {
-    let across = vec2f(dot(motion, params.right.xyz), dot(motion, params.up.xyz));
-    let speed = length(across);
-    let along = select(vec2f(0.0, 1.0), across / max(speed, 1e-4), speed > 1e-4);
+    let thrown = particle.velocity.xyz;
+    let launch = vec2f(dot(thrown, params.right.xyz), dot(thrown, params.up.xyz));
+    let launchSpeed = length(launch);
+    let along = select(vec2f(0.0, 1.0), launch / max(launchSpeed, 1e-4), launchSpeed > 1e-4);
     axis = vec2f(along.y, -along.x);
+    let speed = length(vec2f(dot(motion, params.right.xyz), dot(motion, params.up.xyz)));
     reach = half + 0.5 * particle.look.z * speed;
   } else {
     let angle = random * 2.0 * WATER_PI + particle.extra.z * age;

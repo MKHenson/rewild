@@ -33,7 +33,7 @@ export interface ParticleEffect {
   /** Name of a tangent-space normal map in the same grid as `texture`,
    *  green up. Without one a particle is lit as a ball. */
   normals?: string;
-  /** Turns the top of a particle's image along its motion on screen instead
+  /** Turns the top of a particle's image along its throw on screen instead
    *  of spinning it, and stretches it by the metres it moves in this many
    *  seconds. Absent: it faces the camera and spins. */
   stretch?: number;
