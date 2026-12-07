@@ -3,6 +3,7 @@ import type { ScatterKillSet } from './ScatterKillSet';
 import type { ScatterInstances } from './Scatter';
 import type { NeighbourWet, WaterMap } from './WaterMap';
 import type { WaterEdit } from './WaterEdit';
+import type { KnownHeights, PourResult, PouredLake } from './WaterPours';
 
 interface TerrainWorkerRequest {
   chunkSize: number;
@@ -38,6 +39,9 @@ interface TerrainWorkerRequest {
   // The chunk's authored water. Structured-cloned on the same terms as
   // biomeMask.
   waterEdit?: WaterEdit;
+  // The poured lakes covering the chunk or its neighbours. Structured-cloned:
+  // the renderer keeps them for every chunk they cover.
+  pours?: PouredLake[];
   // The loaded neighbours' wet texels, for the shore distance. Built per
   // request, so it could be transferred, but at nine small planes the clone
   // costs little.
@@ -72,9 +76,25 @@ export interface TerrainWorkerResponse {
   ring?: Float32Array;
 }
 
+/** Pours one generated lake. See pourLake in WaterPours. */
+export interface PourRequest {
+  chunkSize: number;
+  step: number;
+  seed: number;
+  climatePreset: string;
+  seaLevel: number;
+  cellX: number;
+  cellY: number;
+  known: KnownHeights[];
+}
+
+type WorkerMessage =
+  | ({ type: 'start' } & TerrainWorkerRequest)
+  | ({ type: 'pour' } & PourRequest);
+
 interface QueuedRequest {
-  request: TerrainWorkerRequest;
-  resolve: (data: TerrainWorkerResponse) => void;
+  message: WorkerMessage;
+  resolve: (data: unknown) => void;
   reject: (err: Error) => void;
 }
 
@@ -99,11 +119,27 @@ export class TerrainWorkerPool {
   }
 
   enqueue(request: TerrainWorkerRequest): Promise<TerrainWorkerResponse> {
+    return this.post({ type: 'start', ...request });
+  }
+
+  /** Pours run ahead of queued chunk builds, which wait on them. */
+  pour(request: PourRequest): Promise<PourResult> {
+    return this.post({ type: 'pour', ...request });
+  }
+
+  private post<T>(message: WorkerMessage): Promise<T> {
     return new Promise((resolve, reject) => {
-      const queued: QueuedRequest = { request, resolve, reject };
+      const queued: QueuedRequest = {
+        message,
+        resolve: resolve as (data: unknown) => void,
+        reject,
+      };
       const idle = this.workers.find((w) => !w.busy);
       if (idle) {
         this.dispatch(idle, queued);
+      } else if (message.type === 'pour') {
+        const builds = this.queue.findIndex((q) => q.message.type !== 'pour');
+        this.queue.splice(builds < 0 ? this.queue.length : builds, 0, queued);
       } else {
         this.queue.push(queued);
       }
@@ -113,7 +149,7 @@ export class TerrainWorkerPool {
   private dispatch(pooled: PooledWorker, queued: QueuedRequest): void {
     pooled.busy = true;
     pooled.pending = queued;
-    pooled.worker.postMessage({ type: 'start', ...queued.request });
+    pooled.worker.postMessage(queued.message);
   }
 
   private handleMessage(pooled: PooledWorker, event: MessageEvent): void {

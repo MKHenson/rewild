@@ -21,7 +21,8 @@ import {
 import { generateBiomeBlendedHeightMap } from './Noise';
 import { SCATTER_INSTANCE_STRIDE, scatterChunk } from './Scatter';
 import { generateSplatMap } from './Splat';
-import { buildWaterMap } from './WaterMap';
+import { WATER_MAP_STEP, buildWaterMap } from './WaterMap';
+import { PouredLake, pourLake } from './WaterPours';
 import { LAKE_WATER, getWaterTypeIndex } from './Water';
 import { fromFloat16 } from '../../utils/float16';
 
@@ -46,6 +47,10 @@ function lakesIn(climate: ClimateConfig, seed = SEED): Lake[] {
 // A chunk offset whose centre sample sits on the lake's centre.
 function offsetOver(lake: Lake): Vector2 {
   return new Vector2(Math.round(lake.u), -Math.round(lake.v));
+}
+
+function pour(lake: Lake, climate: ClimateConfig): PouredLake {
+  return pourLake(SEED, climate, 0, SIZE, WATER_MAP_STEP, lake.cellX, lake.cellY, []).lake!;
 }
 
 function heightsAt(offset: Vector2, climate = INLAND): Float32Array {
@@ -111,6 +116,7 @@ describe('lake chunks', () => {
   const offset = offsetOver(lake);
   const heights = heightsAt(offset);
   const centre = (SIZE - 1) / 2;
+  const poured = pour(lake, INLAND);
 
   it('carves the generated ground', () => {
     expect(heights[centre + centre * SIZE]).toBeLessThan(lake.level);
@@ -125,25 +131,30 @@ describe('lake chunks', () => {
     }
   });
 
-  it('fills the water map with lake water at the lake level', () => {
-    const water = buildWaterMap(SIZE, SEED, offset, INLAND, 0, heights)!;
+  it('pours to its rim', () => {
+    expect(poured.limit).toBe('outlet');
+    expect(poured.level).toBeGreaterThanOrEqual(lake.spillHeight - 1e-3);
+    expect(poured.samples).toBeGreaterThan(0);
+  });
+
+  it('fills the water map with lake water at the poured level', () => {
+    const water = buildWaterMap(SIZE, SEED, offset, INLAND, 0, heights, null, null, [poured])!;
     expect(water).not.toBeNull();
     const t = (water.size - 1) / 2;
     const texel = t + t * water.size;
     expect(water.coverage[texel]).toBe(255);
     expect(water.bodyIds[texel]).toBe(lake.bodyId);
-    expect(water.baseLevel + fromFloat16(water.level[texel])).toBeCloseTo(lake.level, 1);
+    expect(water.baseLevel + fromFloat16(water.level[texel])).toBeCloseTo(poured.level, 1);
     const lakeType = getWaterTypeIndex(INLAND, LAKE_WATER);
     expect(water.typeWeights[texel * 4 + lakeType]).toBe(255);
   });
 
   it('records the lake as a body', () => {
-    const water = buildWaterMap(SIZE, SEED, offset, INLAND, 0, heights)!;
+    const water = buildWaterMap(SIZE, SEED, offset, INLAND, 0, heights, null, null, [poured])!;
     const body = water.bodies.find((b) => b.id === lake.bodyId)!;
     expect(body).toBeDefined();
-    expect(body.level).toBe(lake.level);
-    expect(body.spillHeight).toBe(lake.spillHeight);
-    expect(body.spillHeight).toBeGreaterThan(body.level);
+    expect(body.level).toBe(poured.level);
+    expect(body.spillHeight).toBe(poured.level);
     expect(body.typeWeights[getWaterTypeIndex(INLAND, LAKE_WATER)]).toBe(1);
     expect(water.bodies.some((b) => b.id === OCEAN_BODY_ID)).toBe(false);
   });
@@ -162,7 +173,8 @@ describe('lake chunks', () => {
         SEED,
         offset,
         climate,
-        heights
+        heights,
+        { pours: [poured] }
       );
       const texel = centre + centre * SIZE;
       const plane = SIZE * SIZE * 4;
@@ -194,14 +206,15 @@ describe('lake chunks', () => {
       let min = Infinity;
       for (const layer of scatterChunk(SIZE, SEED, offset, climate, heights, {
         seaLevel: 0,
+        pours: [poured],
       }))
         for (let i = 0; i < layer.count; i++)
           min = Math.min(min, layer.data[i * SCATTER_INSTANCE_STRIDE + 1]);
       return min;
     };
 
-    expect(lowest(withRule({}))).toBeGreaterThanOrEqual(lake.level - 0.5);
-    expect(lowest(withRule({ underwater: true }))).toBeLessThan(lake.level - 1);
+    expect(lowest(withRule({}))).toBeGreaterThanOrEqual(poured.level - 0.5);
+    expect(lowest(withRule({ underwater: true }))).toBeLessThan(poured.level - 1);
   });
 });
 
@@ -237,10 +250,17 @@ describe('lagoons', () => {
     expect(Number.isNaN(lagoon.mouth)).toBe(false);
   });
 
+  it('pours until it joins the sea', () => {
+    const poured = pour(lagoon, COAST);
+    expect(poured.level).toBe(0);
+    expect(poured.outlet?.sea).toBe(true);
+  });
+
   it('owns the water at its centre in the water map', () => {
     const offset = offsetOver(lagoon);
     const heights = generateBiomeBlendedHeightMap(BIG, BIG, SEED, offset, COAST, 0);
-    const water = buildWaterMap(BIG, SEED, offset, COAST, 0, heights)!;
+    const pours = [pour(lagoon, COAST)];
+    const water = buildWaterMap(BIG, SEED, offset, COAST, 0, heights, null, null, pours)!;
     const lakeType = getWaterTypeIndex(COAST, LAKE_WATER);
     const t = (water.size - 1) / 2;
     const centre = t + t * water.size;

@@ -19,7 +19,7 @@ use crate::lakes::{field_origin, lake_to_world};
 use crate::paint::{ActiveBiomes, PaintMask};
 use crate::sea::{SeaResolver, SeaWater};
 use crate::splat::{band_coverage, coast_weights, selector_coverage};
-use crate::water::{WaterEdit, WaterPoint, WaterSampler};
+use crate::water::{ChunkWater, WaterPoint, WaterSampler};
 use crate::HeightGenerator;
 use math::{hash01, lerp, mix_hash, to_int32, ParkMiller, Simplex};
 
@@ -98,7 +98,8 @@ pub struct ScatterRequest<'a> {
     pub region: Option<SampleBox>,
     /// Fill `LayerInstances::ids`.
     pub with_ids: bool,
-    pub water_edit: Option<WaterEdit>,
+    /// The chunk's poured lakes and edit.
+    pub water: ChunkWater,
     /// The chunk's water map shore distance: one channel of metres, up to
     /// `SHORE_CAP`. Without it every point is 0 m from shore.
     pub shore: Option<PaintMask<'a>>,
@@ -470,7 +471,7 @@ impl ScatterGenerator {
             origin,
             span_start: (offset_x, offset_y),
             grid: self.field.grid(climate, &self.simplex, origin.0, origin.1, size, size),
-            water: WaterSampler::new(ground, size, offset_x, offset_y, request.water_edit),
+            water: WaterSampler::new(ground, size, offset_x, offset_y, request.water),
             coast: climate.continent.as_ref().and(climate.coast.as_ref()),
             biome_mask: request.biome_mask.as_ref(),
             density_mask,
