@@ -31,6 +31,7 @@ const BASE = channelOf(MOUNTAIN.layers[0].material); // mountain's base ground
 // seed. Layer-selection tests pin the biome instead of hoping for one.
 function climateOfOneBiome(biomeIndex: number): ClimateConfig {
   return {
+    evaporation: 1,
     temperature: {
       scale: 3000,
       seedSalt: 7919,

@@ -12,6 +12,7 @@ import {
 
 function climateWithScatter(scatter: BiomeScatter[]): ClimateConfig {
   return {
+    evaporation: 1,
     temperature: { scale: 1, seedSalt: 0, cuts: [], blendHalfWidth: 0.05 },
     moisture: { scale: 1, seedSalt: 0, cuts: [], blendHalfWidth: 0.05 },
     biomes: [{ ...MOUNTAIN, scatter }],

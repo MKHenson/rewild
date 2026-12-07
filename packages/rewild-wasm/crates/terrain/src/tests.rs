@@ -57,6 +57,7 @@ fn climate(erosion: bool) -> ClimateConfig {
         coast: None,
         water: Vec::new(),
         lakes: None,
+        evaporation: 1.0,
         biomes: vec![plain, mountain],
         cells: vec![vec![0], vec![1]],
         sea: None,
@@ -166,6 +167,10 @@ fn rejects_bad_presets() {
     let mut c = climate(true);
     c.biomes[1].erosion.as_mut().unwrap().iterations = 49.0;
     assert!(rejection(c).contains("iterations"));
+
+    let mut c = climate(true);
+    c.evaporation = 0.0;
+    assert!(rejection(c).contains("evaporation"));
 }
 
 #[test]
@@ -1966,5 +1971,184 @@ mod sea {
         let mut c = sea_climate(2.0);
         c.sea.as_mut().unwrap().biomes[0].scatter = vec![ScatterRule { layer: "coral".into(), ..weed(0.5) }];
         assert!(ScatterGenerator::new(c, library(), 9001.0, 0.0, 2.0).is_err());
+    }
+}
+
+mod pour {
+    use crate::pour::*;
+
+    const CHUNK: usize = 17;
+    const STEP: usize = 4;
+    const METERS: f64 = 2.0;
+
+    /// A height field from a function of sample (i, j) giving the ground and
+    /// any other water's level.
+    struct Field<F: Fn(i32, i32) -> (f32, f32)>(F);
+
+    impl<F: Fn(i32, i32) -> (f32, f32)> PourSource for Field<F> {
+        fn read(&mut self, cx: i32, cy: i32, heights: &mut [f32], water: &mut [f32]) {
+            let span = CHUNK as i32 - 1;
+            for y in 0..CHUNK {
+                for x in 0..CHUNK {
+                    let (i, j) = (cx * span - span / 2 + x as i32, -cy * span - span / 2 + y as i32);
+                    let (h, w) = (self.0)(i, j);
+                    heights[x + y * CHUNK] = h;
+                    water[x + y * CHUNK] = w;
+                }
+            }
+        }
+    }
+
+    fn ground(f: impl Fn(i32, i32) -> f32) -> Field<impl Fn(i32, i32) -> (f32, f32)> {
+        Field(move |i, j| (f(i, j), f32::NAN))
+    }
+
+    fn settings(cap: usize) -> PourSettings {
+        PourSettings { chunk_size: CHUNK, step: STEP, meters_per_sample: METERS, evaporation: 1.0, cap }
+    }
+
+    /// A pin at sample (i, j) whose lake can spread over `samples` samples.
+    fn pin(i: i32, j: i32, samples: f64) -> WaterPin {
+        let flow = samples * METERS * METERS / largest_area(1.0, 1.0);
+        WaterPin { x: i as f64 * METERS, z: -j as f64 * METERS, flow }
+    }
+
+    fn radius(i: i32, j: i32) -> f32 {
+        ((i * i + j * j) as f32).sqrt()
+    }
+
+    /// A cone 20 samples across in a rim 30 high, with a notch at 25 toward
+    /// +i, and open ground at 0 outside.
+    fn notched_bowl(i: i32, j: i32) -> f32 {
+        let r = radius(i, j);
+        if r < 20.0 {
+            r
+        } else if r <= 24.0 {
+            if i > 0 && j.abs() <= 1 {
+                25.0
+            } else {
+                30.0
+            }
+        } else {
+            0.0
+        }
+    }
+
+    #[test]
+    fn fills_a_bowl_to_its_lowest_gap() {
+        let print = pour(&mut ground(notched_bowl), &settings(POUR_CAP), &pin(0, 0, 1e9));
+        assert_eq!(print.limit, Limit::Outlet);
+        assert_eq!(print.level, 25.0);
+        let outlet = print.outlet.expect("an outlet");
+        assert!(outlet.i > 20 && outlet.j.abs() <= 2 && !outlet.water, "{outlet:?}");
+        assert_eq!(outlet.height, 0.0);
+
+        let lake = |i: i32, j: i32| radius(i, j) < 20.0;
+        let expected = (-20..=20).flat_map(|j| (-20..=20).map(move |i| (i, j))).filter(|&(i, j)| lake(i, j)).count();
+        assert_eq!(print.samples, expected);
+        assert_eq!(print.bounds, Some(SampleBox { i0: -19, j0: -19, i1: 19, j1: 19 }));
+    }
+
+    #[test]
+    fn covers_every_texel_next_to_the_lake() {
+        let print = pour(&mut ground(notched_bowl), &settings(POUR_CAP), &pin(0, 0, 1e9));
+        let span = CHUNK as i32 - 1;
+        let size = (CHUNK - 1) / STEP + 1;
+        let step = STEP as i32;
+        assert!(!print.chunks.is_empty());
+        for chunk in &print.chunks {
+            assert_eq!(chunk.coverage.len(), size * size);
+            for my in 0..size as i32 {
+                for mx in 0..size as i32 {
+                    let i = chunk.cx * span - span / 2 + mx * step;
+                    let j = -chunk.cy * span - span / 2 + my * step;
+                    let near = (j - step + 1..j + step)
+                        .any(|lj| (i - step + 1..i + step).any(|li| radius(li, lj) < 20.0));
+                    let covered = chunk.coverage[(mx + my * size as i32) as usize];
+                    assert_eq!(covered, if near { 255 } else { 0 }, "texel ({i}, {j}) of chunk ({}, {})", chunk.cx, chunk.cy);
+                }
+            }
+        }
+        let reach = |c: i32| (c * span - span / 2 <= 19 + step) && (c * span + span / 2 >= -19 - step);
+        for cy in -3..=3 {
+            for cx in -3..=3 {
+                let listed = print.chunks.iter().any(|c| (c.cx, c.cy) == (cx, cy));
+                assert_eq!(listed, reach(cx) && reach(-cy), "chunk ({cx}, {cy})");
+            }
+        }
+    }
+
+    #[test]
+    fn low_flow_in_a_wide_basin_gives_a_pond_below_the_rim() {
+        let basin = |i: i32, j: i32| {
+            let r = radius(i, j);
+            if r < 200.0 {
+                r * 0.1
+            } else {
+                100.0
+            }
+        };
+        let pond = pour(&mut ground(basin), &settings(POUR_CAP), &pin(0, 0, 50.0));
+        assert_eq!(pond.limit, Limit::Flow);
+        assert!(pond.outlet.is_none());
+        assert!(pond.samples > 0 && pond.samples <= 50, "{} samples", pond.samples);
+        assert!(pond.level < 1.0, "level {}", pond.level);
+
+        let lake = pour(&mut ground(basin), &settings(POUR_CAP), &pin(0, 0, 2000.0));
+        assert_eq!(lake.limit, Limit::Flow);
+        assert!(lake.samples > pond.samples * 10 && lake.level > pond.level);
+        assert!(lake.area(METERS) <= 2000.0 * METERS * METERS);
+    }
+
+    #[test]
+    fn a_pin_on_a_slope_gives_no_lake() {
+        let print = pour(&mut ground(|i, _| i as f32 * 0.5), &settings(POUR_CAP), &pin(4, 7, 1e9));
+        assert_eq!(print.limit, Limit::Outlet);
+        assert_eq!(print.level, 2.0);
+        assert_eq!(print.outlet.map(|o| o.i), Some(3));
+        assert_eq!(print.samples, 0);
+        assert!(print.bounds.is_none() && print.chunks.is_empty());
+    }
+
+    #[test]
+    fn the_cap_stops_a_runaway_pour() {
+        let print = pour(&mut ground(radius), &settings(500), &pin(0, 0, 1e9));
+        assert_eq!(print.limit, Limit::Cap);
+        assert!(print.outlet.is_none());
+        assert!(print.samples > 400 && print.samples <= 500, "{} samples", print.samples);
+    }
+
+    #[test]
+    fn a_hollow_below_sea_level_joins_the_sea() {
+        let mut coast = Field(|i: i32, j: i32| {
+            if i < -10 {
+                (-10.0, 0.0)
+            } else if i <= 0 && j.abs() <= 3 {
+                (-2.0, f32::NAN)
+            } else {
+                (5.0, f32::NAN)
+            }
+        });
+        let print = pour(&mut coast, &settings(POUR_CAP), &pin(-3, 0, 1e9));
+        assert_eq!(print.limit, Limit::Outlet);
+        assert_eq!(print.level, 0.0);
+        let outlet = print.outlet.expect("an outlet");
+        assert!(outlet.water && outlet.i == -11, "{outlet:?}");
+        assert_eq!(print.samples, 11 * 7);
+    }
+
+    #[test]
+    fn spills_into_lower_water() {
+        let mut tarn = Field(|i: i32, j: i32| {
+            let lake = notched_bowl(i, j);
+            if radius(i, j) > 24.0 && i > 0 {
+                (-1.0, 3.0)
+            } else {
+                (lake, f32::NAN)
+            }
+        });
+        let print = pour(&mut tarn, &settings(POUR_CAP), &pin(0, 0, 1e9));
+        assert_eq!(print.level, 25.0);
+        assert!(print.outlet.is_some_and(|o| o.water && o.height == 3.0));
     }
 }
