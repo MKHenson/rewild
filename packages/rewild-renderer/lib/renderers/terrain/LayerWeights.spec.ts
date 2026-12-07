@@ -24,6 +24,7 @@ const GENTLE = SNOW_SLOPE.to - 10;
 const SHEER = Math.max(SNOW_SLOPE.from, ROCK_SLOPE.to) + 5;
 
 const ONLY_MOUNTAIN: ClimateConfig = {
+  evaporation: 1,
   temperature: { scale: 1000, seedSalt: 1, cuts: [], blendHalfWidth: 0.1 },
   moisture: { scale: 1000, seedSalt: 2, cuts: [], blendHalfWidth: 0.1 },
   biomes: [MOUNTAIN],

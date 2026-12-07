@@ -19,6 +19,7 @@ import {
 // A minimal climate wrapper — these tests care only about the biome layers.
 function climateOf(biomes: ClimateConfig['biomes']): ClimateConfig {
   return {
+    evaporation: 1,
     temperature: { scale: 1, seedSalt: 0, cuts: [], blendHalfWidth: 0.05 },
     moisture: { scale: 1, seedSalt: 0, cuts: [], blendHalfWidth: 0.05 },
     biomes,

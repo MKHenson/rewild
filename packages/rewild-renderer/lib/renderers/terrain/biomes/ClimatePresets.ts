@@ -115,6 +115,7 @@ export const DEFAULT_CLIMATE: ClimateConfig = {
   water: [OCEAN, LAKE],
   coast: DEFAULT_COAST,
   lakes: DEFAULT_LAKES,
+  evaporation: 0.8,
   biomes: [PLAIN, FOREST, MOUNTAIN],
   cells: [
     [2], // cold → mountain
@@ -145,6 +146,7 @@ export const ARID_CLIMATE: ClimateConfig = {
   water: [TROPICAL_OCEAN, SILTY_LAKE],
   coast: ARID_COAST,
   lakes: ARID_LAKES,
+  evaporation: 2.5,
   biomes: [BEACH_SAND, DESERT, DESERT_MOUNTAIN],
   cells: [
     [2], // cold → desert mountain

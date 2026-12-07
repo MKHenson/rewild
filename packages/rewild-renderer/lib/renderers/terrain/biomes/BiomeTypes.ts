@@ -355,6 +355,9 @@ export interface ClimateConfig {
   coast?: CoastConfig;
   /** Omitted ⇒ no lakes. Needs a 'lake' water type. */
   lakes?: LakeConfig;
+  /** Metres of water a lake's surface loses a year. A pin's flow over this is
+   *  the largest area its lake can grow to. */
+  evaporation: number;
   biomes: BiomeParams[];
   cells: number[][];
   /** Omitted ⇒ the land biomes run down to the bed. */

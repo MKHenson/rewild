@@ -21,6 +21,9 @@ pub struct ClimateConfig {
     #[serde(default, deserialize_with = "or_default")]
     pub water: Vec<WaterType>,
     pub lakes: Option<LakeConfig>,
+    /// Metres of water a lake's surface loses a year. A pin's flow over this
+    /// is the largest area its lake can grow to.
+    pub evaporation: f64,
     pub biomes: Vec<Biome>,
     /// `cells[temperatureBand][moistureBand]` is an index into `biomes`.
     pub cells: Vec<Vec<i64>>,

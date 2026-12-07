@@ -63,6 +63,7 @@ const ALL_LAND: ClimateConfig = { ...DEFAULT_CLIMATE, continent: undefined };
 
 function singleBiomeClimate(biome: BiomeParams): ClimateConfig {
   return {
+    evaporation: 1,
     temperature: { ...DEFAULT_CLIMATE.temperature, cuts: [] },
     moisture: { ...DEFAULT_CLIMATE.moisture, cuts: [] },
     biomes: [biome],
@@ -152,6 +153,7 @@ describe('generateBiomeBlendedHeightMap', () => {
     // climate blend weights. 4097 world-units is wider than the axis scales,
     // so the strip crosses band borders.
     const climate: ClimateConfig = {
+      evaporation: 1,
       temperature: DEFAULT_CLIMATE.temperature,
       // Uncut, so this test is a pure temperature split whatever the default
       // climate does with moisture. The 2×2 grid has its own test below.
@@ -182,6 +184,7 @@ describe('generateBiomeBlendedHeightMap', () => {
 
   it('supports a full 2×2 temperature × moisture grid without cliffs', () => {
     const climate: ClimateConfig = {
+      evaporation: 1,
       temperature: {
         scale: 1200,
         seedSalt: 7919,
