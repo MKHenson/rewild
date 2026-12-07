@@ -10,6 +10,7 @@ import { ScatterKillSet } from '../ScatterKillSet';
 import { ScatterInstances, scatterChunk } from '../Scatter';
 import { NeighbourWet, WaterMap, buildWaterMap } from '../WaterMap';
 import { WaterEdit } from '../WaterEdit';
+import { PouredLake } from '../WaterPours';
 import { Vector2 } from 'rewild-common';
 import { extractApronRing } from '../ApronRing';
 
@@ -50,6 +51,7 @@ export interface BuildChunkMeshRequest {
   // The chunk's authored water, blended over the generated water map and read
   // by placement's water conditions.
   waterEdit?: WaterEdit;
+  pours?: PouredLake[];
   // The loaded neighbours' wet texels, read past the chunk's edges by the
   // water map's shore distance in place of the generated ones.
   neighbourWet?: NeighbourWet;
@@ -242,7 +244,8 @@ export function buildChunkMesh(
       seaLevel,
       heights,
       request.waterEdit ?? null,
-      request.neighbourWet ?? null
+      request.neighbourWet ?? null,
+      request.pours ?? null
     );
     lap('water');
   }
@@ -266,6 +269,7 @@ export function buildChunkMesh(
         biomeMask: request.biomeMask ?? null,
         seaLevel,
         waterEdit: request.waterEdit ?? null,
+        pours: request.pours ?? null,
         shore,
       }
     );
@@ -298,6 +302,7 @@ export function buildChunkMesh(
         killSet: request.scatterKills ?? null,
         seaLevel,
         waterEdit: request.waterEdit ?? null,
+        pours: request.pours ?? null,
         shore,
       })
     : [];

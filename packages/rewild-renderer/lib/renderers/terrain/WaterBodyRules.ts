@@ -129,7 +129,8 @@ class RuleContext implements WaterRuleSource {
       new Vector2(cx * span, cy * span),
       this.climate,
       this.seaLevel,
-      edit
+      edit,
+      this.host.terrainChunks.get(`${cx},${cy}`)?.pours ?? null
     );
   }
 
@@ -320,11 +321,13 @@ export class WaterBodyRules {
       chunk.noiseOffset,
       resolveClimatePreset(host.climatePreset),
       host.seaLevel,
-      chunk.waterEdit
+      chunk.waterEdit,
+      chunk.pours
     );
   }
 
-  /** A loaded chunk's water as the generator makes it, with no edit. */
+  /** A loaded chunk's water as the ocean and the poured lakes make it, with
+   *  no edit. */
   generatedWater(cx: number, cy: number): ResolvedWater | null {
     const host = this.host;
     const chunk = host.terrainChunks.get(`${cx},${cy}`);
@@ -335,7 +338,8 @@ export class WaterBodyRules {
       chunk.noiseOffset,
       resolveClimatePreset(host.climatePreset),
       host.seaLevel,
-      null
+      null,
+      chunk.pours
     );
   }
 
@@ -480,7 +484,12 @@ export class WaterBodyRules {
     if (touch.id === OCEAN_BODY_ID)
       return oceanBody(climate, this.host.seaLevel);
     const lake = touch.lakes.find((l) => l.bodyId === touch.id);
-    if (lake) return lakeBody(lake, climate);
+    if (lake)
+      return {
+        ...lakeBody(lake, climate),
+        level: touch.level,
+        spillHeight: touch.level,
+      };
     return {
       id: touch.id,
       level: touch.level,

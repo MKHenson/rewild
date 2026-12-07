@@ -545,6 +545,15 @@ impl<'a> Lakes<'a> {
         lakes
     }
 
+    /// The lake cell (`cell_x`, `cell_y`) settles, if any.
+    pub fn at_cell(&self, cell_x: i32, cell_y: i32) -> Option<Lake> {
+        let c = self.candidate(cell_x, cell_y)?;
+        if !self.is_spaced(&c) {
+            return None;
+        }
+        self.settle(&c, None)
+    }
+
     /// What every lake cell overlapping the lake-space box did: rolled
     /// nothing, lost to a neighbour, or settled or failed and why. Slow; for
     /// debugging.

@@ -205,7 +205,7 @@ pub struct ScatterRequestData {
     kills: Vec<u32>,
     region: Option<terrain::scatter::SampleBox>,
     with_ids: bool,
-    water_edit: Option<terrain::WaterEdit>,
+    water: terrain::ChunkWater,
     shore: Option<OwnedMask>,
 }
 
@@ -249,9 +249,9 @@ impl ScatterRequestData {
         self.with_ids = with_ids;
     }
 
-    #[wasm_bindgen(js_name = setWaterEdit)]
-    pub fn set_water_edit(&mut self, edit: WaterEditData) {
-        self.water_edit = Some(edit.0);
+    #[wasm_bindgen(js_name = setWater)]
+    pub fn set_water(&mut self, water: ChunkWaterData) {
+        self.water = water.0;
     }
 
     /// The chunk's water map shore distance, one texel every `step` samples.
@@ -323,6 +323,138 @@ impl WaterEditData {
     }
 }
 
+/// A chunk's water beside the ocean, copied in for one call: its edit and the
+/// poured lakes that reach it or its neighbours. See `terrain::ChunkWater`.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct ChunkWaterData(terrain::ChunkWater);
+
+#[wasm_bindgen]
+impl ChunkWaterData {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> ChunkWaterData {
+        ChunkWaterData::default()
+    }
+
+    #[wasm_bindgen(js_name = setEdit)]
+    pub fn set_edit(&mut self, edit: WaterEditData) {
+        self.0.edit = Some(edit.0);
+    }
+
+    /// A poured lake. `chunks` holds (cx, cy) pairs and `coverage` their
+    /// planes in the same order. `sea` is the world sample where a lagoon
+    /// meets the sea, empty for a lake. See `terrain::PouredWater`.
+    #[wasm_bindgen(js_name = addPour)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_pour(
+        &mut self,
+        body_id: u32,
+        level: f64,
+        pin_i: i32,
+        pin_j: i32,
+        sea: Vec<i32>,
+        chunk_size: u32,
+        step: u32,
+        chunks: Vec<i32>,
+        coverage: Vec<u8>,
+    ) -> Result<(), JsError> {
+        let plane = terrain::water::water_map_size(chunk_size as usize, step as usize).pow(2);
+        if !chunks.len().is_multiple_of(2) || coverage.len() != plane * chunks.len() / 2 || !matches!(sea.len(), 0 | 2) {
+            return Err(JsError::new("Poured lake planes do not match its chunks."));
+        }
+        let chunks: Vec<_> = chunks
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(coverage.chunks_exact(plane))
+            .map(|(&[cx, cy], p)| terrain::pour::ChunkCoverage { cx, cy, coverage: p.to_vec() })
+            .collect();
+        let sea = (sea.len() == 2).then(|| (sea[0], sea[1]));
+        self.0.pours.push(terrain::PouredWater::new(
+            body_id,
+            level,
+            sea,
+            (pin_i, pin_j),
+            chunk_size as usize,
+            step as usize,
+            &chunks,
+        ));
+        Ok(())
+    }
+}
+
+/// A poured generated lake. Take its coverage once, then call `free()`.
+#[wasm_bindgen]
+pub struct PourBuild {
+    footprint: terrain::Footprint,
+    read: Vec<(i32, i32)>,
+    body_id: u32,
+}
+
+#[wasm_bindgen]
+impl PourBuild {
+    #[wasm_bindgen(getter, js_name = bodyId)]
+    pub fn body_id(&self) -> u32 {
+        self.body_id
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn level(&self) -> f64 {
+        self.footprint.level
+    }
+
+    /// 0: an outlet, 1: its flow, 2: the cap.
+    #[wasm_bindgen(getter)]
+    pub fn limit(&self) -> u32 {
+        match self.footprint.limit {
+            terrain::pour::Limit::Outlet => 0,
+            terrain::pour::Limit::Flow => 1,
+            terrain::pour::Limit::Cap => 2,
+        }
+    }
+
+    /// Samples under water.
+    #[wasm_bindgen(getter)]
+    pub fn samples(&self) -> u32 {
+        self.footprint.samples as u32
+    }
+
+    /// The world sample the water started from, as [i, j].
+    pub fn start(&self) -> Vec<i32> {
+        vec![self.footprint.start.0, self.footprint.start.1]
+    }
+
+    /// [i, j, height, water, sea], with water and sea 0 or 1; empty with no
+    /// outlet.
+    pub fn outlet(&self) -> Vec<f64> {
+        self.footprint.outlet.map_or_else(Vec::new, |o| {
+            vec![o.i as f64, o.j as f64, o.height, o.water as u8 as f64, o.sea as u8 as f64]
+        })
+    }
+
+    /// [i0, j0, i1, j1], inclusive; empty with no lake.
+    pub fn bounds(&self) -> Vec<i32> {
+        self.footprint.bounds.map_or_else(Vec::new, |b| vec![b.i0, b.j0, b.i1, b.j1])
+    }
+
+    /// (cx, cy) pairs of the chunks the coverage planes belong to.
+    #[wasm_bindgen(js_name = coverageChunks)]
+    pub fn coverage_chunks(&self) -> Vec<i32> {
+        self.footprint.chunks.iter().flat_map(|c| [c.cx, c.cy]).collect()
+    }
+
+    /// The coverage planes, in `coverageChunks` order.
+    #[wasm_bindgen(js_name = takeCoverage)]
+    pub fn take_coverage(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.footprint.chunks).into_iter().flat_map(|c| c.coverage).collect()
+    }
+
+    /// (cx, cy) pairs of every chunk the pour read.
+    pub fn read(&self) -> Vec<i32> {
+        self.read.iter().flat_map(|&(cx, cy)| [cx, cy]).collect()
+    }
+}
+
 /// A chunk's resolved water. Take each array once, then call `free()`.
 #[wasm_bindgen]
 pub struct ResolvedWaterBuild(terrain::water::ResolvedWater);
@@ -354,7 +486,7 @@ impl ResolvedWaterBuild {
         std::mem::take(&mut self.0.body_ids)
     }
 
-    /// The generated lakes that reach the chunk, as `Lake` records.
+    /// The generated lakes that shape the chunk, as `Lake` records.
     pub fn lakes(&self) -> Result<JsValue, JsError> {
         to_js(&self.0.lakes)
     }
@@ -432,7 +564,7 @@ impl WaterMapBuild {
         self.0.body_texels.iter().map(|&t| self.0.water.levels[t as usize]).collect()
     }
 
-    /// The generated lakes that reach the chunk, as `Lake` records.
+    /// The generated lakes that shape the chunk, as `Lake` records.
     pub fn lakes(&self) -> Result<JsValue, JsError> {
         to_js(&self.0.water.lakes)
     }
@@ -522,6 +654,41 @@ impl TerrainGenerator {
         to_js(&lakes)
     }
 
+    /// Pours the generated lake of cell (`cellX`, `cellY`) over chunks of
+    /// `chunkSize` samples, with texels every `step`. `knownChunks` holds
+    /// (cx, cy) pairs of sculpted chunks and `knownHeights` their LOD-0
+    /// heights in the same order; every other chunk is generated. Undefined
+    /// where the cell holds no lake.
+    #[wasm_bindgen(js_name = pourLake)]
+    pub fn pour_lake(
+        &self,
+        chunk_size: u32,
+        step: u32,
+        cell_x: i32,
+        cell_y: i32,
+        known_chunks: Vec<i32>,
+        known_heights: Vec<f32>,
+    ) -> Result<Option<PourBuild>, JsError> {
+        let size = chunk_size as usize;
+        let plane = size * size;
+        if !known_chunks.len().is_multiple_of(2) || known_heights.len() != plane * known_chunks.len() / 2 {
+            return Err(JsError::new("Known chunk heights do not match their chunks."));
+        }
+        let Some(lake) = terrain::Lakes::of(&self.heights).and_then(|l| l.at_cell(cell_x, cell_y)) else {
+            return Ok(None);
+        };
+        let known = known_chunks
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(known_heights.chunks_exact(plane))
+            .map(|(&[cx, cy], h)| ((cx, cy), h.to_vec()))
+            .collect();
+        let settings = terrain::PourSettings::of(&self.heights, size, step as usize);
+        let (footprint, read) = terrain::pour::pour_lake(&self.heights, &settings, &lake, known);
+        Ok(Some(PourBuild { footprint, read, body_id: lake.body_id }))
+    }
+
     /// What every lake cell overlapping the lake-space box did, as
     /// `LakeCellReport` records. Slow; for debugging.
     #[wasm_bindgen(js_name = inspectLakes)]
@@ -531,14 +698,14 @@ impl TerrainGenerator {
     }
 
     /// The water of a `chunkSize` chunk at chunk offset (`offsetX`,
-    /// `offsetY`), one texel every `step` samples, with `edit` over it.
+    /// `offsetY`), one texel every `step` samples, from the ocean and `water`.
     pub fn water(
         &self,
         chunk_size: u32,
         step: u32,
         offset_x: f64,
         offset_y: f64,
-        edit: Option<WaterEditData>,
+        water: Option<ChunkWaterData>,
     ) -> ResolvedWaterBuild {
         ResolvedWaterBuild(terrain::water::resolve(
             &self.heights,
@@ -546,7 +713,7 @@ impl TerrainGenerator {
             step as usize,
             offset_x,
             offset_y,
-            edit.map(|e| e.0),
+            water.map(|w| w.0).unwrap_or_default(),
         ))
     }
 
@@ -563,7 +730,7 @@ impl TerrainGenerator {
         offset_x: f64,
         offset_y: f64,
         heights: &[f32],
-        edit: Option<WaterEditData>,
+        water: Option<ChunkWaterData>,
         neighbour_wet: &[u8],
         neighbour_present: u32,
     ) -> Result<Option<WaterMapBuild>, JsError> {
@@ -579,7 +746,7 @@ impl TerrainGenerator {
             offset_x,
             offset_y,
             heights,
-            edit.map(|e| e.0),
+            water.map(|w| w.0).unwrap_or_default(),
             neighbours,
         )
         .map(WaterMapBuild))
@@ -603,7 +770,7 @@ impl TerrainGenerator {
             kills: &request_data.kills,
             region: request_data.region,
             with_ids: request_data.with_ids,
-            water_edit: request_data.water_edit,
+            water: request_data.water,
             shore: request_data.shore.as_ref().map(OwnedMask::view),
         };
         self.scatter
@@ -628,7 +795,7 @@ impl TerrainGenerator {
         mask_weights: Option<Vec<u8>>,
         mask_size: u32,
         mask_step: u32,
-        water_edit: Option<WaterEditData>,
+        water: Option<ChunkWaterData>,
         shore: Option<Vec<u8>>,
         shore_step: u32,
         x0: u32,
@@ -665,7 +832,7 @@ impl TerrainGenerator {
             offset_x,
             offset_y,
             mask.as_ref(),
-            water_edit.map(|e| e.0),
+            water.map(|w| w.0).unwrap_or_default(),
             shore.as_ref(),
             region,
             out,

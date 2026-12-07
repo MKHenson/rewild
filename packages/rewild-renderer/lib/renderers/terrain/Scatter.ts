@@ -1,7 +1,6 @@
 import { Vector2 } from 'rewild-common';
 import { ScatterRequestData } from '../../../../rewild-wasm/pkg/rewild_wasm';
 import { ClimateConfig } from './Biomes';
-import { waterEditData } from './Lakes';
 import { TERRAIN_METERS_PER_SAMPLE } from './MeshGenerator';
 import { PaintMask, paintMaskSize } from './PaintMask';
 import { getScatterLayerOrder } from './ScatterLayers';
@@ -9,6 +8,7 @@ import { ScatterKillSet } from './ScatterKillSet';
 import { terrainGenerator } from './TerrainGenerator';
 import type { WaterEdit } from './WaterEdit';
 import { WATER_MAP_STEP } from './WaterMap';
+import { PouredLake, chunkWaterData } from './WaterPours';
 
 // Per-chunk scatter placement: which instances of which layer stand where.
 // Placed in Rust (crates/terrain/src/scatter.rs).
@@ -74,6 +74,8 @@ export interface ScatterChunkOptions {
   seaLevel?: number;
   /** The chunk's authored water, blended over the generated. */
   waterEdit?: WaterEdit | null;
+  /** The poured lakes covering the chunk or its neighbours. */
+  pours?: readonly PouredLake[] | null;
   /** The chunk's water map shore distance (WaterMap.shore), read by rules
    *  with a `shore` selector. Without it every point is 0 m from shore. */
   shore?: Uint8Array | null;
@@ -113,8 +115,11 @@ export function scatterChunk(
   const region = options?.region;
   if (region) request.setRegion(region.x0, region.y0, region.x1, region.y1);
   request.setWithIds(options?.withIds === true);
-  const edit = waterEditData(options?.waterEdit ?? null);
-  if (edit) request.setWaterEdit(edit);
+  const water = chunkWaterData(
+    options?.waterEdit ?? null,
+    options?.pours ?? null
+  );
+  if (water) request.setWater(water);
   const shore = options?.shore;
   if (shore)
     request.setShore(

@@ -11,7 +11,9 @@
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 
-use crate::water::water_map_size;
+use crate::climate::ocean_coverage;
+use crate::lakes::{field_origin, Lake, Lakes};
+use crate::water::{water_map_size, PouredWater, OCEAN_WATER};
 use crate::HeightGenerator;
 
 /// Samples a pour adds before it stops, whatever its flow.
@@ -42,6 +44,10 @@ pub trait PourSource {
     /// other water at each sample, NaN where there is none. Both are
     /// chunk size² row-major.
     fn read(&mut self, cx: i32, cy: i32, heights: &mut [f32], water: &mut [f32]);
+
+    /// The sea's level, where other water at that level is the sea. None
+    /// without a sea.
+    fn sea_level(&self) -> Option<f32>;
 }
 
 pub struct PourSettings {
@@ -88,6 +94,8 @@ pub struct Outlet {
     pub height: f64,
     /// It runs into other water: the sea or another lake.
     pub water: bool,
+    /// The other water is the sea.
+    pub sea: bool,
 }
 
 /// Inclusive sample bounds.
@@ -102,6 +110,7 @@ pub struct SampleBox {
 /// The lake's coverage of one chunk's water map: 255 at a texel with lake in
 /// one of its four cells, so the filtered coverage is full at every lake
 /// sample and the ground decides the shore.
+#[derive(Clone)]
 pub struct ChunkCoverage {
     pub cx: i32,
     pub cy: i32,
@@ -110,6 +119,8 @@ pub struct ChunkCoverage {
 
 /// Where a pin's water stands. A cache: it can always be poured again.
 pub struct Footprint {
+    /// The sample the water started from.
+    pub start: (i32, i32),
     /// World height of the surface.
     pub level: f64,
     pub limit: Limit,
@@ -126,12 +137,21 @@ impl Footprint {
     pub fn area(&self, meters_per_sample: f64) -> f64 {
         self.samples as f64 * meters_per_sample * meters_per_sample
     }
+
+    /// The footprint as the water of the chunks it covers reads it, owned by
+    /// `body_id`. A lake that runs into the sea is a lagoon.
+    pub fn water(&self, body_id: u32, settings: &PourSettings) -> PouredWater {
+        let sea = self.outlet.filter(|o| o.water && o.sea).map(|o| (o.i, o.j));
+        PouredWater::new(body_id, self.level, sea, self.start, settings.chunk_size, settings.step, &self.chunks)
+    }
 }
 
 const QUEUED: u8 = 1;
 const ADDED: u8 = 2;
 /// Other water stands here; its ground is the water's level.
 const WATER: u8 = 4;
+/// The other water is the sea.
+const SEA: u8 = 8;
 
 /// One chunk's samples, less its last row and column, which belong to the
 /// next chunk: each world sample has one tile.
@@ -197,7 +217,7 @@ impl<'a, S: PourSource> Tiles<'a, S> {
                 let (height, water) = (self.heights[s], self.water[s]);
                 if water > height {
                     tile.ground[t] = water;
-                    tile.state[t] = WATER;
+                    tile.state[t] = if self.source.sea_level() == Some(water) { WATER | SEA } else { WATER };
                 } else {
                     tile.ground[t] = height;
                 }
@@ -241,19 +261,50 @@ impl Eq for Edge {}
 
 const NEIGHBOURS: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)];
 
+// Samples searched for the sea from an outlet below sea level.
+const SEA_SEARCH: usize = 1 << 16;
+
+/// Whether ground below `sea_level` joins sample (i, j) to the sea.
+fn reaches_sea<S: PourSource>(tiles: &mut Tiles<S>, i: i32, j: i32, sea_level: f32) -> bool {
+    let mut seen = std::collections::HashSet::from([(i, j)]);
+    let mut stack = vec![(i, j)];
+    while let Some((i, j)) = stack.pop() {
+        for (di, dj) in NEIGHBOURS {
+            let n = (i + di, j + dj);
+            if seen.len() >= SEA_SEARCH || !seen.insert(n) {
+                continue;
+            }
+            let (tile, s) = tiles.locate(n.0, n.1);
+            let t = &tiles.tiles[tile];
+            if t.state[s] & SEA != 0 {
+                return true;
+            }
+            if t.ground[s] < sea_level {
+                stack.push(n);
+            }
+        }
+    }
+    false
+}
+
 /// Pours `pin` over the heights `source` gives.
 pub fn pour<S: PourSource>(source: &mut S, settings: &PourSettings, pin: &WaterPin) -> Footprint {
+    let start = (
+        (pin.x / settings.meters_per_sample).round() as i32,
+        (-pin.z / settings.meters_per_sample).round() as i32,
+    );
+    pour_at(source, settings, start, pin.flow)
+}
+
+/// Pours `flow` from sample `start`.
+pub fn pour_at<S: PourSource>(source: &mut S, settings: &PourSettings, start: (i32, i32), flow: f64) -> Footprint {
     let span = settings.chunk_size - 1;
     assert!(
         settings.step > 0 && span.is_multiple_of(2 * settings.step),
         "A chunk's span must be a multiple of twice the texel step."
     );
     let sample_area = settings.meters_per_sample * settings.meters_per_sample;
-    let max_samples = largest_area(pin.flow, settings.evaporation) / sample_area;
-    let start = (
-        (pin.x / settings.meters_per_sample).round() as i32,
-        (-pin.z / settings.meters_per_sample).round() as i32,
-    );
+    let max_samples = largest_area(flow, settings.evaporation) / sample_area;
 
     let mut tiles = Tiles::new(source, settings.chunk_size);
     let mut heap = BinaryHeap::new();
@@ -265,17 +316,28 @@ pub fn pour<S: PourSource>(source: &mut S, settings: &PourSettings, pin: &WaterP
     let mut level = tiles.tiles[tile].ground[s];
     heap.push(Edge { ground: level, order, i: start.0, j: start.1 });
 
+    // Once an outlet below sea level is found to lead to the sea, the sea
+    // backs up through it: ground below sea level is no outlet, and the lake
+    // fills until it meets the sea.
+    let sea_level = tiles.source.sea_level();
+    let mut sea_backed = false;
     let mut outlet = None;
     let limit = loop {
         let edge = heap.pop().expect("the sample grid has no edge");
         let (tile, s) = tiles.locate(edge.i, edge.j);
-        let water = tiles.tiles[tile].state[s] & WATER != 0;
-        if edge.ground < level || water {
+        let state = tiles.tiles[tile].state[s];
+        let water = state & WATER != 0;
+        let below_sea = sea_level.is_some_and(|sea| edge.ground < sea);
+        if edge.ground < level && below_sea && !water && !sea_backed {
+            sea_backed = reaches_sea(&mut tiles, edge.i, edge.j, sea_level.unwrap());
+        }
+        if water || (edge.ground < level && !(sea_backed && below_sea)) {
             level = level.max(edge.ground);
-            outlet = Some(Outlet { i: edge.i, j: edge.j, height: edge.ground as f64, water });
+            let sea = state & SEA != 0;
+            outlet = Some(Outlet { i: edge.i, j: edge.j, height: edge.ground as f64, water, sea });
             break Limit::Outlet;
         }
-        level = edge.ground;
+        level = level.max(edge.ground);
         tiles.tiles[tile].state[s] |= ADDED;
         added.push((edge.i, edge.j));
         if added.len() as f64 >= max_samples {
@@ -314,7 +376,148 @@ pub fn pour<S: PourSource>(source: &mut S, settings: &PourSettings, pin: &WaterP
         coverage.cover(i, j);
     }
 
-    Footprint { level: level as f64, limit, outlet, samples, bounds, chunks: coverage.chunks }
+    Footprint { start, level: level as f64, limit, outlet, samples, bounds, chunks: coverage.chunks }
+}
+
+/// Heights as the generator builds a chunk, lakes carved, except where
+/// `known` holds a chunk's own: a sculpted one. The sea stands where the ocean
+/// covers ground below sea level, judged before lakes are carved, so a
+/// lagoon's bowl is not sea.
+pub struct GeneratedSource<'a> {
+    ground: &'a HeightGenerator,
+    lakes: Option<Lakes<'a>>,
+    chunk_size: usize,
+    ocean: bool,
+    known: HashMap<(i32, i32), Vec<f32>>,
+    /// Per generated chunk, its carved heights and the ground before carving.
+    generated: HashMap<(i32, i32), (Vec<f32>, Vec<f32>)>,
+    /// Every chunk read, in the order first read.
+    pub read: Vec<(i32, i32)>,
+}
+
+impl<'a> GeneratedSource<'a> {
+    pub fn new(ground: &'a HeightGenerator, chunk_size: usize, known: HashMap<(i32, i32), Vec<f32>>) -> Self {
+        let climate = ground.climate();
+        Self {
+            ground,
+            lakes: Lakes::of(ground),
+            chunk_size,
+            ocean: climate.continent.is_some() && climate.water.iter().any(|w| w.name == OCEAN_WATER),
+            known,
+            generated: HashMap::new(),
+            read: Vec::new(),
+        }
+    }
+
+    fn offset(&self, c: i32) -> f64 {
+        (c * (self.chunk_size as i32 - 1)) as f64
+    }
+
+    /// Chunk (cx, cy)'s heights, and the ground the sea is judged on.
+    fn chunk(&mut self, cx: i32, cy: i32) -> (&[f32], &[f32]) {
+        if !self.read.contains(&(cx, cy)) {
+            self.read.push((cx, cy));
+        }
+        if let Some(known) = self.known.get(&(cx, cy)) {
+            return (known, known);
+        }
+        let (size, ox, oy) = (self.chunk_size, self.offset(cx), self.offset(cy));
+        let (ground, lakes) = (self.ground, &self.lakes);
+        let (carved, uncarved) = self.generated.entry((cx, cy)).or_insert_with(|| {
+            let uncarved = ground.generate(size, size, ox, oy);
+            let mut carved = uncarved.clone();
+            if let Some(lakes) = lakes {
+                lakes.carve(&mut carved, size, size, ox, oy);
+            }
+            (carved, uncarved)
+        });
+        (carved, uncarved)
+    }
+
+    /// The ground at world sample (i, j).
+    pub fn height(&mut self, i: i32, j: i32) -> f32 {
+        let span = self.chunk_size as i32 - 1;
+        let (a, b) = (i + span / 2, j + span / 2);
+        let (tx, ty) = (a.div_euclid(span), b.div_euclid(span));
+        let size = self.chunk_size;
+        let (x, y) = ((a - tx * span) as usize, (b - ty * span) as usize);
+        self.chunk(tx, -ty).0[x + y * size]
+    }
+
+    /// The lowest sample reached by stepping downhill from (i, j), at most
+    /// `steps` samples.
+    pub fn downhill(&mut self, mut i: i32, mut j: i32, steps: usize) -> (i32, i32) {
+        let mut here = self.height(i, j);
+        for _ in 0..steps {
+            let mut next = None;
+            for (di, dj) in NEIGHBOURS {
+                let h = self.height(i + di, j + dj);
+                if h < here {
+                    here = h;
+                    next = Some((i + di, j + dj));
+                }
+            }
+            match next {
+                Some(n) => (i, j) = n,
+                None => break,
+            }
+        }
+        (i, j)
+    }
+}
+
+impl PourSource for GeneratedSource<'_> {
+    fn read(&mut self, cx: i32, cy: i32, heights: &mut [f32], water: &mut [f32]) {
+        water.fill(f32::NAN);
+        let (size, ocean, ground) = (self.chunk_size, self.ocean, self.ground);
+        let origin = field_origin(size, size, self.offset(cx), self.offset(cy));
+        let (carved, uncarved) = self.chunk(cx, cy);
+        heights.copy_from_slice(carved);
+        let Some(continent) = ground.climate().continent.as_ref().filter(|_| ocean) else {
+            return;
+        };
+        let sea_level = ground.sea_level() as f32;
+        let grid = ground.climate_grid(origin.0, origin.1, size, size);
+        for y in 0..size {
+            for x in 0..size {
+                let s = x + y * size;
+                if uncarved[s] < sea_level && ocean_coverage(continent, grid.at(x as f64 + origin.0, y as f64 + origin.1).continent) > 0.0 {
+                    water[s] = sea_level;
+                }
+            }
+        }
+    }
+
+    fn sea_level(&self) -> Option<f32> {
+        self.ocean.then_some(self.ground.sea_level() as f32)
+    }
+}
+
+// Samples a generated lake's pin may step downhill to find its floor.
+const PIN_SETTLE_STEPS: usize = 64;
+
+/// A generated lake's pin: at its centre, settled onto the lowest ground
+/// there, with the flow to fill everything it shapes.
+pub fn lake_pin(source: &mut GeneratedSource, lake: &Lake) -> ((i32, i32), f64) {
+    let mps = source.ground.meters_per_sample();
+    let start = source.downhill((lake.u + 0.5).round() as i32, (lake.v + 0.5).round() as i32, PIN_SETTLE_STEPS);
+    let reach = lake.reach * mps;
+    let flow = std::f64::consts::PI * reach * reach * source.ground.climate().evaporation / largest_area(1.0, 1.0);
+    (start, flow)
+}
+
+/// Pours generated `lake` over the generator's heights and `known` ones.
+/// Returns the footprint and every chunk the pour read.
+pub fn pour_lake(
+    ground: &HeightGenerator,
+    settings: &PourSettings,
+    lake: &Lake,
+    known: HashMap<(i32, i32), Vec<f32>>,
+) -> (Footprint, Vec<(i32, i32)>) {
+    let mut source = GeneratedSource::new(ground, settings.chunk_size, known);
+    let (start, flow) = lake_pin(&mut source, lake);
+    let footprint = pour_at(&mut source, settings, start, flow);
+    (footprint, source.read)
 }
 
 /// Per-chunk coverage planes, written texel by texel on the world texel grid.

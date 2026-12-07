@@ -1,6 +1,6 @@
-//! Where a chunk's water is, how high, and what kind. A port of `resolveWater`
-//! and `buildWaterMap` in `WaterMap.ts`, with the water sampling of `Lakes.ts`
-//! and the edit blend of `WaterEdit.ts`.
+//! Where a chunk's water is, how high, and what kind: the ocean from the
+//! continent, the poured lakes that reach the chunk, and the chunk's edit
+//! blended over both (see `WaterEdit.ts`).
 //!
 //! Texels sit on chunk samples every `step` samples, so neighbouring chunks
 //! share their edge texels. The ocean reads the climate grid the heights read,
@@ -8,7 +8,8 @@
 
 use crate::climate::{ocean_coverage, ClimateGrid};
 use crate::config::ContinentConfig;
-use crate::lakes::{field_origin, Lake, Lakes, LEVEL_REACH, OCEAN_BODY_ID};
+use crate::lakes::{field_origin, Lake, Lakes, OCEAN_BODY_ID};
+use crate::pour::ChunkCoverage;
 use crate::HeightGenerator;
 use math::{fast_max, fast_min, smoothstep};
 
@@ -51,8 +52,8 @@ impl NeighbourWet<'_> {
     }
 }
 
-// A lagoon's water is lake water out to this share of its shore radius, then
-// blends to sea water at the shore.
+// A lagoon's water is lake water out to this share of the way from its pin to
+// the sea, then blends to sea water.
 const LAGOON_BLEND_FROM: f64 = 0.2;
 
 pub(crate) const OCEAN_WATER: &str = "ocean";
@@ -160,6 +161,133 @@ impl WaterEdit {
     }
 }
 
+/// A poured lake as a chunk's water reads it. Positions are samples on the
+/// world grid (see `pour`).
+#[derive(Clone)]
+pub struct PouredWater {
+    pub body_id: u32,
+    /// World height of the surface.
+    pub level: f64,
+    /// Where the lake meets the sea, which makes it a lagoon: its water blends
+    /// from lake water at `pin` to sea water there.
+    pub sea: Option<(i32, i32)>,
+    pub pin: (i32, i32),
+    step: f64,
+    /// World texel of the grid's first texel. The grid spans the covered
+    /// texels and one more each side.
+    origin: (i32, i32),
+    width: i32,
+    height: i32,
+    /// 0..255 per texel.
+    coverage: Vec<u8>,
+    /// 1 where a covered texel lies within one texel.
+    near: Vec<u8>,
+}
+
+impl PouredWater {
+    /// Gathers the coverage planes of `chunks`, of `chunk_size` samples and a
+    /// texel every `step`, into one grid over the lake.
+    pub fn new(
+        body_id: u32,
+        level: f64,
+        sea: Option<(i32, i32)>,
+        pin: (i32, i32),
+        chunk_size: usize,
+        step: usize,
+        chunks: &[ChunkCoverage],
+    ) -> Self {
+        let (span, step_i) = (chunk_size as i32 - 1, step as i32);
+        let size = water_map_size(chunk_size, step);
+        let texels = || {
+            chunks.iter().flat_map(move |c| {
+                let (i0, j0) = ((c.cx * span - span / 2) / step_i, (-c.cy * span - span / 2) / step_i);
+                c.coverage.iter().enumerate().filter(|(_, &v)| v > 0).map(move |(t, &v)| {
+                    let (mx, my) = ((t % size) as i32, (t / size) as i32);
+                    ((i0 + mx, j0 + my), v)
+                })
+            })
+        };
+        let (mut lo, mut hi) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
+        for ((ti, tj), _) in texels() {
+            lo = (lo.0.min(ti), lo.1.min(tj));
+            hi = (hi.0.max(ti), hi.1.max(tj));
+        }
+        if lo.0 > hi.0 {
+            lo = (0, 0);
+            hi = (-1, -1);
+        }
+        let origin = (lo.0 - 1, lo.1 - 1);
+        let (width, height) = (hi.0 - lo.0 + 3, hi.1 - lo.1 + 3);
+        let mut coverage = vec![0u8; (width * height) as usize];
+        let mut near = vec![0u8; (width * height) as usize];
+        for ((ti, tj), v) in texels() {
+            let (x, y) = (ti - origin.0, tj - origin.1);
+            coverage[(x + y * width) as usize] = v;
+            for ny in y - 1..=y + 1 {
+                for nx in x - 1..=x + 1 {
+                    near[(nx + ny * width) as usize] = 1;
+                }
+            }
+        }
+        Self { body_id, level, sea, pin, step: step as f64, origin, width, height, coverage, near }
+    }
+
+    /// Inclusive world texel bounds of the covered texels, as (i0, j0, i1,
+    /// j1). None with none.
+    pub fn covered_texels(&self) -> Option<(i32, i32, i32, i32)> {
+        (self.width > 2).then(|| {
+            let (i0, j0) = (self.origin.0 + 1, self.origin.1 + 1);
+            (i0, j0, i0 + self.width - 3, j0 + self.height - 3)
+        })
+    }
+
+    // The grid index of world texel (ti, tj), or None outside the grid.
+    fn index(&self, ti: i32, tj: i32) -> Option<usize> {
+        let (x, y) = (ti - self.origin.0, tj - self.origin.1);
+        (x >= 0 && y >= 0 && x < self.width && y < self.height).then(|| (x + y * self.width) as usize)
+    }
+
+    /// The coverage at world sample (i, j), bilinear between texels, and
+    /// whether a covered texel lies within one texel of the point: the level
+    /// reaches that far, so the filtered surface does not sag toward the next
+    /// level at the shore.
+    fn at(&self, i: f64, j: f64) -> (f64, bool) {
+        let (fi, fj) = (i / self.step, j / self.step);
+        let (ti, tj) = (fi.floor() as i32, fj.floor() as i32);
+        let (x, y) = (ti - self.origin.0, tj - self.origin.1);
+        if x < -1 || y < -1 || x >= self.width || y >= self.height {
+            return (0.0, false);
+        }
+        let corners = [(ti, tj), (ti + 1, tj), (ti, tj + 1), (ti + 1, tj + 1)].map(|(a, b)| self.index(a, b));
+        if !corners.iter().any(|c| c.is_some_and(|t| self.near[t] != 0)) {
+            return (0.0, false);
+        }
+        let value = |c: Option<usize>| c.map_or(0.0, |t| self.coverage[t] as f64 / 255.0);
+        let (tx, ty) = (fi - ti as f64, fj - tj as f64);
+        let top = value(corners[0]) * (1.0 - tx) + value(corners[1]) * tx;
+        let bottom = value(corners[2]) * (1.0 - tx) + value(corners[3]) * tx;
+        (top * (1.0 - ty) + bottom * ty, true)
+    }
+
+    // Share of the way from the pin to the sea at world sample (i, j).
+    fn toward_sea(&self, i: f64, j: f64) -> f64 {
+        let Some((si, sj)) = self.sea else {
+            return 0.0;
+        };
+        let (pi, pj) = (self.pin.0 as f64, self.pin.1 as f64);
+        let reach = (si as f64 - pi).hypot(sj as f64 - pj).max(1.0);
+        (i - pi).hypot(j - pj) / reach
+    }
+}
+
+/// The water a chunk is built from beside the ocean: the poured lakes that
+/// reach it or its neighbours, and its edit.
+#[derive(Default)]
+pub struct ChunkWater {
+    pub edit: Option<WaterEdit>,
+    pub pours: Vec<PouredWater>,
+}
+
 /// The water at one point.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WaterPoint {
@@ -180,10 +308,11 @@ fn water_type(names: &[String], name: &str) -> Option<usize> {
     names.iter().position(|n| n == name).filter(|&i| i < MAX_WATER_TYPES)
 }
 
-/// The water of one chunk: the ocean from the continent, the lakes that reach
-/// it, and its edit over both.
+/// The water of one chunk: the ocean from the continent, the poured lakes that
+/// reach it, and its edit over both.
 pub struct WaterSampler {
     lakes: Vec<Lake>,
+    pours: Vec<PouredWater>,
     continent: Option<ContinentConfig>,
     grid: ClimateGrid,
     sea_level: f64,
@@ -196,23 +325,24 @@ pub struct WaterSampler {
 impl WaterSampler {
     /// The sampler for a `chunk_size` chunk at chunk offset (`offset_x`,
     /// `offset_y`).
-    pub fn new(ground: &HeightGenerator, chunk_size: usize, offset_x: f64, offset_y: f64, edit: Option<WaterEdit>) -> Self {
+    pub fn new(ground: &HeightGenerator, chunk_size: usize, offset_x: f64, offset_y: f64, water: ChunkWater) -> Self {
         let climate = ground.climate();
         let names: Vec<String> = climate.water.iter().map(|w| w.name.clone()).collect();
         let origin = field_origin(chunk_size, chunk_size, offset_x, offset_y);
         Self {
             lakes: Lakes::of(ground).map_or_else(Vec::new, |l| l.in_field(chunk_size, chunk_size, offset_x, offset_y)),
+            pours: water.pours,
             continent: climate.continent.clone(),
             grid: ground.climate_grid(origin.0, origin.1, chunk_size, chunk_size),
             sea_level: ground.sea_level(),
             origin,
             ocean_type: water_type(&names, OCEAN_WATER),
             lake_type: water_type(&names, LAKE_WATER),
-            edit,
+            edit: water.edit,
         }
     }
 
-    /// The generated lakes that reach the chunk.
+    /// The generated lakes that shape the chunk's ground.
     pub fn lakes(&self) -> &[Lake] {
         &self.lakes
     }
@@ -236,22 +366,16 @@ impl WaterSampler {
 
     fn generated(&self, x: f64, y: f64) -> WaterPoint {
         let mut water = WaterPoint { level: self.sea_level, body_id: OCEAN_BODY_ID, ..Default::default() };
-        let (u, v) = (x + self.origin.0, y + self.origin.1);
-        for lake in &self.lakes {
-            let (du, dv) = (u - lake.u, v - lake.v);
-            let level_reach = lake.reach * LEVEL_REACH;
-            if du * du + dv * dv >= level_reach * level_reach {
+        let (i, j) = (x + self.origin.0 + 0.5, y + self.origin.1 + 0.5);
+        for pour in &self.pours {
+            let (coverage, near) = pour.at(i, j);
+            if !near {
                 continue;
             }
-            let d = lake.distance(u, v);
-            if d >= lake.bank * LEVEL_REACH {
-                continue;
-            }
-            water.level = lake.level;
-            water.body_id = lake.body_id;
-            let coverage = if d < lake.bank { lake.coverage(d) } else { 0.0 };
-            if lake.lagoon {
-                self.lagoon(x, y, d, coverage, &mut water);
+            water.level = pour.level;
+            water.body_id = pour.body_id;
+            if pour.sea.is_some() {
+                self.lagoon(x, y, pour.toward_sea(i, j), coverage, &mut water);
             } else if coverage > 0.0 {
                 water.coverage = coverage;
                 if let Some(t) = self.lake_type {
@@ -275,8 +399,8 @@ impl WaterSampler {
 
     // A lagoon shares the sea's level, so where the two overlap the water is
     // one surface: covered by either, owned by the lagoon while it covers the
-    // point, and blending from lake water at the centre to sea water at the
-    // shore.
+    // point, and blending from lake water at the pin to sea water toward the
+    // sea. `d` is the share of the way from the pin to the sea.
     fn lagoon(&self, x: f64, y: f64, d: f64, lake_coverage: f64, water: &mut WaterPoint) {
         let ocean = self.ocean_at(x, y);
         water.ocean = ocean;
@@ -319,19 +443,19 @@ pub fn water_map_size(chunk_size: usize, step: usize) -> usize {
 }
 
 /// The water of a chunk at chunk offset (`offset_x`, `offset_y`), with its
-/// edit blended over it. Needs no heights, so it resolves for chunks that are
-/// not loaded.
+/// edit blended over it. Needs no heights of its own, so it resolves for
+/// chunks that are not loaded.
 pub fn resolve(
     ground: &HeightGenerator,
     chunk_size: usize,
     step: usize,
     offset_x: f64,
     offset_y: f64,
-    edit: Option<WaterEdit>,
+    water: ChunkWater,
 ) -> ResolvedWater {
     let size = water_map_size(chunk_size, step);
     let texels = size * size;
-    let sampler = WaterSampler::new(ground, chunk_size, offset_x, offset_y, edit);
+    let sampler = WaterSampler::new(ground, chunk_size, offset_x, offset_y, water);
     let mut coverage = vec![0u8; texels];
     let mut levels = vec![0.0; texels];
     let mut type_weights = vec![0u8; texels * 4];
@@ -392,14 +516,15 @@ pub fn build_map(
     offset_x: f64,
     offset_y: f64,
     heights: &[f32],
-    edit: Option<WaterEdit>,
+    water: ChunkWater,
     neighbours: NeighbourWet,
 ) -> Option<WaterMap> {
     let climate = ground.climate();
-    if climate.continent.is_none() && climate.lakes.is_none() && edit.is_none() {
+    if climate.continent.is_none() && water.pours.is_empty() && water.edit.is_none() {
         return None;
     }
-    let water = resolve(ground, chunk_size, step, offset_x, offset_y, edit);
+    let pours = water.pours.clone();
+    let water = resolve(ground, chunk_size, step, offset_x, offset_y, water);
     if !water.covered {
         return None;
     }
@@ -473,7 +598,7 @@ pub fn build_map(
             wet[t] = (water.coverage[t] > 0 && height < water.levels[t]) as u8;
         }
     }
-    let shore = shore_distance(ground, chunk_size, step, offset_x, offset_y, &wet, &water, neighbours);
+    let shore = shore_distance(ground, chunk_size, step, offset_x, offset_y, &wet, &water, pours, neighbours);
     Some(WaterMap { water, base_level, max_level, shows, level, heights: relative, body_texels, shore, wet })
 }
 
@@ -481,7 +606,7 @@ pub fn build_map(
 /// `SHORE_CAP`. Dry ground in neighbouring chunks counts: an apron a cap wide
 /// is read around the chunk, only as far as a texel's distance could reach
 /// past the chunk's edge. It reads a neighbour's own wet texels where
-/// `neighbours` has them, else generated water and un-eroded ground.
+/// `neighbours` has them, else the ocean, `pours` and un-eroded ground.
 #[allow(clippy::too_many_arguments)]
 fn shore_distance(
     ground: &HeightGenerator,
@@ -491,6 +616,7 @@ fn shore_distance(
     offset_y: f64,
     wet: &[u8],
     water: &ResolvedWater,
+    pours: Vec<PouredWater>,
     neighbours: NeighbourWet,
 ) -> Vec<u8> {
     let size = water.size;
@@ -528,6 +654,7 @@ fn shore_distance(
         let mut wide_dist = vec![SHORE_CAP; wide * wide];
         let origin = field_origin(field, field, offset_x, offset_y);
         let mut sampler: Option<WaterSampler> = None;
+        let mut pours = Some(pours);
         let (x0, x1) = (apron - reach[0], apron + size + reach[1]);
         let (y0, y1) = (apron - reach[2], apron + size + reach[3]);
         for wy in y0..y1 {
@@ -549,7 +676,10 @@ fn shore_distance(
                     continue;
                 }
                 let (x, y) = ((wx * step) as f64, (wy * step) as f64);
-                let sampler = sampler.get_or_insert_with(|| WaterSampler::new(ground, field, offset_x, offset_y, None));
+                let sampler = sampler.get_or_insert_with(|| {
+                    let water = ChunkWater { edit: None, pours: pours.take().unwrap_or_default() };
+                    WaterSampler::new(ground, field, offset_x, offset_y, water)
+                });
                 let point = sampler.sample(x, y);
                 if point.coverage <= 0.0 {
                     wide_dist[w] = 0.0;

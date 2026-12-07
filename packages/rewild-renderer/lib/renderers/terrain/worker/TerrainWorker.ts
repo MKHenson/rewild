@@ -3,11 +3,33 @@ import wasmUrl from '../../../../../rewild-wasm/pkg/rewild_wasm_bg.wasm';
 import { buildChunkMesh } from './buildChunkMesh';
 import { waterMapTransferables } from '../WaterMap';
 import { loadRewildWasm } from '../../../wasm/RewildWasm';
+import { resolveClimatePreset } from '../Biomes';
+import { pourLake } from '../WaterPours';
 
 const wasmReady = loadRewildWasm(wasmUrl);
 
 self.onmessage = async (event: MessageEvent) => {
   await wasmReady;
+  if (event.data.type === 'pour') {
+    const { seed, climatePreset, seaLevel, chunkSize, step, cellX, cellY } =
+      event.data;
+    const result = pourLake(
+      seed,
+      resolveClimatePreset(climatePreset),
+      seaLevel,
+      chunkSize,
+      step,
+      cellX,
+      cellY,
+      event.data.known
+    );
+    self.postMessage(result, {
+      transfer: result.lake
+        ? [result.lake.chunks.buffer, result.lake.coverage.buffer]
+        : [],
+    });
+    return;
+  }
   const {
     splat,
     vertices,

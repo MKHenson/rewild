@@ -1,4 +1,5 @@
 use crate::config::*;
+use crate::water::ChunkWater;
 use crate::HeightGenerator;
 
 fn stack(amplitude: f64, noise_scale: f64, seed_salt: f64) -> Octaves {
@@ -247,7 +248,7 @@ mod splat {
 
     fn splat(g: &SplatGenerator, heights: &[f32], mask: Option<&PaintMask>, region: Region, out: &mut [u8]) {
         let ground = HeightGenerator::new(surfaced(), 4321.0, 2.0, 2.0).unwrap();
-        g.generate(&ground, heights, SIZE, SIZE, 128.0, -64.0, mask, None, None, region, out);
+        g.generate(&ground, heights, SIZE, SIZE, 128.0, -64.0, mask, ChunkWater::default(), None, region, out);
     }
 
     fn heights() -> Vec<f32> {
@@ -707,12 +708,13 @@ mod lakes {
 }
 
 mod water {
-    use super::lakes::{along, ground, lake_climate, AREA};
+    use super::lakes::{ground, lake_climate, AREA};
     use super::*;
     use crate::water::{
         build_map, resolve, to_f16, WaterEdit, WaterPoint, EDIT_CHANNELS, SHORE_CAP, SWASH_REACH, WET_BAND_REACH,
     };
-    use crate::{Lake, Lakes, NeighbourWet};
+    use crate::pour::{pour_lake, Limit, PourSettings, POUR_CAP};
+    use crate::{Lake, Lakes, NeighbourWet, PouredWater};
 
     const CHUNK: usize = 65;
     const STEP: usize = 4;
@@ -753,9 +755,9 @@ mod water {
     #[test]
     fn is_none_inland_and_where_the_ground_stands_above_the_sea() {
         let inland = with_coast(-1.0);
-        assert!(build_map(&inland, CHUNK, STEP, 0.0, 0.0, &flat(-5.0), None, NeighbourWet::default()).is_none());
+        assert!(build_map(&inland, CHUNK, STEP, 0.0, 0.0, &flat(-5.0), ChunkWater::default(), NeighbourWet::default()).is_none());
         let sea = with_coast(2.0);
-        assert!(build_map(&sea, CHUNK, STEP, 0.0, 0.0, &flat(5.0), None, NeighbourWet::default()).is_none());
+        assert!(build_map(&sea, CHUNK, STEP, 0.0, 0.0, &flat(5.0), ChunkWater::default(), NeighbourWet::default()).is_none());
     }
 
     #[test]
@@ -763,7 +765,7 @@ mod water {
         let sea = with_coast(2.0);
         let mut heights = flat(5.0);
         heights[3 + 5 * CHUNK] = -1.0;
-        assert!(build_map(&sea, CHUNK, STEP, 0.0, 0.0, &heights, None, NeighbourWet::default()).unwrap().shows);
+        assert!(build_map(&sea, CHUNK, STEP, 0.0, 0.0, &heights, ChunkWater::default(), NeighbourWet::default()).unwrap().shows);
     }
 
     #[test]
@@ -771,7 +773,7 @@ mod water {
         let sea = with_coast(2.0);
         let mut heights = flat(5.0);
         heights[3 + 5 * CHUNK] = ((SWASH_REACH + WET_BAND_REACH) / 2.0) as f32;
-        let map = build_map(&sea, CHUNK, STEP, 0.0, 0.0, &heights, None, NeighbourWet::default()).unwrap();
+        let map = build_map(&sea, CHUNK, STEP, 0.0, 0.0, &heights, ChunkWater::default(), NeighbourWet::default()).unwrap();
         assert!(!map.shows);
     }
 
@@ -779,7 +781,7 @@ mod water {
     fn stores_terrain_heights_relative_to_the_base_level() {
         let sea = HeightGenerator::new(with_coast(2.0).climate().clone(), 9001.0, 1000.0, 2.0).unwrap();
         let heights: Vec<f32> = (0..CHUNK * CHUNK).map(|i| 1000.0 - 3.0 + (i % 7) as f32 * 0.9).collect();
-        let map = build_map(&sea, CHUNK, STEP, 0.0, 0.0, &heights, None, NeighbourWet::default()).unwrap();
+        let map = build_map(&sea, CHUNK, STEP, 0.0, 0.0, &heights, ChunkWater::default(), NeighbourWet::default()).unwrap();
         assert_eq!(map.base_level, 1000.0);
         for my in 0..TEXELS {
             for mx in 0..TEXELS {
@@ -802,7 +804,7 @@ mod water {
                 heights[x + y * CHUNK] = 5.0;
             }
         }
-        let map = build_map(&sea, CHUNK, STEP, 0.0, 0.0, &heights, None, NeighbourWet::default()).unwrap();
+        let map = build_map(&sea, CHUNK, STEP, 0.0, 0.0, &heights, ChunkWater::default(), NeighbourWet::default()).unwrap();
         let row = TEXELS / 2;
         for mx in 0..TEXELS {
             let expected = if mx <= 2 { 0.0 } else { (mx - 2) as f64 * TEXEL_M };
@@ -813,7 +815,7 @@ mod water {
     #[test]
     fn caps_shore_distance_in_open_water() {
         let sea = with_coast(2.0);
-        let map = build_map(&sea, CHUNK, STEP, 0.0, 0.0, &flat(-30.0), None, NeighbourWet::default()).unwrap();
+        let map = build_map(&sea, CHUNK, STEP, 0.0, 0.0, &flat(-30.0), ChunkWater::default(), NeighbourWet::default()).unwrap();
         assert!(map.shore.iter().all(|&d| d as f64 == SHORE_CAP));
     }
 
@@ -826,7 +828,7 @@ mod water {
                 island[x + y * CHUNK] = 5.0;
             }
         }
-        let left = build_map(&sea, CHUNK, STEP, 0.0, 0.0, &island, None, NeighbourWet::default()).unwrap();
+        let left = build_map(&sea, CHUNK, STEP, 0.0, 0.0, &island, ChunkWater::default(), NeighbourWet::default()).unwrap();
         assert_eq!(left.wet[TEXELS - 1], 0);
         assert_eq!(left.wet[0], 1);
 
@@ -839,8 +841,8 @@ mod water {
             beside[y * CHUNK] = 5.0;
         }
         let span = (CHUNK - 1) as f64;
-        let right = build_map(&sea, CHUNK, STEP, span, 0.0, &beside, None, neighbours).unwrap();
-        let alone = build_map(&sea, CHUNK, STEP, span, 0.0, &flat(-30.0), None, NeighbourWet::default()).unwrap();
+        let right = build_map(&sea, CHUNK, STEP, span, 0.0, &beside, ChunkWater::default(), neighbours).unwrap();
+        let alone = build_map(&sea, CHUNK, STEP, span, 0.0, &flat(-30.0), ChunkWater::default(), NeighbourWet::default()).unwrap();
         let row = TEXELS / 2;
         for mx in 1..6 {
             assert_eq!(right.shore[mx + row * TEXELS] as f64, mx as f64 * TEXEL_M, "texel {mx}");
@@ -858,7 +860,7 @@ mod water {
         let span = (CHUNK - 1) as f64;
         let chunk = |ox: f64, oy: f64| {
             let heights = g.generate(CHUNK, CHUNK, ox, oy);
-            build_map(&g, CHUNK, STEP, ox, oy, &heights, None, NeighbourWet::default())
+            build_map(&g, CHUNK, STEP, ox, oy, &heights, ChunkWater::default(), NeighbourWet::default())
         };
         let mut compared = 0;
         for k in 0..12 {
@@ -886,7 +888,7 @@ mod water {
         c.continent.as_mut().unwrap().coast = 0.5;
         let g = ground(c);
         let span = (CHUNK - 1) as f64;
-        let at = |ox: f64, oy: f64| resolve(&g, CHUNK, STEP, ox, oy, None);
+        let at = |ox: f64, oy: f64| resolve(&g, CHUNK, STEP, ox, oy, ChunkWater::default());
         let (centre, right, below) = (at(0.0, 0.0), at(span, 0.0), at(0.0, span));
         let (mut wet, mut dry) = (0, 0);
         for i in 0..TEXELS {
@@ -903,46 +905,72 @@ mod water {
         assert!(wet > 0 && dry > 0);
     }
 
-    // A chunk offset whose centre sample sits on the first lake `pick` takes.
-    fn lake_chunk(pick: impl Fn(&Lake) -> bool) -> (HeightGenerator, Lake, f64, f64) {
+    // A chunk offset whose centre sample sits on the first lake `pick` takes,
+    // and the lake poured.
+    fn lake_chunk(pick: impl Fn(&Lake) -> bool) -> (HeightGenerator, Lake, f64, f64, PouredWater, Limit) {
         let g = ground(lake_climate());
         let lake = Lakes::of(&g).unwrap().find(-AREA, -AREA, AREA, AREA).into_iter().find(pick).unwrap();
+        let settings = PourSettings { chunk_size: CHUNK, step: STEP, meters_per_sample: 2.0, evaporation: 1.0, cap: POUR_CAP };
+        let (footprint, _) = pour_lake(&g, &settings, &lake, Default::default());
+        let poured = footprint.water(lake.body_id, &settings);
         let (ox, oy) = (lake.u.round(), -lake.v.round());
-        (g, lake, ox, oy)
+        (g, lake, ox, oy, poured, footprint.limit)
     }
 
     #[test]
-    fn fills_a_lake_with_lake_water_at_its_level() {
-        let (g, lake, ox, oy) = lake_chunk(|l| !l.tarn && !l.lagoon);
-        let water = resolve(&g, CHUNK, STEP, ox, oy, None);
+    fn fills_a_lake_with_lake_water_to_its_rim() {
+        let (g, lake, ox, oy, poured, limit) = lake_chunk(|l| !l.tarn && !l.lagoon);
+        assert_eq!(limit, Limit::Outlet);
+        assert!(poured.level >= lake.spill_height - 1e-3, "level {} below the rim {}", poured.level, lake.spill_height);
+        assert!(poured.sea.is_none());
+        let level = poured.level;
+        let water = resolve(&g, CHUNK, STEP, ox, oy, ChunkWater { edit: None, pours: vec![poured] });
         let t = (TEXELS - 1) / 2;
         let texel = t + t * TEXELS;
         assert_eq!(water.coverage[texel], 255);
         assert_eq!(water.body_ids[texel], lake.body_id);
-        assert_eq!(water.levels[texel], lake.level);
+        assert_eq!(water.levels[texel], level);
         assert_eq!(water.type_weights[texel * 4 + 1], 255);
         assert!(water.lakes.iter().any(|l| l.body_id == lake.body_id));
     }
 
     #[test]
-    fn blends_a_lagoon_from_lake_water_at_the_centre_to_sea_water_at_the_shore() {
+    fn stays_inside_the_ground_its_lake_shapes() {
+        let (_, lake, _, _, poured, _) = lake_chunk(|l| !l.tarn && !l.lagoon);
+        let (pi, pj) = (poured.pin.0 / STEP as i32, poured.pin.1 / STEP as i32);
+        let reach = (lake.reach / STEP as f64).ceil() as i32 + 2;
+        let (i0, j0, i1, j1) = poured.covered_texels().expect("a lake");
+        assert!(pi - i0 <= reach && i1 - pi <= reach && pj - j0 <= reach && j1 - pj <= reach);
+    }
+
+    #[test]
+    fn leaves_no_lake_water_unpoured() {
+        let (g, _, ox, oy, _, _) = lake_chunk(|l| !l.tarn && !l.lagoon);
+        let water = resolve(&g, CHUNK, STEP, ox, oy, ChunkWater::default());
+        assert!(water.type_weights.chunks(4).all(|w| w[1] == 0));
+    }
+
+    #[test]
+    fn blends_a_lagoon_from_lake_water_at_the_pin_to_sea_water_at_the_sea() {
         const BIG: usize = 257;
-        let (g, lagoon, ox, oy) = lake_chunk(|l| l.lagoon);
-        let water = resolve(&g, BIG, STEP, ox, oy, None);
+        let (g, lagoon, ox, oy, poured, limit) = lake_chunk(|l| l.lagoon);
+        assert_eq!(limit, Limit::Outlet);
+        assert_eq!(poured.level, 0.0);
+        let (pin, sea) = (poured.pin, poured.sea.expect("a lagoon meets the sea"));
+        let water = resolve(&g, BIG, STEP, ox, oy, ChunkWater { edit: None, pours: vec![poured] });
         let size = (BIG - 1) / STEP + 1;
         let (u0, v0) = crate::lakes::field_origin(BIG, BIG, ox, oy);
-        let texel = |u: f64, v: f64| {
-            let mx = ((u - u0) / STEP as f64).round() as usize;
-            let my = ((v - v0) / STEP as f64).round() as usize;
+        let texel = |(i, j): (i32, i32)| {
+            let mx = ((i as f64 - 0.5 - u0) / STEP as f64).round() as usize;
+            let my = ((j as f64 - 0.5 - v0) / STEP as f64).round() as usize;
             mx + my * size
         };
-        let centre = texel(lagoon.u, lagoon.v);
+        let centre = texel(pin);
         assert_eq!(water.body_ids[centre], lagoon.body_id);
         assert_eq!(water.levels[centre], 0.0);
         assert!(water.type_weights[centre * 4 + 1] > water.type_weights[centre * 4]);
-        let (u, v) = along(&lagoon, 0.0, 0.95);
-        let shore = texel(u, v);
-        assert!(water.type_weights[shore * 4] > water.type_weights[shore * 4 + 1]);
+        let mouth = texel(sea);
+        assert!(water.type_weights[mouth * 4] > water.type_weights[mouth * 4 + 1]);
     }
 
     mod edit {
@@ -1016,7 +1044,7 @@ mod water {
         #[test]
         fn blends_into_the_resolved_water() {
             let g = with_coast(-1.0);
-            let water = resolve(&g, CHUNK, STEP, 0.0, 0.0, Some(own_all(1.0, 30.0)));
+            let water = resolve(&g, CHUNK, STEP, 0.0, 0.0, ChunkWater { edit: Some(own_all(1.0, 30.0)), pours: Vec::new() });
             assert!(water.covered);
             assert!(water.coverage.iter().all(|&c| c == 255));
             assert!(water.body_ids.iter().all(|&id| id == 7));
@@ -1907,7 +1935,7 @@ mod sea {
         let s = SplatGenerator::new(c, &spec(), 9001.0, 0.0, 2.0).unwrap();
         let mut out = vec![0u8; SIZE * SIZE * 8];
         let region = Region { x0: 0, y0: 0, x1: SIZE - 1, y1: SIZE - 1 };
-        s.generate(&g, &heights, SIZE, SIZE, 0.0, 0.0, None, None, None, region, &mut out);
+        s.generate(&g, &heights, SIZE, SIZE, 0.0, 0.0, None, ChunkWater::default(), None, region, &mut out);
         out
     }
 
@@ -1996,6 +2024,10 @@ mod pour {
                     water[x + y * CHUNK] = w;
                 }
             }
+        }
+
+        fn sea_level(&self) -> Option<f32> {
+            Some(0.0)
         }
     }
 
@@ -2133,7 +2165,43 @@ mod pour {
         assert_eq!(print.limit, Limit::Outlet);
         assert_eq!(print.level, 0.0);
         let outlet = print.outlet.expect("an outlet");
-        assert!(outlet.water && outlet.i == -11, "{outlet:?}");
+        assert!(outlet.water && outlet.sea && outlet.i == -11, "{outlet:?}");
+        assert_eq!(print.samples, 11 * 7);
+    }
+
+    /// A basin at −3 behind a sill at −1, then a channel at −2 that reaches
+    /// the sea past i = 15 when `open`, else ends at dry ground.
+    fn channel(open: bool) -> Field<impl Fn(i32, i32) -> (f32, f32)> {
+        Field(move |i: i32, j: i32| {
+            if j.abs() > 3 || i < -5 {
+                (5.0, f32::NAN)
+            } else if i <= 5 {
+                (-3.0, f32::NAN)
+            } else if i <= 7 {
+                (-1.0, f32::NAN)
+            } else if i <= 15 {
+                (-2.0, f32::NAN)
+            } else if open {
+                (-5.0, 0.0)
+            } else {
+                (5.0, f32::NAN)
+            }
+        })
+    }
+
+    #[test]
+    fn the_sea_backs_up_a_channel_below_sea_level() {
+        let print = pour(&mut channel(true), &settings(POUR_CAP), &pin(0, 0, 1e9));
+        assert_eq!(print.level, 0.0);
+        assert!(print.outlet.is_some_and(|o| o.sea && o.i == 16), "{:?}", print.outlet);
+        assert_eq!(print.samples, 21 * 7);
+    }
+
+    #[test]
+    fn a_basin_below_sea_level_cut_off_from_it_keeps_its_own_level() {
+        let print = pour(&mut channel(false), &settings(POUR_CAP), &pin(0, 0, 1e9));
+        assert_eq!(print.level, -1.0);
+        assert!(print.outlet.is_some_and(|o| !o.water && o.i == 8), "{:?}", print.outlet);
         assert_eq!(print.samples, 11 * 7);
     }
 
@@ -2149,6 +2217,6 @@ mod pour {
         });
         let print = pour(&mut tarn, &settings(POUR_CAP), &pin(0, 0, 1e9));
         assert_eq!(print.level, 25.0);
-        assert!(print.outlet.is_some_and(|o| o.water && o.height == 3.0));
+        assert!(print.outlet.is_some_and(|o| o.water && !o.sea && o.height == 3.0));
     }
 }

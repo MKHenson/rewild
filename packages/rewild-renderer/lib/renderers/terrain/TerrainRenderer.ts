@@ -24,6 +24,13 @@ import { PaintMaskProvider } from './PaintMask';
 import { WaterEditProvider } from './WaterEdit';
 import { WaterBodyProvider } from './WaterBodies';
 import { WaterBodyRules } from './WaterBodyRules';
+import {
+  KnownHeights,
+  PouredLake,
+  WaterPourHost,
+  WaterPours,
+  pourReaches,
+} from './WaterPours';
 import { ScatterKillSet, ScatterKillSetProvider } from './ScatterKillSet';
 import {
   ScatterInstances,
@@ -242,6 +249,8 @@ export class TerrainRenderer implements WaterQuerySource {
   scatterKillProvider: ScatterKillSetProvider | null = null;
   /** The lake edit rules and the level's water body records. */
   readonly waterRules = new WaterBodyRules(this);
+  // The generated lakes poured so far. Cleared with the chunks.
+  readonly waterPours = new WaterPours(this.pourHost());
   private _enabled: boolean = true;
   /** Camera metres above the ground at which chunks have faded out to the
    *  horizon ring. A little past it the terrain goes far-only: no chunks
@@ -1083,6 +1092,7 @@ export class TerrainRenderer implements WaterQuerySource {
         region: window,
         seaLevel: chunk.seaLevel,
         waterEdit: chunk.waterEdit,
+        pours: chunk.pours,
         shore: chunk.water?.shore,
       }
     );
@@ -1205,6 +1215,7 @@ export class TerrainRenderer implements WaterQuerySource {
             killSet: includeKilled ? null : chunk.scatterKills,
             seaLevel: chunk.seaLevel,
             waterEdit: chunk.waterEdit,
+            pours: chunk.pours,
             shore: chunk.water?.shore ?? null,
           },
           filter && {
@@ -1861,7 +1872,78 @@ export class TerrainRenderer implements WaterQuerySource {
     this.waterRules.clearRecords();
   }
 
+  private pourHost(): WaterPourHost {
+    const terrain = this;
+    return {
+      get chunkSize() {
+        return terrain.mapChunkSizeLod;
+      },
+      step: WATER_MAP_STEP,
+      get seed() {
+        return terrain.seed;
+      },
+      get climate() {
+        return resolveClimatePreset(terrain.climatePreset);
+      },
+      get seaLevel() {
+        return terrain.seaLevel;
+      },
+      pour: (cellX: number, cellY: number, known: readonly KnownHeights[]) =>
+        terrain.workerPool.pour({
+          chunkSize: terrain.mapChunkSizeLod,
+          step: WATER_MAP_STEP,
+          seed: terrain.seed,
+          climatePreset: terrain.climatePreset,
+          seaLevel: terrain.seaLevel,
+          cellX,
+          cellY,
+          known: [...known],
+        }),
+      sculptedHeights: (cx: number, cy: number) =>
+        terrain.sculptedHeights(cx, cy),
+    };
+  }
+
+  /**
+   * Pours the generated lake of cell (cellX, cellY) again over the current
+   * heights, and rebuilds the water of the loaded chunks its old or new
+   * footprint covers.
+   */
+  async repourLake(cellX: number, cellY: number): Promise<PouredLake | null> {
+    const old = this.waterPours.lakes.find(
+      (l) => l.cellX === cellX && l.cellY === cellY
+    );
+    const lake = await this.waterPours.repour(cellX, cellY);
+    for (const chunk of this.terrainChunks.values()) {
+      const { x, y } = chunk.coord;
+      if (
+        !(old && pourReaches(old, x, y)) &&
+        !(lake && pourReaches(lake, x, y))
+      )
+        continue;
+      chunk.pours = null;
+      this.refreshChunkWater(x, y);
+    }
+    return lake;
+  }
+
+  /** A chunk's LOD-0 heights where they are not the generator's: edited in
+   *  memory, else saved. Null where the generator builds the chunk. */
+  async sculptedHeights(cx: number, cy: number): Promise<Float32Array | null> {
+    const chunk = this.terrainChunks.get(`${cx},${cy}`);
+    if (chunk) {
+      const heights = await chunk.resolveHeights(this.snapshotProvider);
+      return chunk.heightsAreEdited ? heights : null;
+    }
+    const provider = this.snapshotProvider;
+    if (!provider) return null;
+    const size = this.mapChunkSizeLod;
+    const heights = await provider(cx, cy).catch(() => null);
+    return heights && heights.length === size * size ? heights : null;
+  }
+
   private clearChunks() {
+    this.waterPours.clear();
     const dispatcher = this.dispatcher;
     for (const chunk of this.terrainChunks.values()) {
       dispatcher.dispatch({ type: 'chunk-disposed', chunk });

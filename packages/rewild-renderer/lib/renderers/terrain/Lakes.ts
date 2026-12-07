@@ -9,6 +9,7 @@ import {
   getWaterTypeIndex,
 } from './Water';
 import type { WaterEdit } from './WaterEdit';
+import type { PouredLake } from './WaterPours';
 
 // Seeded lakes, generated in Rust (crates/terrain/src/lakes.rs): at most one
 // per cell of a coarse grid, rebuilt by any chunk they reach from the seed.
@@ -92,6 +93,17 @@ export function lakeBody(lake: Lake, climate: ClimateConfig): WaterBody {
     id: lake.bodyId,
     level: lake.level,
     spillHeight: lake.spillHeight,
+    typeWeights: bodyWeights(climate, LAKE_WATER),
+  };
+}
+
+/** A poured lake's record. Its level is where the pour left it, which is
+ *  also as high as it can rise. */
+export function pouredBody(lake: PouredLake, climate: ClimateConfig): WaterBody {
+  return {
+    id: lake.bodyId,
+    level: lake.level,
+    spillHeight: lake.level,
     typeWeights: bodyWeights(climate, LAKE_WATER),
   };
 }
