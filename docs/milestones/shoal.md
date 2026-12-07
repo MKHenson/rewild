@@ -22,7 +22,7 @@ Land and air get the same deeper dive in later docs. Shoal builds the shared par
 
 ## Stages
 
-Shoal is too much for one drop. It ships in four stages. Each stage is playable on its own.
+Shoal is too much for one drop. It ships in five stages. Each stage is playable on its own.
 
 | Stage                | What it gives                                                                                      | Creatures                     |
 | -------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------- |
@@ -30,6 +30,7 @@ Shoal is too much for one drop. It ships in four stages. Each stage is playable 
 | **2. Life and death** | Health, damage and death. Fish die on land. Jellyfish and sharks hurt the player. Sharks hunt     | Shark                         |
 | **3. Spear and catch** | A basic inventory and a spear. Fish can be caught, sharks fought                                  | -                             |
 | **4. Orcas**         | Pods, curiosity, inspect, play, surface actions, fighting back. Richer school shapes               | Orca                          |
+| **5. Watershed**     | Water worked out from the terrain and water pins. Streams and waterfalls. See [Watershed](./watershed.md) | -                    |
 
 Schools in Stage 1 only cruise and get out of the way. Resting, the fear wave and bait balls come in Stage 4.
 
@@ -677,3 +678,7 @@ Each TODO is one GitHub ticket in the Shoal milestone. The order follows the dep
 
   - Scope: steering rate by distance, far schools as one point, perf panel counts and time.
   - Expect: 1,000 members fit the frame budget, and the perf panel shows their cost.
+
+### Stage 5: watershed
+
+The TODOs are in [Watershed](./watershed.md).
