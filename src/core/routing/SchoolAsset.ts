@@ -36,12 +36,20 @@ const _bounds = new Box3();
 const _offset = new Vector3();
 
 let steerMs = 0;
+let steered = 0;
 
 /** Milliseconds every school has spent steering since the last call. */
 export function takeSchoolSteerTime(): number {
   const ms = steerMs;
   steerMs = 0;
   return ms;
+}
+
+/** Members every school has steered since the last call. */
+export function takeSchoolSteered(): number {
+  const count = steered;
+  steered = 0;
+  return count;
 }
 
 /**
@@ -217,6 +225,7 @@ export class SchoolAsset extends Asset3D implements Prey {
     const started = performance.now();
     school.update(dt, this.inView());
     steerMs += performance.now() - started;
+    steered += school.steered;
 
     if (school.asPoint) {
       batch.transform.position.set(

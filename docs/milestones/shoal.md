@@ -535,9 +535,9 @@ Until their own files are made, these reuse the step splash and plunge files at 
 
 - **School fish have no CPU pose.** The shader waves them.
 - **Bone fish** use Sinew's pose LOD.
-- **Steering LOD.** Far schools steer at a lower rate. A far school out of view moves as one point.
+- **Steering LOD.** Each member steers once an interval: every 33 ms within 15 m of the player, rising to every 100 ms at 40 m, and 100 ms for a school out of view. The members due are spread over the frames between, so the cost per frame stays even. A far school out of view moves as one point.
 - **No shadows.** Water creatures cast no shadows.
-- **Stats.** Add school members alive, schools alive and steering time to the perf panel.
+- **Stats.** The perf panel counts schools, school members and members steered a frame, and shows steering time under `cpu · game`.
 
 ---
 
@@ -668,12 +668,12 @@ Each TODO is one GitHub ticket in the Shoal milestone. The order follows the dep
   - Scope: the `surface` habitat, the up and down wave, pods, look-at with small limits, breathing, hunting. Leaps, spy hops and tail slaps in code. Curiosity, Inspect and Play. Shallower water. `retaliate` for orcas and sharks. Orca sounds.
   - Expect: a pod swims near shore and far out, rises to breathe and leaps now and then. One or two of it come to look at a still player, hang there and spy hop, then leave and come back later. A fed pod plays: leaping, chasing each other and slapping their tails. A speared orca may turn on the player with its pod.
 
-- [ ] **17. School shapes**
+- [x] **17. School shapes**
 
   - Scope: resting, variety between members, the fear wave, and the bait ball under sustained pressure.
   - Expect: a resting school loiters as one shoal. A fright runs across the whole school at once. Sardines hunted by tuna or a shark ball up near the surface, then spread out again when the hunt ends.
 
-- [ ] **18. Steering LOD and stats**
+- [x] **18. Steering LOD and stats**
 
   - Scope: steering rate by distance, far schools as one point, perf panel counts and time.
   - Expect: 1,000 members fit the frame budget, and the perf panel shows their cost.

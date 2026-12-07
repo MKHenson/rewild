@@ -145,9 +145,7 @@ export function describeSchool(
     `${school.state}${school.balled ? ', balled' : ''}, ${count}/${capacity} alive, ${school.threatened} feel a threat` +
       (school.asPoint
         ? ', moving as one point'
-        : school.far
-        ? ', far steering'
-        : ''),
+        : `, each steers every ${Math.round(school.interval * 1000)} ms`),
     `home ${homeState}, middle ${Math.hypot(cx - home.x, cz - home.z).toFixed(
       0
     )} m from it, ` + `${(cy - school.homeY).toFixed(1)} m off its level`,

@@ -16,6 +16,7 @@ const GROUP_ORDER = [
   'gpu/post',
   'gpu/ui',
   'cpu',
+  'game',
   'counts',
 ];
 
@@ -27,6 +28,7 @@ const GROUP_LABELS: Record<string, string> = {
   'gpu/post': 'gpu · post',
   'gpu/ui': 'gpu · ui',
   cpu: 'cpu · render()',
+  game: 'cpu · game',
   counts: 'counts',
 };
 
