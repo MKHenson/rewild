@@ -13,7 +13,7 @@ use crate::config::{Band, ClimateConfig, CoastConfig, Layer, Selector};
 use crate::grid::slope_at;
 use crate::paint::{ActiveBiomes, PaintMask};
 use crate::sea::{SeaResolver, SeaWater};
-use crate::water::{WaterEdit, WaterSampler, MAX_WATER_TYPES, OCEAN_WATER, SHORE_CAP};
+use crate::water::{ChunkWater, WaterSampler, MAX_WATER_TYPES, OCEAN_WATER, SHORE_CAP};
 use crate::HeightGenerator;
 use math::{fast_max, smoothstep01, ParkMiller, Simplex};
 
@@ -369,7 +369,7 @@ impl SplatGenerator {
         offset_x: f64,
         offset_y: f64,
         mask: Option<&PaintMask>,
-        water_edit: Option<WaterEdit>,
+        water: ChunkWater,
         shore: Option<&PaintMask>,
         region: Region,
         out: &mut [u8],
@@ -387,7 +387,7 @@ impl SplatGenerator {
         );
 
         let SplatScratch { layer_weights: mut by_layer, mut sea } = self.scratch();
-        let water = sea.as_ref().map(|_| WaterSampler::new(terrain, width, offset_x, offset_y, water_edit));
+        let water = sea.as_ref().map(|_| WaterSampler::new(terrain, width, offset_x, offset_y, water));
         let mut active = ActiveBiomes::new(climate, mask);
         let plane = width * height * 4;
 

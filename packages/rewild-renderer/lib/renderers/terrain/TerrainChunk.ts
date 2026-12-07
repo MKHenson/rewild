@@ -30,6 +30,7 @@ import {
   createWaterEdit,
   isWaterEditValid,
 } from './WaterEdit';
+import type { PouredLake } from './WaterPours';
 import { ChunkWater, WaterMapTextures } from '../water/ChunkWater';
 import type { TerrainUniforms } from '../../materials/uniforms/TerrainUniforms';
 import type { TerrainPass } from '../../materials/TerrainPass';
@@ -157,6 +158,9 @@ export class TerrainChunk implements IComponent {
   // The chunk's authored water, or null when it has none. Read once on first
   // use like the masks, and edited in place by the water tools.
   waterEdit: WaterEdit | null = null;
+  // The poured lakes covering the chunk or its neighbours. Null until the
+  // first build asks for them.
+  pours: PouredLake[] | null = null;
   // Bumped when `waterEdit` changes, so the water map and the instances
   // rebuild from it.
   waterEditVersion = 0;
