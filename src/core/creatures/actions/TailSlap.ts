@@ -22,7 +22,8 @@ export const BEND_UP = 0.9;
 export const BEND_DOWN = -0.4;
 /** Share of its length behind its pivot its flukes lie. */
 const FLUKES_BACK = 0.45;
-/** m/s its flukes meet the water at, which sizes the splash. */
+/** m/s its flukes meet the water at, which sizes the splash. Its flukes
+ *  throw less water than a whole body landing from a leap. */
 export const SLAP_SPEED = 6;
 
 type SlapPhase = 'rise' | 'lift' | 'slap' | 'settle';

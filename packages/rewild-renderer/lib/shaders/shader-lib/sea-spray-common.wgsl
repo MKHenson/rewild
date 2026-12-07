@@ -2,16 +2,13 @@
 // The update pass spawns them; the draw pass animates and shades them. A
 // particle keeps only where and when it rose, so its motion is a function of
 // its age and the waves under it. The pool's first particles belong to the
-// shore: surf from breaking shore waves, and plumes where crests hit rock. Its
-// last particles belong to blows: the spouts whales throw up as they breathe.
+// shore: surf from breaking shore waves. Where a crest hits rock or a shore
+// wave breaks, the update pass records an impact (SprayImpacts) for the game
+// to splash.
 
 // A particle's kind.
 const SPRAY_OPEN: f32 = 0.0;
 const SPRAY_SURF: f32 = 1.0;
-const SPRAY_IMPACT: f32 = 2.0;
-const SPRAY_BLOW: f32 = 3.0;
-// Blows asked for in one frame, at most.
-const MAX_BLOWS: u32 = 8u;
 
 struct SprayParticle {
   // xy: world xz it rose from, at rest. z: seconds it rose at. w: seconds it
@@ -20,8 +17,8 @@ struct SprayParticle {
   // x: 0..1 how hard the crest broke. y: 0..1 its own random value. z: its
   // kind. w: unused.
   shape : vec4f,
-  // xy: metres a second it moves over the ground besides the wind. z: a
-  // blow's world height it rises from. w: a blow's size.
+  // xy: metres a second it moves over the ground besides the wind. zw:
+  // unused.
   motion : vec4f,
 }
 
@@ -48,20 +45,37 @@ struct SprayParams {
   // xyz: the camera's right and up in world space.
   right : vec4f,
   up : vec4f,
-  // Surf from breaking shore waves, and plumes where crests hit rock: x metres
-  // across at full strength, y metres it rises, z seconds it lives, w opacity.
+  // Surf from breaking shore waves: x metres across at full strength, y metres
+  // it rises, z seconds it lives, w opacity.
   surf : vec4f,
-  impact : vec4f,
   // x: the first particle of the open sea's share of the pool. y: windiness
   // below which no surf rises. z: metres of wave height a plume needs. w:
-  // metres of wave height at which surf and plumes are at full strength.
+  // metres of wave height at which surf and impacts are at full strength.
   shore : vec4f,
-  // A blow at size 1: x metres across, y metres it rises, z seconds it lives,
-  // w opacity.
-  blow : vec4f,
-  // x: blows asked for this frame. y: the first particle kept for blows. z:
-  // particles each blow takes, about. w: unused.
-  blowCount : vec4f,
-  // Each blow asked for this frame: xyz where it rises, w its size.
-  blows : array<vec4f, MAX_BLOWS>,
+  // xy: images across and down the mist atlas (particle-atlas.wgsl). zw:
+  // unused.
+  atlas : vec4f,
+  // x: metres from the camera impacts reach. yzw: unused.
+  impacts : vec4f,
+}
+
+// Most impacts the update pass records in a frame.
+const MAX_IMPACTS: u32 = 16u;
+// What an impact is: a crest hitting rock, or a shore wave breaking.
+const IMPACT_ROCK: f32 = 0.0;
+const IMPACT_SURF: f32 = 1.0;
+
+struct SprayImpact {
+  // xyz: world position on the water. w: strength 0..1.
+  at : vec4f,
+  // xy: metres a second its water is carried over the ground. z: its kind.
+  // w: unused.
+  carry : vec4f,
+}
+
+// Where crests hit rock or break this frame. `count` may pass MAX_IMPACTS:
+// only the first MAX_IMPACTS are kept.
+struct SprayImpacts {
+  count : atomic<u32>,
+  list : array<SprayImpact, MAX_IMPACTS>,
 }

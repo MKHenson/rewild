@@ -2,7 +2,14 @@ import { Matrix4 } from 'rewild-common';
 import { Camera } from '../../core/Camera';
 import { Renderer } from '../../Renderer';
 import shader from '../../shaders/particles.wgsl';
-import { PARTICLE_FLOATS, ParticleEffect, ParticlePool } from './ParticlePool';
+import skyConstants from '../../shaders/sky/skyConstants.wgsl';
+import fogShader from '../../shaders/sky/fog.wgsl';
+import {
+  PARTICLE_FLOATS,
+  PARTICLE_WIND_DRIFT,
+  ParticleEffect,
+  ParticlePool,
+} from './ParticlePool';
 
 /** Particles in each texture's pool. */
 export const POOL_PARTICLES = 2048;
@@ -18,7 +25,7 @@ export enum ParticleStage {
 }
 
 // ParticleParams in particles.wgsl.
-const PARAMS_FLOATS = 52;
+const PARAMS_FLOATS = 56;
 // SeaOutput.depth in particles.wgsl.
 const SEA_DEPTH_FORMAT: GPUTextureFormat = 'rgba16float';
 
@@ -28,6 +35,8 @@ const _invViewProj = new Matrix4();
 
 interface GpuPool {
   texture: string;
+  /** The normal map, or `texture` again when the particles have none. */
+  normals: string;
   pool: ParticlePool;
   buffer: GPUBuffer | null;
   group: GPUBindGroup | null;
@@ -36,7 +45,7 @@ interface GpuPool {
 }
 
 /**
- * Bursts of camera-facing particles, a pool for each texture. Throw one with
+ * Bursts of camera-facing particles, a pool for each texture and normal map. Throw one with
  * `burst`; it lives and fades on its own. See particles.wgsl for where each
  * draw lands in the frame.
  */
@@ -57,6 +66,7 @@ export class ParticleSystem {
   private boundDepth: GPUTexture | null = null;
   private boundIrradiance: GPUTexture | null = null;
   private boundUnderWater: GPUBuffer | null = null;
+  private boundAtmosphere: GPUBuffer | null = null;
 
   constructor(private readonly random: () => number = Math.random) {}
 
@@ -67,27 +77,32 @@ export class ParticleSystem {
   }
 
   /** Throws a burst of `effect` from world (x, y, z), `scale` times its
-   *  size, count, spread and speed. */
+   *  size, count, spread and speed. Each particle also sets off at
+   *  (carryX, carryZ) m/s over the ground. */
   burst(
     effect: ParticleEffect,
     x: number,
     y: number,
     z: number,
-    scale = 1
+    scale = 1,
+    carryX = 0,
+    carryZ = 0
   ): void {
-    let entry = this.pools.get(effect.texture);
+    const key = `${effect.texture}|${effect.normals ?? ''}`;
+    let entry = this.pools.get(key);
     if (!entry) {
       entry = {
         texture: effect.texture,
+        normals: effect.normals ?? effect.texture,
         pool: new ParticlePool(POOL_PARTICLES, this.random),
         buffer: null,
         group: null,
         seaGroup: null,
       };
-      this.pools.set(effect.texture, entry);
+      this.pools.set(key, entry);
       this.list.push(entry);
     }
-    entry.pool.burst(effect, x, y, z, scale, this.time);
+    entry.pool.burst(effect, x, y, z, scale, this.time, carryX, carryZ);
   }
 
   /** Advances the clock, once a frame before any render. */
@@ -105,7 +120,10 @@ export class ParticleSystem {
     stage: ParticleStage
   ): void {
     const irradiance = renderer.iblIrradianceMap;
-    if (!irradiance || !this.alive()) return;
+    const atmosphere = renderer.sky?.skyRenderer?.finalPass?.uniformBuffer;
+    const atmosphereLuts = renderer.sky?.skyRenderer?.atmosphereLuts;
+    if (!irradiance || !atmosphere || !atmosphereLuts?.transmittance) return;
+    if (!this.alive()) return;
     const { device } = renderer;
     const underWater = renderer.terrainRenderer.underWater.buffer(device);
     if (!this.pipeline) this.pipeline = this.createPipeline(renderer, false);
@@ -120,16 +138,18 @@ export class ParticleSystem {
     const rebind =
       this.boundDepth !== renderer.depthTexture ||
       this.boundIrradiance !== irradiance ||
-      this.boundUnderWater !== underWater;
+      this.boundUnderWater !== underWater ||
+      this.boundAtmosphere !== atmosphere;
     this.boundDepth = renderer.depthTexture;
     this.boundIrradiance = irradiance;
     this.boundUnderWater = underWater;
+    this.boundAtmosphere = atmosphere;
 
     this.writeParams(renderer, camera, stage);
 
     for (let i = 0; i < this.list.length; i++) {
       const entry = this.list[i];
-      const { texture } = entry;
+      const { texture, normals } = entry;
       let buffer = entry.buffer;
       if (!buffer) {
         buffer = entry.buffer = device.createBuffer({
@@ -141,8 +161,20 @@ export class ParticleSystem {
       }
       this.upload(device, entry.pool, buffer);
       if (!entry.group || !entry.seaGroup || rebind) {
-        entry.group = this.createGroup(renderer, texture, buffer, false);
-        entry.seaGroup = this.createGroup(renderer, texture, buffer, true);
+        entry.group = this.createGroup(
+          renderer,
+          texture,
+          normals,
+          buffer,
+          false
+        );
+        entry.seaGroup = this.createGroup(
+          renderer,
+          texture,
+          normals,
+          buffer,
+          true
+        );
       }
     }
 
@@ -261,6 +293,14 @@ export class ParticleSystem {
     d[49] = sunAt.y / sunDistance;
     d[50] = sunAt.z / sunDistance;
     d[51] = stage;
+    // The sky's wind is its direction in xz and its windiness.
+    const wind = renderer.sky.skyRenderer.wind.vec;
+    const length = Math.hypot(wind[0], wind[1]) || 1;
+    const drift = PARTICLE_WIND_DRIFT * wind[2];
+    d[52] = (wind[0] / length) * drift;
+    d[53] = (wind[1] / length) * drift;
+    d[54] = 0;
+    d[55] = 0;
     renderer.device.queue.writeBuffer(this.params!, 0, d);
   }
 
@@ -269,7 +309,7 @@ export class ParticleSystem {
     const { device } = renderer;
     const module = device.createShaderModule({
       label: 'particles',
-      code: shader,
+      code: skyConstants + fogShader + shader,
     });
     const color: GPUColorTargetState = {
       format: renderer.sceneColorFormat,
@@ -303,6 +343,7 @@ export class ParticleSystem {
   private createGroup(
     renderer: Renderer,
     texture: string,
+    normals: string,
     particles: GPUBuffer,
     sea: boolean
   ): GPUBindGroup {
@@ -325,6 +366,12 @@ export class ParticleSystem {
         resource: this.boundIrradiance!.createView({ dimension: 'cube' }),
       },
       { binding: 7, resource: renderer.samplerManager.get('linear-clamped') },
+      { binding: 8, resource: { buffer: this.boundAtmosphere! } },
+      ...renderer.sky.skyRenderer.atmosphereLuts.entries(renderer, 9),
+      {
+        binding: 12,
+        resource: renderer.textureManager.get(normals).gpuTexture.createView(),
+      },
     ];
     return renderer.device.createBindGroup({
       label: `particles ${texture}${sea ? ' under the sea' : ''}`,

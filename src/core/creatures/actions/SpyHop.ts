@@ -42,8 +42,8 @@ type SpyHopPhase = 'rise' | 'tip' | 'stand' | 'sink';
 /**
  * A spy hop: it comes up under the surface, slows, tips nose up until its
  * head stands out of the water, pumps its tail to hold itself up, bobbing with
- * each beat, as it turns slowly to look round,
- * or to face (lookX, lookZ) when set, then sinks back level. It gives up if it
+ * each beat, as it turns slowly to look round, or to turn the nearer of its
+ * sides to (lookX, lookZ) when set, then sinks back level. It gives up if it
  * takes fright.
  */
 export class SpyHop implements BodyAction {
@@ -159,7 +159,9 @@ export class SpyHop implements BodyAction {
     return surface + length * (HEAD_OUT - 0.5 * Math.sin(this.settings.pitch));
   }
 
-  /** Turns toward (lookX, lookZ), or on round when it is not set. */
+  /** Turns its nearer side to (lookX, lookZ), or on round when it is not
+   *  set. Standing nose up, its heading is the way its belly faces, and its
+   *  eyes are on its sides. */
   private look(dt: number, system: MovementSystem): void {
     const step = LOOK_TURN * dt;
     if (Number.isNaN(this.lookX)) {
@@ -169,8 +171,9 @@ export class SpyHop implements BodyAction {
     const bearing = wrapAngle(
       Math.atan2(this.lookX - system.x, this.lookZ - system.z) - system.heading
     );
+    const turn = sideOnTurn(bearing);
     system.heading = wrapAngle(
-      system.heading + Math.max(-step, Math.min(step, bearing))
+      system.heading + Math.max(-step, Math.min(step, turn))
     );
   }
 
@@ -201,6 +204,13 @@ export class SpyHop implements BodyAction {
       this.timer = min + system.random() * (max - min);
     }
   }
+}
+
+/** Radians to turn to bring a point at `bearing` from its heading square to
+ *  its nearer side. */
+export function sideOnTurn(bearing: number): number {
+  const half = Math.PI / 2;
+  return bearing >= 0 ? bearing - half : bearing + half;
 }
 
 function mix(a: number, b: number, t: number): number {

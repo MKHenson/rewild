@@ -19,6 +19,7 @@ import {
   loadActivity,
 } from 'rewild-renderer';
 import { TerrainEvent } from 'rewild-renderer/lib/renderers/terrain/TerrainRenderer';
+import { splashSeaImpact } from '../../../../core/effects/ParticleEffects';
 import { OrbitController } from 'rewild-renderer/lib/input/OrbitController';
 import { InteractionLayer } from 'src/core/InteractionLayer';
 import { Gizmo } from 'rewild-renderer/lib/helpers/Gizmo';
@@ -218,6 +219,10 @@ export class EditorViewport extends Component<Props> {
     // camera above ground only runs during interaction, so re-run it once the
     // chunk beneath the camera becomes available to lift the camera clear.
     const onTerrainEvent: Subscriber<TerrainEvent> = (event) => {
+      if (event.type === 'sea-impact') {
+        splashSeaImpact(this.renderer, event.impact);
+        return;
+      }
       // First chunk on screen is the earliest point the scene is worth showing.
       // High up no chunk loads: the horizon ring is the whole scene.
       if (event.type === 'chunk-loaded' || event.type === 'far-only')

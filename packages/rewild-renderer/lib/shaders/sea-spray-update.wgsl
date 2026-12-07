@@ -1,9 +1,9 @@
-// Sea spray update (SeaSpray). One thread per particle. A live particle is
-// left alone. A free or finished one tries a few random spots around the
-// camera. The open sea's share of the pool rises from the first spot that is
-// open sea under a breaking crest. The shore's share rises as a plume where a
-// crest hits rock, or as surf where a shore wave breaks, as its crest passes.
-// The blows' share rises from the blows asked for this frame.
+// Sea spray update (SeaSpray). `update` runs one thread per particle. A live
+// particle is left alone. A free or finished one tries a few random spots
+// around the camera. The open sea's share of the pool rises from the first
+// spot that is open sea under a breaking crest. The shore's share rises as
+// surf where a shore wave breaks, as its crest passes. `findImpacts` tries
+// random spots and records where a crest hits rock or a shore wave breaks.
 
 #include "./shader-lib/sea-spray-common.wgsl"
 #include "./shader-lib/water-waves.wgsl"
@@ -30,6 +30,9 @@ const SURF_BREAKING: f32 = 0.3;
 // Share of a shore wave's speed that surf is carried shoreward at, so it keeps
 // up with the crest that threw it.
 const SURF_CARRY: f32 = 0.9;
+// Random spots findImpacts tries each frame, one a thread. SeaSpray.ts
+// dispatches IMPACT_TRIES / 64 workgroups.
+const IMPACT_TRIES: u32 = 256u;
 
 @group(0) @binding(0) var<uniform> params : SprayParams;
 @group(0) @binding(1) var<storage, read_write> particles : array<SprayParticle>;
@@ -42,6 +45,7 @@ const SURF_CARRY: f32 = 0.9;
 // The shore field (ShoreField) and a clamped sampler for it.
 @group(0) @binding(6) var shoreMap : texture_2d<f32>;
 @group(0) @binding(7) var shoreSampler : sampler;
+@group(0) @binding(8) var<storage, read_write> impacts : SprayImpacts;
 
 fn pcg(v : u32) -> u32 {
   let state = v * 747796405u + 2891336453u;
@@ -129,36 +133,15 @@ fn crestPassing(state : ShoreState, seconds : f32) -> f32 {
   return crest * mix(0.4, 1.0, envelope / (trains.x + trains.y));
 }
 
-// Seconds over which a blow's particles leave the blowhole.
-const BLOW_SPREAD: f32 = 0.35;
-
-// A blow particle from one of this frame's blows, or none (rise.w 0).
-fn spawnBlow(index : u32, now : f32) -> SprayParticle {
-  var next = SprayParticle(vec4f(0.0), vec4f(0.0), vec4f(0.0));
-  let count = u32(params.blowCount.x);
-  if (count == 0u) {
-    return next;
-  }
-  let slots = max(f32(arrayLength(&particles)) - params.blowCount.y, 1.0);
-  let seed = pcg(index * 7919u + pcg(u32(params.mask.w) * 31u + 17u));
-  let chance = params.blowCount.z * f32(count) / slots;
-  if (unit(seed) >= chance) {
-    return next;
-  }
-  let blow = params.blows[min(pcg(seed + 1u) % count, MAX_BLOWS - 1u)];
-  let random = unit(pcg(seed + 2u));
-  let start = now + unit(pcg(seed + 3u)) * BLOW_SPREAD;
-  next.rise = vec4f(blow.xz, start, params.blow.z * mix(0.7, 1.3, random));
-  next.shape = vec4f(1.0, random, SPRAY_BLOW, 0.0);
-  next.motion = vec4f(0.0, 0.0, blow.y, blow.w);
-  return next;
-}
-
-// A shore particle rising at `world` on try `seed`, or none (rise.w 0).
+// Surf rising at `world` on try `seed`, or none (rise.w 0).
 fn spawnShore(world : vec2f, seed : u32, now : f32) -> SprayParticle {
   var next = SprayParticle(vec4f(0.0), vec4f(0.0), vec4f(0.0));
   let depth = seaDepth(world);
   if (depth <= 0.0) {
+    return next;
+  }
+  // Crests hit rock here, which findImpacts splashes. No surf rises.
+  if (depth >= IMPACT_DEPTH && besideLand(world)) {
     return next;
   }
   let rest = world - waves.origin.xy;
@@ -167,25 +150,6 @@ fn spawnShore(world : vec2f, seed : u32, now : f32) -> SprayParticle {
   let random = unit(pcg(seed + 2u));
   let roll = unit(pcg(seed + 5u));
   let full = max(params.shore.w, 1e-3);
-
-  if (depth >= IMPACT_DEPTH && besideLand(world)) {
-    // A crest hitting rock: a shore wave's as it arrives, or else a tall
-    // open-sea crest.
-    let sea = openSea(world);
-    var height = sea.y;
-    var hit = select(0.0, 1.0, sea.x > IMPACT_CREST * sea.y);
-    if (state.fade > 0.0) {
-      height = max(height, state.height);
-      hit = max(hit, crestPassing(state, shore.x));
-    }
-    let strength = saturate((height - params.shore.z) / max(full - params.shore.z, 1e-3));
-    if (strength <= 0.0 || roll >= strength * hit) {
-      return next;
-    }
-    next.rise = vec4f(world, now, params.impact.z * mix(0.7, 1.3, random));
-    next.shape = vec4f(strength, random, SPRAY_IMPACT, 0.0);
-    return next;
-  }
 
   if (state.fade <= 0.0 || state.breaking < SURF_BREAKING) {
     return next;
@@ -211,11 +175,6 @@ fn update(@builtin(global_invocation_id) id : vec3u) {
   let now = params.camera.w;
   let particle = particles[index];
   if (particle.rise.w > 0.0 && now - particle.rise.z < particle.rise.w) {
-    return;
-  }
-
-  if (f32(index) >= params.blowCount.y) {
-    particles[index] = spawnBlow(index, now);
     return;
   }
 
@@ -263,4 +222,94 @@ fn update(@builtin(global_invocation_id) id : vec3u) {
     break;
   }
   particles[index] = next;
+}
+
+// How hard a crest hits rock at `world` this frame, 0..1, on try `seed`: 0
+// where no crest hits. A shore wave hits as it arrives, or else a tall
+// open-sea crest. `lift` gets the metres the sea stands above rest there.
+fn impactAt(world : vec2f, seed : u32, lift : ptr<function, f32>) -> f32 {
+  let depth = seaDepth(world);
+  if (depth < IMPACT_DEPTH || !besideLand(world)) {
+    return 0.0;
+  }
+  let rest = world - waves.origin.xy;
+  let shore = textureSampleLevel(shoreMap, shoreSampler, shoreFieldUV(rest), 0.0);
+  let state = shoreState(shore, rest, depth);
+  let sea = openSea(world);
+  *lift = sea.x;
+  var height = sea.y;
+  var hit = select(0.0, 1.0, sea.x > IMPACT_CREST * sea.y);
+  if (state.fade > 0.0) {
+    height = max(height, state.height);
+    hit = max(hit, crestPassing(state, shore.x));
+  }
+  let full = max(params.shore.w, 1e-3);
+  let strength = saturate((height - params.shore.z) / max(full - params.shore.z, 1e-3));
+  if (strength <= 0.0 || unit(pcg(seed + 5u)) >= strength * hit) {
+    return 0.0;
+  }
+  return strength;
+}
+
+// How hard a shore wave breaks at `world` this frame, 0..1, on try `seed`:
+// 0 where none does. Every breaking crest splashes, however small: its
+// strength sizes the splash, not how often it comes. `lift` gets the metres its crest stands above rest, and
+// `carry` the m/s it carries its water toward the coast.
+fn surfAt(
+  world : vec2f,
+  seed : u32,
+  lift : ptr<function, f32>,
+  carry : ptr<function, vec2f>
+) -> f32 {
+  let depth = seaDepth(world);
+  if (depth <= 0.0 || (depth >= IMPACT_DEPTH && besideLand(world))) {
+    return 0.0;
+  }
+  let rest = world - waves.origin.xy;
+  let shore = textureSampleLevel(shoreMap, shoreSampler, shoreFieldUV(rest), 0.0);
+  let state = shoreState(shore, rest, depth);
+  if (state.fade <= 0.0 || state.breaking < SURF_BREAKING) {
+    return 0.0;
+  }
+  let full = max(params.shore.w, 1e-3);
+  let strength = saturate(state.height / full) * state.breaking;
+  if (unit(pcg(seed + 6u)) >= crestPassing(state, shore.x)) {
+    return 0.0;
+  }
+  // The crest stands about half its height above rest.
+  *lift = openSea(world).x + 0.5 * state.height;
+  *carry = state.toCoast * (SURF_CARRY / max(state.slowness, 1e-3));
+  return max(strength, 1e-3);
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn findImpacts(@builtin(global_invocation_id) id : vec3u) {
+  if (id.x >= IMPACT_TRIES) {
+    return;
+  }
+  let frame = u32(params.mask.w);
+  let seed = pcg(id.x * 104729u + pcg(frame + 7u));
+  let offset = vec2f(unit(pcg(seed)), unit(pcg(seed + 1u))) * 2.0 - 1.0;
+  if (dot(offset, offset) > 1.0) {
+    return;
+  }
+  let world = params.camera.xz + offset * params.impacts.x;
+  var lift = 0.0;
+  var carry = vec2f(0.0);
+  var kind = IMPACT_ROCK;
+  var strength = impactAt(world, seed, &lift);
+  if (strength <= 0.0) {
+    kind = IMPACT_SURF;
+    strength = surfAt(world, seed, &lift, &carry);
+  }
+  if (strength <= 0.0) {
+    return;
+  }
+  let slot = atomicAdd(&impacts.count, 1u);
+  if (slot < MAX_IMPACTS) {
+    impacts.list[slot] = SprayImpact(
+      vec4f(world.x, params.wind.w + lift, world.y, strength),
+      vec4f(carry, kind, 0.0)
+    );
+  }
 }

@@ -51,7 +51,7 @@ import {
   waterReflectionSteps,
 } from '../water/WaterQuality';
 import { OceanFFT } from '../water/OceanFFT';
-import { SeaSpray } from '../water/SeaSpray';
+import { SeaSpray, SprayImpact } from '../water/SeaSpray';
 import { WaterProbe } from '../water/WaterProbe';
 import { UnderWater, clipNear } from '../water/UnderWater';
 import { UnderWaterFog } from '../water/UnderWaterFog';
@@ -86,7 +86,10 @@ export type TerrainEvent =
   | { type: 'chunk-disposed'; chunk: TerrainChunk }
   /** The camera is high enough that the horizon ring draws all the ground and
    *  no chunk will load. Raised once per chunk set while it holds. */
-  | { type: 'far-only' };
+  | { type: 'far-only' }
+  /** A crest hit rock or a shore wave broke. Raised a few frames after it
+   *  does (SeaSpray). */
+  | { type: 'sea-impact'; impact: SprayImpact };
 
 const viewerMoveThresholdForChunkUpdate = 25;
 const sqrViewerMoveThresholdForChunkUpdate =
@@ -260,6 +263,8 @@ export class TerrainRenderer implements WaterQuerySource {
   /** The FFT ocean every chunk's water samples; made on the first update. */
   ocean: OceanFFT | null = null;
   seaSpray: SeaSpray | null = null;
+  private onSeaImpactDelegate = (impact: SprayImpact) =>
+    this.dispatcher.dispatch({ type: 'sea-impact', impact });
   /** The water at a point for gameplay, with the drawn waves' height. */
   readonly waterQuery = new WaterQuery(this);
   private waterProbe: WaterProbe | null = null;
@@ -658,7 +663,8 @@ export class TerrainRenderer implements WaterQuerySource {
     // every update.
     const previous = this.previouslyVisibleChunks;
     previous.length = 0;
-    for (const chunk of this.terrainChunksVisibleLastUpdate) previous.push(chunk);
+    for (const chunk of this.terrainChunksVisibleLastUpdate)
+      previous.push(chunk);
     this.terrainChunksVisibleLastUpdate.length = 0;
     const pass = ++this.visibilityPass;
 
@@ -1459,6 +1465,7 @@ export class TerrainRenderer implements WaterQuerySource {
         this.shoreField.texture,
         renderer.samplerManager.get('linear-clamped')
       );
+    this.seaSpray.onImpact = this.onSeaImpactDelegate;
     const sun = renderer.sky.skyRenderer.keyLight;
     const radiance = sun.intensity;
     this.sunRadiance[0] = sun.color.r * radiance;

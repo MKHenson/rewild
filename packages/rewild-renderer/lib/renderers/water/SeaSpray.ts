@@ -5,18 +5,32 @@ import updateShader from '../../shaders/sea-spray-update.wgsl';
 import drawShader from '../../shaders/sea-spray.wgsl';
 import skyConstants from '../../shaders/sky/skyConstants.wgsl';
 import fogShader from '../../shaders/sky/fog.wgsl';
+import { MIST_GRID, MIST_TEXTURE } from '../particles/ParticlePool';
 import { OceanFFT } from './OceanFFT';
 
 // Sea spray: a pool of particles that rise from breaking crests near the
 // camera (after GodotOceanWaves). A compute pass spawns them where the ocean's
-// foam is thick over open sea, and from the shore: surf where shore waves
-// break and plumes where crests hit rock, as the crests arrive. A draw after
-// the atmosphere composite animates them on the waves and fogs them as the
-// scene is fogged.
+// foam is thick over open sea, and surf where shore waves break, as the
+// crests arrive. A draw after the atmosphere composite animates them on the
+// waves and fogs them as the scene is fogged. Another pass finds where crests
+// hit rock or shore waves break, and hands each impact back to the CPU
+// (onImpact) to splash.
 
 /** Particles in the pool. */
 export const SPRAY_PARTICLES = 4096;
 const PARTICLE_BYTES = 48;
+
+// SprayImpacts in sea-spray-common.wgsl: a count, then MAX_IMPACTS
+// SprayImpacts of two vec4fs each.
+const MAX_IMPACTS = 16;
+const IMPACT_FLOATS = 8;
+const IMPACTS_BYTES = 16 + MAX_IMPACTS * IMPACT_FLOATS * 4;
+// IMPACT_TRIES in sea-spray-update.wgsl, 64 a workgroup.
+const IMPACT_TRIES = 256;
+// Buffers the impacts are read back through. A read lands a few frames late.
+const IMPACT_READS = 3;
+// Most impacts that can be saved up to fire at once.
+const IMPACT_BURST = 2;
 
 // The depth mask: metres of sea on a grid around the camera, from the
 // terrain's heights, so spray rises only over open water and plumes only
@@ -26,15 +40,8 @@ const PARTICLE_BYTES = 48;
 const MASK_TEXELS = 64;
 const MASK_REFRESH = 1;
 
-/** Blows asked for in one frame, at most: MAX_BLOWS in sea-spray-common.wgsl. */
-export const MAX_BLOWS = 8;
-/** Particles at the end of the pool kept for blows. */
-export const BLOW_PARTICLES = 512;
-/** Particles each blow takes, about. */
-const BLOW_PUFFS = 60;
-
 // SprayParams in sea-spray-common.wgsl.
-const PARAMS_FLOATS = 84 + MAX_BLOWS * 4;
+const PARAMS_FLOATS = 80;
 
 /** How a puff looks; blended by the windiness between two ends. */
 export interface SprayShape {
@@ -64,38 +71,66 @@ export interface SpraySettings {
   drift: number;
   /** Surf thrown where a shore wave breaks, at full strength. */
   surf: SprayShape;
-  /** A plume where a crest hits rock, at full strength. */
-  impact: SprayShape;
-  /** 0..1: share of the pool kept for surf and plumes. */
+  /** 0..1: share of the pool kept for surf. */
   shoreShare: number;
   /** Windiness 0..1 below which no surf rises. */
   surfMinWindiness: number;
-  /** A whale's blow at size 1. */
-  blow: SprayShape;
-  /** Metres of wave height a plume needs. */
+  /** Metres of wave height a crest needs to splash on rock. */
   impactMinHeight: number;
-  /** Metres of wave height at which surf and plumes are at full strength. */
+  /** Metres of wave height at which surf and impacts are at full strength. */
   shoreFullHeight: number;
+  /** Metres from the camera crests are seen to hit rock or break. At most
+   *  `reach`. */
+  impactReach: number;
+  /** Most crests hitting rock handed to onImpact a second. */
+  rocksPerSecond: number;
+  /** Most breaking shore waves handed to onImpact a second. */
+  surfsPerSecond: number;
 }
+
+/** What an impact is: a crest hitting rock, or a shore wave breaking. In the
+ *  order of IMPACT_ROCK and IMPACT_SURF in sea-spray-common.wgsl. */
+export const IMPACT_KINDS = ['rock', 'surf'] as const;
+export type SprayImpactKind = typeof IMPACT_KINDS[number];
+
+/** Where a crest hit rock or a shore wave broke. */
+export interface SprayImpact {
+  kind: SprayImpactKind;
+  /** World position on the water. */
+  x: number;
+  y: number;
+  z: number;
+  /** 0..1, from the wave's height and, for surf, how hard it breaks. */
+  strength: number;
+  /** Metres a second its water is carried over the ground. */
+  carryX: number;
+  carryZ: number;
+}
+
+export type SprayImpactListener = (impact: SprayImpact) => void;
 
 /** Windiness at which the spray has its moderate shape. It blends to the
  *  storm shape at 1. */
 export const MODERATE_WINDINESS = 0.7;
 
+// Opacities are for the mist atlas, about 2.5 times thinner than the single
+// spray image it replaced. Puffs are big and rise little, so they lie on the
+// sea as a haze, with their lower half behind the water.
 export const DEFAULT_SPRAY: SpraySettings = {
-  moderate: { size: 2, rise: 1.3, lifetime: 1.6, opacity: 0.05 },
-  storm: { size: 12, rise: 1.8, lifetime: 2.6, opacity: 0.05 },
+  moderate: { size: 6, rise: 0.4, lifetime: 2, opacity: 0.12 },
+  storm: { size: 30, rise: 0.6, lifetime: 3.2, opacity: 0.12 },
   spawnFoam: 0.75,
   reach: 150,
   minWindiness: 0.45,
   drift: 2,
-  surf: { size: 12, rise: 1.8, lifetime: 2.2, opacity: 0.05 },
-  impact: { size: 7, rise: 6, lifetime: 3, opacity: 0.15 },
-  blow: { size: 10.5, rise: 7, lifetime: 6, opacity: 0.2 },
+  surf: { size: 20, rise: 1, lifetime: 2.6, opacity: 0.12 },
   shoreShare: 0.25,
   surfMinWindiness: 0.7,
   impactMinHeight: 1,
   shoreFullHeight: 5,
+  impactReach: 100,
+  rocksPerSecond: 2,
+  surfsPerSecond: 25,
 };
 
 /** The shape of the spray at `windiness` 0..1. */
@@ -116,6 +151,17 @@ export function sprayShapeAt(
   };
 }
 
+// Written over SprayImpacts.count to clear it each frame.
+const ZERO_COUNT = new Uint32Array(1);
+
+/** Whether `budgets`, by kind, hold a whole impact of `kind`. If so, it
+ *  spends it. */
+export function spendImpact(budgets: number[], kind: number): boolean {
+  if (!(budgets[kind] >= 1)) return false;
+  budgets[kind] -= 1;
+  return true;
+}
+
 /** The depth mask's value where the ground is not loaded. */
 export const UNKNOWN_GROUND = -1;
 
@@ -131,12 +177,9 @@ export class SeaSpray {
     moderate: { ...DEFAULT_SPRAY.moderate },
     storm: { ...DEFAULT_SPRAY.storm },
     surf: { ...DEFAULT_SPRAY.surf },
-    impact: { ...DEFAULT_SPRAY.impact },
-    blow: { ...DEFAULT_SPRAY.blow },
   };
-
-  private blowCount = 0;
-  private blowData = new Float32Array(MAX_BLOWS * 4);
+  /** Hears where crests hit rock, a few frames after they do. */
+  onImpact: SprayImpactListener | null = null;
 
   private particles: GPUBuffer;
   private params: GPUBuffer;
@@ -151,6 +194,14 @@ export class SeaSpray {
 
   private updatePipeline: GPUComputePipeline;
   private updateGroup: GPUBindGroup;
+  private impactPipeline: GPUComputePipeline;
+  private impactGroup: GPUBindGroup;
+  private impacts: GPUBuffer;
+  private impactReads: GPUBuffer[] = [];
+  private impactBusy: boolean[] = [];
+  // Impacts each kind may still hand on, saved up over time.
+  private impactBudgets = IMPACT_KINDS.map(() => 0);
+  private disposed = false;
   private drawPipeline: GPURenderPipeline | null = null;
   private drawGroup: GPUBindGroup | null = null;
   // What the draw group was built against; a resize or a new sky replaces them.
@@ -186,16 +237,38 @@ export class SeaSpray {
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     });
 
+    this.impacts = device.createBuffer({
+      label: 'sea spray impacts',
+      size: IMPACTS_BYTES,
+      usage:
+        GPUBufferUsage.STORAGE |
+        GPUBufferUsage.COPY_SRC |
+        GPUBufferUsage.COPY_DST,
+    });
+    for (let i = 0; i < IMPACT_READS; i++) {
+      this.impactReads.push(
+        device.createBuffer({
+          label: 'sea spray impacts read',
+          size: IMPACTS_BYTES,
+          usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+        })
+      );
+      this.impactBusy.push(false);
+    }
+
+    const updateModule = device.createShaderModule({
+      label: 'sea spray update',
+      code: updateShader,
+    });
     this.updatePipeline = device.createComputePipeline({
       label: 'sea spray update',
       layout: 'auto',
-      compute: {
-        module: device.createShaderModule({
-          label: 'sea spray update',
-          code: updateShader,
-        }),
-        entryPoint: 'update',
-      },
+      compute: { module: updateModule, entryPoint: 'update' },
+    });
+    this.impactPipeline = device.createComputePipeline({
+      label: 'sea spray impacts',
+      layout: 'auto',
+      compute: { module: updateModule, entryPoint: 'findImpacts' },
     });
     this.updateGroup = device.createBindGroup({
       label: 'sea spray update',
@@ -216,14 +289,25 @@ export class SeaSpray {
         { binding: 7, resource: shoreSampler },
       ],
     });
-  }
-
-  /** Throws up a whale's blow from world (x, y, z) next update, `size` times
-   *  the blow shape. Past MAX_BLOWS in one frame it is dropped. */
-  blow(x: number, y: number, z: number, size: number): void {
-    if (this.blowCount >= MAX_BLOWS) return;
-    this.blowData.set([x, y, z, size], this.blowCount * 4);
-    this.blowCount++;
+    this.impactGroup = device.createBindGroup({
+      label: 'sea spray impacts',
+      layout: this.impactPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.params } },
+        { binding: 2, resource: { buffer: this.waves } },
+        {
+          binding: 3,
+          resource: this.ocean.displacement.createView({
+            dimension: '2d-array',
+          }),
+        },
+        { binding: 4, resource: this.ocean.sampler },
+        { binding: 5, resource: this.mask.createView() },
+        { binding: 6, resource: shoreField.createView() },
+        { binding: 7, resource: shoreSampler },
+        { binding: 8, resource: { buffer: this.impacts } },
+      ],
+    });
   }
 
   /**
@@ -274,9 +358,8 @@ export class SeaSpray {
     );
     d.set([sun[0], sun[1], sun[2], 1], 20);
     this.packCamera(camera);
-    const { surf, impact, blow } = settings;
+    const { surf } = settings;
     d.set([surf.size, surf.rise, surf.lifetime, surf.opacity], 64);
-    d.set([impact.size, impact.rise, impact.lifetime, impact.opacity], 68);
     d.set(
       [
         Math.round(SPRAY_PARTICLES * settings.shoreShare),
@@ -284,24 +367,76 @@ export class SeaSpray {
         settings.impactMinHeight,
         settings.shoreFullHeight,
       ],
-      72
+      68
     );
-    d.set([blow.size, blow.rise, blow.lifetime, blow.opacity], 76);
-    d.set(
-      [this.blowCount, SPRAY_PARTICLES - BLOW_PARTICLES, BLOW_PUFFS, 0],
-      80
-    );
-    d.set(this.blowData, 84);
-    this.blowCount = 0;
+    d.set([MIST_GRID[0], MIST_GRID[1], 0, 0], 72);
+    d.set([Math.min(settings.impactReach, settings.reach), 0, 0, 0], 76);
     device.queue.writeBuffer(this.params, 0, d);
+    const rates = [settings.rocksPerSecond, settings.surfsPerSecond];
+    const budgets = this.impactBudgets;
+    for (let kind = 0; kind < budgets.length; kind++)
+      budgets[kind] = Math.min(
+        IMPACT_BURST,
+        budgets[kind] + deltaSeconds * rates[kind]
+      );
+    const watching = this.onImpact !== null;
+    if (watching) device.queue.writeBuffer(this.impacts, 0, ZERO_COUNT);
 
     const encoder = device.createCommandEncoder({ label: 'sea spray update' });
     const pass = encoder.beginComputePass({ label: 'sea spray update' });
     pass.setPipeline(this.updatePipeline);
     pass.setBindGroup(0, this.updateGroup);
     pass.dispatchWorkgroups(Math.ceil(SPRAY_PARTICLES / 64));
+    if (watching) {
+      pass.setPipeline(this.impactPipeline);
+      pass.setBindGroup(0, this.impactGroup);
+      pass.dispatchWorkgroups(IMPACT_TRIES / 64);
+    }
     pass.end();
+    const slot = watching ? this.impactBusy.indexOf(false) : -1;
+    if (slot >= 0)
+      encoder.copyBufferToBuffer(
+        this.impacts,
+        0,
+        this.impactReads[slot],
+        0,
+        IMPACTS_BYTES
+      );
     device.queue.submit([encoder.finish()]);
+    if (slot < 0) return;
+    this.impactBusy[slot] = true;
+    void this.readImpacts(slot);
+  }
+
+  // Hands the impacts in read buffer `slot` to onImpact, as the budget allows.
+  private async readImpacts(slot: number): Promise<void> {
+    const buffer = this.impactReads[slot];
+    try {
+      await buffer.mapAsync(GPUMapMode.READ);
+      const data = buffer.getMappedRange();
+      const count = Math.min(MAX_IMPACTS, new Uint32Array(data, 0, 1)[0]);
+      const list = new Float32Array(data, 16, count * IMPACT_FLOATS);
+      const heard = this.disposed ? null : this.onImpact;
+      for (let i = 0; i < count && heard; i++) {
+        const o = i * IMPACT_FLOATS;
+        const kind = Math.round(list[o + 6]);
+        if (!IMPACT_KINDS[kind] || !spendImpact(this.impactBudgets, kind))
+          continue;
+        heard({
+          kind: IMPACT_KINDS[kind],
+          x: list[o],
+          y: list[o + 1],
+          z: list[o + 2],
+          strength: list[o + 3],
+          carryX: list[o + 4],
+          carryZ: list[o + 5],
+        });
+      }
+      buffer.unmap();
+    } catch {
+      // Destroyed or the device was lost: nothing to hand back.
+    }
+    this.impactBusy[slot] = false;
   }
 
   /** Draws the spray over the composited HDR scene in `target`. */
@@ -335,6 +470,9 @@ export class SeaSpray {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.impacts.destroy();
+    for (const read of this.impactReads) read.destroy();
     this.particles.destroy();
     this.params.destroy();
     this.mask.destroy();
@@ -437,7 +575,7 @@ export class SeaSpray {
         {
           binding: 5,
           resource: renderer.textureManager
-            .get('water-spray')
+            .get(MIST_TEXTURE)
             .gpuTexture.createView(),
         },
         { binding: 6, resource: renderer.samplerManager.get('linear-clamped') },

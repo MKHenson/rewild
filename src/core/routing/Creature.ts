@@ -33,7 +33,11 @@ import { Roam } from '../creatures/modes/Roam';
 import { Wander } from '../creatures/modes/Wander';
 import { SwimDriver } from '../creatures/SwimDriver';
 import { Vitals } from '../creatures/Vitals';
-import { PARTICLE_EFFECTS } from '../effects/ParticleEffects';
+import {
+  BLOW_EFFECT,
+  PARTICLE_EFFECTS,
+  throwSplash,
+} from '../effects/ParticleEffects';
 import { SkinnedAsset } from './SkinnedAsset';
 import { StateMachineData } from './Types';
 
@@ -350,7 +354,7 @@ export class Creature extends SkinnedAsset implements Damageable {
     if (!breathing || !game) return;
     const { x, y, z } = breathing.blowAt;
     const size = breathing.settings.spout * this.transform.scale.x;
-    game.renderer.terrainRenderer.seaSpray?.blow(x, y, z, size);
+    game.renderer.particles.burst(BLOW_EFFECT, x, y, z, size);
     movement?.sounds?.blow(x, y, z, size);
   }
 
@@ -371,7 +375,7 @@ export class Creature extends SkinnedAsset implements Damageable {
     const size =
       (length / SPLASH_LENGTH) *
       Math.min(1.5, Math.max(0.3, speed / SPLASH_SPEED));
-    game.renderer.particles.burst(PARTICLE_EFFECTS.splash, x, y, z, size);
+    throwSplash(game.renderer, x, y, z, size);
     movement.sounds?.hitWater(x, y, z, length, speed);
   }
 

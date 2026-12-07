@@ -14,6 +14,7 @@ import { AtmosphereProps, readAtmosphere } from './AtmosphereSync';
 import { registerDebugCommands } from './debug';
 import { RigidBody, World } from '@dimforge/rapier3d-compat';
 import { TerrainEvent } from 'rewild-renderer/lib/renderers/terrain/TerrainRenderer';
+import { splashSeaImpact } from './effects/ParticleEffects';
 import { ScatterColliderStreamer } from './physics/ScatterColliderStreamer';
 import { registerScatterColliderCommands } from './debug/ScatterDebugCommands';
 import { bindScreenshotHotkey } from './ScreenshotHotkey';
@@ -277,6 +278,9 @@ export class GameManager {
         break;
       case 'chunk-unloaded':
         this.removeTerrainBody(event.chunk.id);
+        break;
+      case 'sea-impact':
+        splashSeaImpact(this.renderer, event.impact);
         break;
       // Scatter stays resident through a GPU unload — the chunk is far past
       // the band by then — and goes only when the chunk does.
