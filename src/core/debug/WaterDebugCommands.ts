@@ -136,7 +136,9 @@ export function registerWaterDebugCommands(renderer: Renderer) {
       }
       query.releaseProbe(probe);
       console.log(
-        `waterAt(${px.toFixed(1)}, ${pz.toFixed(1)})${loaded ? '' : ' — ground not loaded'}:`,
+        `waterAt(${px.toFixed(1)}, ${pz.toFixed(1)})${
+          loaded ? '' : ' — ground not loaded'
+        }:`,
         { ...out, typeWeights: Array.from(out.typeWeights) }
       );
     };
@@ -205,7 +207,13 @@ export function registerWaterDebugCommands(renderer: Renderer) {
         Array.from({ length: side }, (_, i) => +vertex(i, j)[1].toFixed(4))
       );
     console.log(
-      `lensWaterline — ${rows} rows. Waterline row by the patch: ${patchRow}, by the camera probe's level: ${probeRow}. Eye ${eyeY.toFixed(4)}, probe surface ${probeY.toFixed(4)}, near ${near}, spacing ${spacing}, first vertex ${firstX.toFixed(3)}, ${firstZ.toFixed(3)} from the eye.`,
+      `lensWaterline — ${rows} rows. Waterline row by the patch: ${patchRow}, by the camera probe's level: ${probeRow}. Eye ${eyeY.toFixed(
+        4
+      )}, probe surface ${probeY.toFixed(
+        4
+      )}, near ${near}, spacing ${spacing}, first vertex ${firstX.toFixed(
+        3
+      )}, ${firstZ.toFixed(3)} from the eye.`,
       '\nPatch vertex heights, +x across, +z down:',
       heights,
       '\nMetres of water over the lens down the centre column:',
@@ -254,7 +262,11 @@ export function registerWaterDebugCommands(renderer: Renderer) {
     const field = renderer.terrainRenderer.shoreField;
     const { water, sources, reached, sourceDepth, longest } = field.stats;
     console.log(
-      `Shore field at (${field.centreX}, ${field.centreZ}): ${water} ocean texels, ${sources} deep enough to start waves (${sourceDepth.toFixed(1)} m or more), ${reached} reached, longest trip ${longest.toFixed(1)} s.`
+      `Shore field at (${field.centreX}, ${
+        field.centreZ
+      }): ${water} ocean texels, ${sources} deep enough to start waves (${sourceDepth.toFixed(
+        1
+      )} m or more), ${reached} reached, longest trip ${longest.toFixed(1)} s.`
     );
   };
 
@@ -297,7 +309,8 @@ export function registerWaterDebugCommands(renderer: Renderer) {
           continue;
         }
         const depth =
-          terrain._seaLevel - terrain.chunkHeight(chunk.heights, cx, cy, wx, wz);
+          terrain._seaLevel -
+          terrain.chunkHeight(chunk.heights, cx, cy, wx, wz);
         if (depth > deepestAny) {
           deepestAny = depth;
           deepestAnyAt = `(${wx}, ${wz}) chunk ${cx},${cy}`;
@@ -334,7 +347,9 @@ export function registerWaterDebugCommands(renderer: Renderer) {
       `Shore field probe at (${field.centreX}, ${field.centreZ}), ocean type ${terrain.oceanType}, sea level ${terrain._seaLevel}:`,
       counts,
       `\nDeepest ocean ${deepestOcean.toFixed(1)} m at ${deepestOceanAt}.`,
-      `\nDeepest below sea level of any kind ${deepestAny.toFixed(1)} m at ${deepestAnyAt}.`,
+      `\nDeepest below sea level of any kind ${deepestAny.toFixed(
+        1
+      )} m at ${deepestAnyAt}.`,
       `\n${deepNotOcean} texels 24 m or deeper rejected as not ocean.`,
       `\nChunks missing: ${[...missing].join(' ') || 'none'}.`,
       '\nLast build:',
@@ -342,25 +357,24 @@ export function registerWaterDebugCommands(renderer: Renderer) {
     );
   };
 
-  (window as any).setSeaSpray =(override = {}) => {
+  (window as any).setSeaSpray = (override = {}) => {
     const spray = renderer.terrainRenderer.seaSpray;
     if (!spray) {
       console.log('setSeaSpray — no spray yet. Go near water first.');
       return;
     }
-    const { moderate, storm, surf, impact, ...rest } = override as any;
+    const { moderate, storm, surf, ...rest } = override as any;
     spray.settings = {
       ...spray.settings,
       ...rest,
       moderate: { ...spray.settings.moderate, ...moderate },
       storm: { ...spray.settings.storm, ...storm },
       surf: { ...spray.settings.surf, ...surf },
-      impact: { ...spray.settings.impact, ...impact },
     };
     console.log(
       'setSeaSpray — the spray is now',
       spray.settings,
-      '\nKeys: moderate and storm, each { size (m), rise (m), lifetime (s), opacity 0..1 }, blended from windiness 0.7 to 1. Also spawnFoam 0..1, reach (m), minWindiness 0..1, drift (m/s). reach also sets the depth mask span. Shore: surf and impact, the same shape keys at full strength; shoreShare 0..1 of the pool, surfMinWindiness 0..1, impactMinHeight (m), shoreFullHeight (m).'
+      '\nKeys: moderate and storm, each { size (m), rise (m), lifetime (s), opacity 0..1 }, blended from windiness 0.7 to 1. Also spawnFoam 0..1, reach (m), minWindiness 0..1, drift (m/s). reach also sets the depth mask span. Shore: surf, the same shape keys at full strength; shoreShare 0..1 of the pool, surfMinWindiness 0..1, impactMinHeight (m), shoreFullHeight (m). Splashes: impactReach (m), rocksPerSecond, surfsPerSecond.'
     );
   };
 

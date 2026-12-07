@@ -121,6 +121,41 @@
       "colorSpace": "srgb"
     },
     {
+      "name": "water-mist",
+      "url": "nature/water/water-mist.webp",
+      "colorSpace": "srgb"
+    },
+    {
+      "name": "splash-droplets",
+      "url": "nature/water/splash-droplets.webp",
+      "colorSpace": "srgb"
+    },
+    {
+      "name": "splash-droplets-normal",
+      "url": "nature/water/splash-droplets-normal.webp",
+      "colorSpace": "linear"
+    },
+    {
+      "name": "splash-sheets",
+      "url": "nature/water/splash-sheets.webp",
+      "colorSpace": "srgb"
+    },
+    {
+      "name": "splash-sheets-normal",
+      "url": "nature/water/splash-sheets-normal.webp",
+      "colorSpace": "linear"
+    },
+    {
+      "name": "splash-white-water",
+      "url": "nature/water/splash-white-water.webp",
+      "colorSpace": "srgb"
+    },
+    {
+      "name": "splash-white-water-normal",
+      "url": "nature/water/splash-white-water-normal.webp",
+      "colorSpace": "linear"
+    },
+    {
       "name": "water-foam",
       "url": "nature/water/sea-foam.webp",
       "colorSpace": "linear"

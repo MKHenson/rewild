@@ -1,9 +1,16 @@
 import { Vector3 } from 'rewild-common';
 import { MovementSettings, SpyHopSettings } from '../CreaturePresets';
 import { WaterHabitat } from '../Habitat';
-import { MovementSystem } from '../MovementSystem';
+import { MovementSystem, wrapAngle } from '../MovementSystem';
 import { TestAnimator, TestWorld } from '../testWorld';
-import { HEAD_OUT, PUMP_BEAT, PUMP_GAIN, SPY_HOP_CLIP, SpyHop } from './SpyHop';
+import {
+  HEAD_OUT,
+  PUMP_BEAT,
+  PUMP_GAIN,
+  SPY_HOP_CLIP,
+  SpyHop,
+  sideOnTurn,
+} from './SpyHop';
 
 const HOP: SpyHopSettings = { stand: [3, 3], pitch: 1.35 };
 const SWIM: MovementSettings = {
@@ -54,17 +61,27 @@ function setup(depth = 20) {
   return { world, system, hop, run, animator };
 }
 
+describe('sideOnTurn', () => {
+  it('turns the nearer side square to a point', () => {
+    expect(sideOnTurn(0.3)).toBeCloseTo(0.3 - Math.PI / 2);
+    expect(sideOnTurn(-0.3)).toBeCloseTo(Math.PI / 2 - 0.3);
+    expect(sideOnTurn(Math.PI / 2)).toBeCloseTo(0);
+    expect(sideOnTurn(-Math.PI / 2)).toBeCloseTo(0);
+  });
+});
+
 describe('SpyHop', () => {
   it('stands nose up with its head out, pumping, turns to look, and sinks back level', () => {
     const { system, hop, run } = setup();
     hop.lookX = 10;
-    hop.lookZ = 0;
+    hop.lookZ = 10;
     expect(system.perform(hop)).toBe(true);
     let nose = -Infinity;
     let pitch = 0;
     let pump = 0;
     let beat = NaN;
     let heading = 0;
+    let side = 0;
     let low = Infinity;
     let high = -Infinity;
     run(30, () => {
@@ -73,6 +90,9 @@ describe('SpyHop', () => {
       nose = Math.max(nose, system.y + (LENGTH / 2) * Math.sin(system.pitch));
       if (hop.phase !== 'stand') return;
       heading = system.heading;
+      side = wrapAngle(
+        Math.atan2(hop.lookX - system.x, hop.lookZ - system.z) - heading
+      );
       beat = system.beat;
       low = Math.min(low, system.y);
       high = Math.max(high, system.y);
@@ -85,7 +105,9 @@ describe('SpyHop', () => {
     expect(pump).toBeCloseTo(PUMP_GAIN);
     expect(beat).toBe(PUMP_BEAT);
     expect(high - low).toBeGreaterThan(LENGTH * 0.05);
-    expect(heading).toBeGreaterThan(0.5);
+    // It turned its nearer side square to the point it looks at.
+    expect(heading).toBeLessThan(-0.5);
+    expect(side).toBeCloseTo(Math.PI / 2, 1);
     expect(system.pitch).toBeCloseTo(0);
     expect(system.y).toBeLessThan(0);
     expect(system.strokeGain).toBe(1);

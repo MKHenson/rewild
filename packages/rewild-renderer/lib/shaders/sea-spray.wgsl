@@ -8,41 +8,36 @@
 #include "./sky/atmosphere-uniforms.wgsl"
 #include "./shader-lib/sea-spray-common.wgsl"
 #include "./shader-lib/water-waves.wgsl"
+#include "./shader-lib/particle-lighting.wgsl"
+#include "./shader-lib/particle-atlas.wgsl"
 
 // Metres of scene behind a puff over which it fades in, so it meets the water
 // softly.
-const SOFT_DEPTH : f32 = 1.5;
+const SOFT_DEPTH : f32 = 3.0;
+// A puff is this much wider and taller than its size, so it lies low along
+// the sea.
+const SPREAD_FLAT : vec2f = vec2f(1.4, 0.7);
 // Metres from the camera over which a puff fades in, so none fills the view.
 const NEAR_FADE : f32 = 4.0;
 // Share of the reach over which spray fades out at its edge.
 const FAR_FADE : f32 = 0.2;
-// Spray is fine droplets: bright, and much brighter looking toward the sun,
-// which it scatters forward.
+// Spray is fine droplets, so it is bright. particle-lighting.wgsl scatters the
+// sun forward through it.
 const ALBEDO : f32 = 0.85;
-const FORWARD_SCATTER : f32 = 3.0;
+// The mist atlas is painted grey, at most this bright in linear light. Spray
+// keeps only SPRAY_TONE of that shading, so it is as white as the foam it
+// rises from.
+const MIST_BRIGHTEST : f32 = 0.62;
+const SPRAY_TONE : f32 = 0.25;
 // Most a puff turns off level either way, in radians. The texture is a
 // flattened cloud, so it stays roughly level.
 const MAX_TILT : f32 = 0.35;
-// A plume off rock is this much taller than wide, and rises faster than a
-// puff: its lift follows t^IMPACT_RISE rather than t^0.6.
-const IMPACT_TALL : f32 = 1.8;
-const IMPACT_WIDE : f32 = 0.8;
-const IMPACT_RISE : f32 = 0.4;
+// The mist atlas's alpha at its thickest. A puff dissolves by its alpha as a
+// share of this, so a thin atlas does not dissolve at once.
+const MIST_PEAK : f32 = 0.6;
 // Surf is thrown up whole and settles: it shrinks to SURF_END of its size by
 // the end of its life.
 const SURF_END : f32 = 0.35;
-// A blow is a column: a particle shoots up in BLOW_RISE seconds to a random
-// share of its height, at least BLOW_LOW of it. The column is BLOW_BASE of its
-// width across at the sea and BLOW_WIDE at the top, and goes on spreading by
-// BLOW_GROW as it hangs. Its puffs start BLOW_SMALL of full size and thin to
-// BLOW_THIN of their opacity as they grow.
-const BLOW_LOW : f32 = 0.25;
-const BLOW_RISE : f32 = 1.5;
-const BLOW_BASE : f32 = 0.08;
-const BLOW_WIDE : f32 = 0.9;
-const BLOW_GROW : f32 = 0.9;
-const BLOW_SMALL : f32 = 0.1;
-const BLOW_THIN : f32 = 0.25;
 
 @group(0) @binding(0) var<uniform> params : SprayParams;
 @group(0) @binding(1) var<storage, read> particles : array<SprayParticle>;
@@ -67,9 +62,11 @@ struct VertexOutput {
   @location(0) uv : vec2f,
   // From the camera to the puff, in world space.
   @location(1) relative : vec3f,
-  // x: 0..1 of its life. y: its random value. z: how hard its crest broke,
-  // or -1 for a blow, which is seen past the spray's reach. w: its opacity.
+  // x: 0..1 of its life. y: its random value. z: how hard its crest broke.
+  // w: its opacity.
   @location(2) life : vec4f,
+  // From its centre, in half sizes along the camera's right and up.
+  @location(3) offset : vec2f,
 }
 
 // The waves' displacement at rest position `rest`, over the cascades the ocean
@@ -106,43 +103,13 @@ fn vs(@builtin(vertex_index) vertex : u32, @builtin(instance_index) instance : u
   let random = particle.shape.y;
   let strength = mix(0.4, 1.0, particle.shape.x);
   let kind = particle.shape.z;
-  let impact = kind == SPRAY_IMPACT;
 
   // x metres across, y metres it rises, w opacity.
   var look = vec4f(params.shape.y, params.shape.z, 0.0, params.reach.z);
   if (kind == SPRAY_SURF) {
     look = params.surf;
-  } else if (impact) {
-    look = params.impact;
-  } else if (kind == SPRAY_BLOW) {
-    look = params.blow;
   }
 
-  if (kind == SPRAY_BLOW) {
-    // Shoots up fast, then hangs, spreads out and drifts downwind.
-    let size = particle.motion.w;
-    let share = mix(BLOW_LOW, 1.0, random);
-    let up = 1.0 - pow(1.0 - min(age / BLOW_RISE, 1.0), 3.0);
-    let angle = fract(random * 13.7) * 2.0 * PI;
-    let width = mix(BLOW_BASE, BLOW_WIDE, up * share) + BLOW_GROW * sqrt(t);
-    let spread = 0.5 * look.x * size * width * sqrt(fract(random * 5.3));
-    let drift = params.wind.xy * (params.reach.w * params.wind.z * age);
-    let centre = vec3f(
-      particle.rise.x + cos(angle) * spread + drift.x,
-      particle.motion.z + look.y * size * share * up,
-      particle.rise.y + sin(angle) * spread + drift.y
-    );
-    let growth = mix(BLOW_SMALL, 1.0, sqrt(t));
-    let half = 0.5 * look.x * size * growth;
-    let relative = centre - params.camera.xyz
-      + (params.right.xyz * corner.x + params.up.xyz * corner.y) * half;
-    out.position = params.viewProj * vec4f(relative, 1.0);
-    let flip = select(1.0, -1.0, fract(random * 7.0) > 0.5);
-    out.uv = vec2f(corner.x * flip, -corner.y) * 0.5 + 0.5;
-    out.relative = relative;
-    out.life = vec4f(t, random, -1.0, look.w * mix(1.0, BLOW_THIN, sqrt(t)));
-    return out;
-  }
 
   // An open-sea puff rides the crest it rose from; shore spray rises from the
   // level. Each lifts off fast and falls back slower, drifts downwind, and
@@ -152,7 +119,7 @@ fn vs(@builtin(vertex_index) vertex : u32, @builtin(instance_index) instance : u
   if (kind == SPRAY_OPEN) {
     wave = displacementAt(rest);
   }
-  let lift = look.y * strength * sin(PI * pow(t, select(0.6, IMPACT_RISE, impact)));
+  let lift = look.y * strength * sin(PI * pow(t, 0.6));
   let drift = params.wind.xy * (params.reach.w * params.wind.z * age) + particle.motion.xy * age;
   let centre = vec3f(
     particle.rise.x + wave.x + drift.x,
@@ -160,28 +127,28 @@ fn vs(@builtin(vertex_index) vertex : u32, @builtin(instance_index) instance : u
     particle.rise.y + wave.z + drift.y
   );
 
-  // A puff or plume grows as it spreads; surf shrinks as it settles. Each is
-  // turned a little and mirrored by its random value, and a plume stands
-  // tall.
+  // A puff grows as it spreads; surf shrinks as it settles. Each is turned a
+  // little and mirrored by its random value.
   var growth = 0.45 + 0.55 * sqrt(t);
   if (kind == SPRAY_SURF) {
     growth = mix(1.0, SURF_END, t);
   }
   let half = 0.5 * look.x * strength * growth;
-  let tilt = (random * 2.0 - 1.0) * MAX_TILT * select(1.0, 0.3, impact);
-  let stretch = select(vec2f(1.0), vec2f(IMPACT_WIDE, IMPACT_TALL), impact);
+  let tilt = (random * 2.0 - 1.0) * MAX_TILT;
   let turned = vec2f(
     corner.x * cos(tilt) - corner.y * sin(tilt),
     corner.x * sin(tilt) + corner.y * cos(tilt)
-  ) * stretch;
+  ) * SPREAD_FLAT;
   let relative = centre - params.camera.xyz
     + (params.right.xyz * turned.x + params.up.xyz * turned.y) * half;
 
   out.position = params.viewProj * vec4f(relative, 1.0);
   let flip = select(1.0, -1.0, fract(random * 7.0) > 0.5);
-  out.uv = vec2f(corner.x * flip, -corner.y) * 0.5 + 0.5;
+  out.uv = atlasUV(vec2f(corner.x * flip, -corner.y) * 0.5 + 0.5, random, params.atlas.xy);
   out.relative = relative;
   out.life = vec4f(t, random, particle.shape.x, look.w);
+  // Lit as the round puff it was before it was flattened.
+  out.offset = turned / SPREAD_FLAT;
   return out;
 }
 
@@ -209,7 +176,8 @@ fn fs(input : VertexOutput) -> @location(0) vec4f {
   // In quickly, out slowly, and dissolving from its thin edges as it ages.
   let fade = smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.45, 1.0, t));
   let grain = noise2(input.uv * 6.0 + vec2f(random * 91.0, t * 1.5));
-  let dissolve = smoothstep(t * 0.8 - 0.1, t * 0.8 + 0.25, grain * texel.a);
+  let thick = saturate(texel.a / MIST_PEAK);
+  let dissolve = smoothstep(t * 0.8 - 0.1, t * 0.8 + 0.25, grain * thick);
   var alpha = texel.a * fade * dissolve * input.life.w;
 
   // Soft against the scene behind, and faded at both ends of its reach.
@@ -222,20 +190,19 @@ fn fs(input : VertexOutput) -> @location(0) vec4f {
   let sceneDistance = select(1e9, length(behind.xyz / behind.w), depth < 1.0);
   alpha *= saturate((sceneDistance - distance) / SOFT_DEPTH);
   alpha *= smoothstep(1.0, NEAR_FADE, distance);
-  if (input.life.z >= 0.0) {
-    alpha *= 1.0 - smoothstep(params.reach.x * (1.0 - FAR_FADE), params.reach.x, distance);
-  }
+  alpha *= 1.0 - smoothstep(params.reach.x * (1.0 - FAR_FADE), params.reach.x, distance);
   if (alpha <= 0.002) {
     discard;
   }
 
-  // Lit by the sun, scattered forward toward the viewer, and by the sky.
+  // Lit as a puff by the sun and the sky.
   let view = input.relative / max(distance, 1e-3);
   let toSun = normalize(object.sunPosition);
-  let forward = 1.0 + FORWARD_SCATTER * pow(saturate(dot(view, toSun)), 8.0);
-  let sun = params.sun.rgb * (0.5 / PI) * forward;
-  let sky = textureSampleLevel(irradiance, irradianceSampler, vec3f(0.0, 1.0, 0.0), 0.0).rgb;
-  var color = ALBEDO * texel.rgb * (sun + sky);
+  let normal = puffNormal(input.offset, params.right.xyz, params.up.xyz, -view);
+  let sky = textureSampleLevel(irradiance, irradianceSampler, normal, 0.0).rgb;
+  let sun = params.sun.rgb * puffSun(normal, view, toSun, puffThin(texel.a));
+  let tone = mix(vec3f(1.0 - SPRAY_TONE), vec3f(1.0), saturate(texel.rgb / MIST_BRIGHTEST));
+  var color = ALBEDO * tone * (sun + sky);
 
   // The scene's fog, as the atmosphere composite applies it.
   sunDotUp = toSun.y;
