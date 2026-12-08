@@ -24,7 +24,7 @@ pub use paint::PaintMask;
 pub use pour::{Footprint, PourSettings, PourSource, WaterPin};
 pub use scatter::{ScatterGenerator, ScatterLayer, ScatterRequest};
 pub use splat::{Region, SplatGenerator, SplatSpec};
-pub use water::{ChunkWater, NeighbourWet, PouredWater, WaterEdit, WaterMap, WaterPoint, WaterSampler};
+pub use water::{ChunkWater, NeighbourWet, PouredWater, WaterMap, WaterPoint, WaterSampler};
 
 #[cfg(test)]
 mod tests;

@@ -13,13 +13,22 @@ import { Raycaster, Intersection } from 'rewild-renderer/lib/core/Raycaster';
  * Colour is per-tool: the sculpt and paint brushes look and behave differently
  * enough that the ring should say which one has the pointer.
  */
+export interface BrushCursorStyle {
+  /** Inner radius as a share of the outer: lower draws a thicker ring. */
+  inner?: number;
+  opacity?: number;
+  /** Draws over the water and anything else in front of it. */
+  onTop?: boolean;
+}
+
 export class BrushCursor {
   private mesh: Mesh | null = null;
 
   constructor(
     private renderer: Renderer,
     private color: Color,
-    private name: string
+    private name: string,
+    private style: BrushCursorStyle = {}
   ) {}
 
   /**
@@ -57,7 +66,7 @@ export class BrushCursor {
 
   private create(): Mesh {
     const segments = 64;
-    const inner = 0.94;
+    const inner = this.style.inner ?? 0.94;
     const vertices = new Float32Array(segments * 2 * 3);
     const normals = new Float32Array(segments * 2 * 3);
     const uvs = new Float32Array(segments * 2 * 2);
@@ -102,7 +111,8 @@ export class BrushCursor {
 
     const material = new GizmoPass();
     material.gizmoUniforms.color = this.color;
-    material.gizmoUniforms.opacity = 0.75;
+    material.gizmoUniforms.opacity = this.style.opacity ?? 0.75;
+    material.alwaysOnTop = this.style.onTop ?? false;
 
     const mesh = new Mesh(geometry, material);
     mesh.castShadow = false;

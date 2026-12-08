@@ -8,8 +8,7 @@ import { emptySceneGraph } from '../test-utils';
 const FILES = [
   '0_0.bin',
   '0_0.biome.bin',
-  '0_0.water.bin',
-  'water-bodies.json',
+  'water-pins.json',
 ];
 
 const level = (overrides: Partial<ILevel> = {}): ILevel => ({

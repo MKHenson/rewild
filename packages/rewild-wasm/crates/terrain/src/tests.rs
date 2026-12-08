@@ -711,7 +711,7 @@ mod water {
     use super::lakes::{ground, lake_climate, AREA};
     use super::*;
     use crate::water::{
-        build_map, resolve, to_f16, WaterEdit, WaterPoint, EDIT_CHANNELS, SHORE_CAP, SWASH_REACH, WET_BAND_REACH,
+        build_map, resolve, to_f16, SHORE_CAP, SWASH_REACH, WET_BAND_REACH,
     };
     use crate::pour::{pour_lake, Limit, PourSettings, POUR_CAP};
     use crate::{Lake, Lakes, NeighbourWet, PouredWater};
@@ -924,7 +924,7 @@ mod water {
         assert!(poured.level >= lake.spill_height - 1e-3, "level {} below the rim {}", poured.level, lake.spill_height);
         assert!(poured.sea.is_none());
         let level = poured.level;
-        let water = resolve(&g, CHUNK, STEP, ox, oy, ChunkWater { edit: None, pours: vec![poured] });
+        let water = resolve(&g, CHUNK, STEP, ox, oy, ChunkWater { pours: vec![poured] });
         let t = (TEXELS - 1) / 2;
         let texel = t + t * TEXELS;
         assert_eq!(water.coverage[texel], 255);
@@ -957,7 +957,7 @@ mod water {
         assert_eq!(limit, Limit::Outlet);
         assert_eq!(poured.level, 0.0);
         let (pin, sea) = (poured.pin, poured.sea.expect("a lagoon meets the sea"));
-        let water = resolve(&g, BIG, STEP, ox, oy, ChunkWater { edit: None, pours: vec![poured] });
+        let water = resolve(&g, BIG, STEP, ox, oy, ChunkWater { pours: vec![poured] });
         let size = (BIG - 1) / STEP + 1;
         let (u0, v0) = crate::lakes::field_origin(BIG, BIG, ox, oy);
         let texel = |(i, j): (i32, i32)| {
@@ -971,84 +971,6 @@ mod water {
         assert!(water.type_weights[centre * 4 + 1] > water.type_weights[centre * 4]);
         let mouth = texel(sea);
         assert!(water.type_weights[mouth * 4] > water.type_weights[mouth * 4 + 1]);
-    }
-
-    mod edit {
-        use super::*;
-
-        fn edit() -> WaterEdit {
-            let texels = TEXELS * TEXELS;
-            WaterEdit {
-                size: TEXELS,
-                step: STEP as f64,
-                weights: vec![0; texels * EDIT_CHANNELS],
-                level: vec![0.0; texels],
-                body_ids: vec![0; texels],
-            }
-        }
-
-        fn fill(e: &mut WaterEdit, channel: usize, value: u8) {
-            let plane = e.size * e.size;
-            e.weights[channel * plane..(channel + 1) * plane].fill(value);
-        }
-
-        // Every texel owned outright, holding `coverage` of lake water at `level`.
-        fn own_all(coverage: f64, level: f32) -> WaterEdit {
-            let mut e = edit();
-            fill(&mut e, 0, 255);
-            fill(&mut e, 1, (coverage * 255.0).round() as u8);
-            fill(&mut e, 2 + 1, 255);
-            e.level.fill(level);
-            e.body_ids.fill(7);
-            e
-        }
-
-        fn sea() -> WaterPoint {
-            WaterPoint { coverage: 1.0, level: 12.0, ocean: 1.0, body_id: 0, types: [1.0, 0.0, 0.0, 0.0] }
-        }
-
-        #[test]
-        fn leaves_the_generated_water_where_the_edit_owns_nothing() {
-            let mut water = sea();
-            edit().apply(8.0, 8.0, &mut water);
-            assert_eq!((water.coverage, water.level, water.body_id, water.types), (1.0, 12.0, 0, [1.0, 0.0, 0.0, 0.0]));
-        }
-
-        #[test]
-        fn adds_water_on_dry_ground_at_its_own_level_and_type() {
-            let mut water = WaterPoint { level: 0.0, ..Default::default() };
-            own_all(1.0, 30.0).apply(9.5, 20.0, &mut water);
-            assert_eq!(water.coverage, 1.0);
-            assert!((water.level - 30.0).abs() < 1e-9);
-            assert_eq!(water.body_id, 7);
-            assert_eq!(water.types, [0.0, 1.0, 0.0, 0.0]);
-        }
-
-        #[test]
-        fn removes_generated_water_and_keeps_its_level() {
-            let mut water = sea();
-            own_all(0.0, 30.0).apply(8.0, 8.0, &mut water);
-            assert_eq!(water.coverage, 0.0);
-            assert_eq!(water.level, 12.0);
-        }
-
-        #[test]
-        fn shares_a_point_by_its_authority() {
-            let mut e = own_all(0.0, 30.0);
-            fill(&mut e, 0, (255.0f64 * 0.25).round() as u8);
-            let mut water = sea();
-            e.apply(8.0, 8.0, &mut water);
-            assert!((water.coverage - 0.75).abs() < 0.01);
-        }
-
-        #[test]
-        fn blends_into_the_resolved_water() {
-            let g = with_coast(-1.0);
-            let water = resolve(&g, CHUNK, STEP, 0.0, 0.0, ChunkWater { edit: Some(own_all(1.0, 30.0)), pours: Vec::new() });
-            assert!(water.covered);
-            assert!(water.coverage.iter().all(|&c| c == 255));
-            assert!(water.body_ids.iter().all(|&id| id == 7));
-        }
     }
 }
 
@@ -2066,6 +1988,44 @@ mod pour {
         }
     }
 
+    /// The sea past i = −30, land at 5 elsewhere, and `dug` ground at −2.
+    fn coast(dug: impl Fn(i32, i32) -> bool) -> Field<impl Fn(i32, i32) -> (f32, f32)> {
+        Field(move |i, j| {
+            if i < -30 {
+                (-5.0, 0.0)
+            } else if dug(i, j) {
+                (-2.0, f32::NAN)
+            } else {
+                (5.0, f32::NAN)
+            }
+        })
+    }
+
+    #[test]
+    fn the_sea_fills_a_channel_dug_from_the_coast() {
+        let channel = |i: i32, j: i32| j.abs() <= 1 && i <= 40;
+        let print = pour_sea(&mut coast(channel), &settings(POUR_CAP), 1, 0).expect("the sea pours in");
+        assert_eq!(print.level, 0.0);
+        assert_eq!(print.samples, 71 * 3);
+        assert_eq!(print.bounds, Some(SampleBox { i0: -30, j0: -1, i1: 40, j1: 1 }));
+        let outlet = print.outlet.expect("an outlet");
+        assert!(outlet.sea && outlet.water && outlet.i == -31, "{outlet:?}");
+    }
+
+    #[test]
+    fn the_sea_leaves_a_hollow_that_does_not_join_it() {
+        let hollow = |i: i32, j: i32| j.abs() <= 1 && (10..=20).contains(&i);
+        assert!(pour_sea(&mut coast(hollow), &settings(POUR_CAP), 1, 0).is_none());
+    }
+
+    #[test]
+    fn pins_own_bodies_apart_from_the_sea_and_generated_lakes() {
+        let id = pin_body_id(7);
+        assert_ne!(id, crate::lakes::OCEAN_BODY_ID);
+        assert_eq!(id & 0x8000_0000, 0);
+        assert_ne!(pin_body_id(8), id);
+    }
+
     #[test]
     fn fills_a_bowl_to_its_lowest_gap() {
         let print = pour(&mut ground(notched_bowl), &settings(POUR_CAP), &pin(0, 0, 1e9));
@@ -2079,6 +2039,29 @@ mod pour {
         let expected = (-20..=20).flat_map(|j| (-20..=20).map(move |i| (i, j))).filter(|&(i, j)| lake(i, j)).count();
         assert_eq!(print.samples, expected);
         assert_eq!(print.bounds, Some(SampleBox { i0: -19, j0: -19, i1: 19, j1: 19 }));
+    }
+
+    #[test]
+    fn a_pin_on_the_wall_of_a_bowl_runs_down_and_fills_it() {
+        let print = pour(&mut ground(notched_bowl), &settings(POUR_CAP), &pin(12, -5, 1e9));
+        assert_eq!(print.limit, Limit::Outlet);
+        assert_eq!(print.level, 25.0);
+        assert!(print.samples > 1000, "{}", print.samples);
+    }
+
+    /// The notched bowl with a dimple 4 deep and 2 wide in its wall at
+    /// (15, 0), which spills toward the floor.
+    fn dimpled_bowl(i: i32, j: i32) -> f32 {
+        let d = (((i - 15) * (i - 15) + j * j) as f32).sqrt();
+        notched_bowl(i, j) - if d < 2.0 { 4.0 * (1.0 - d / 2.0) } else { 0.0 }
+    }
+
+    #[test]
+    fn water_spilling_from_a_dip_runs_on_and_fills_the_bowl_below() {
+        let print = pour(&mut ground(dimpled_bowl), &settings(POUR_CAP), &pin(16, 0, 1e9));
+        assert_eq!(print.limit, Limit::Outlet);
+        assert_eq!(print.level, 25.0);
+        assert!(print.samples > 1000, "{}", print.samples);
     }
 
     #[test]

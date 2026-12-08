@@ -306,25 +306,8 @@ fn to_js<T: serde::Serialize>(value: &T) -> Result<JsValue, JsError> {
     value.serialize(&serializer).map_err(|e| JsError::new(&e.to_string()))
 }
 
-/// A chunk's water edit, copied in for one call. See `WaterEdit.ts`.
-#[wasm_bindgen]
-pub struct WaterEditData(terrain::WaterEdit);
-
-#[wasm_bindgen]
-impl WaterEditData {
-    /// `weights` holds the mask's channel-major planes.
-    #[wasm_bindgen(constructor)]
-    pub fn new(weights: Vec<u8>, size: u32, step: u32, level: Vec<f32>, body_ids: Vec<u32>) -> Result<WaterEditData, JsError> {
-        let texels = (size * size) as usize;
-        if weights.len() != texels * terrain::water::EDIT_CHANNELS || level.len() != texels || body_ids.len() != texels {
-            return Err(JsError::new("Water edit planes do not match its size."));
-        }
-        Ok(WaterEditData(terrain::WaterEdit { size: size as usize, step: step as f64, weights, level, body_ids }))
-    }
-}
-
-/// A chunk's water beside the ocean, copied in for one call: its edit and the
-/// poured lakes that reach it or its neighbours. See `terrain::ChunkWater`.
+/// A chunk's water beside the ocean, copied in for one call: the pours that
+/// reach it or its neighbours. See `terrain::ChunkWater`.
 #[wasm_bindgen]
 #[derive(Default)]
 pub struct ChunkWaterData(terrain::ChunkWater);
@@ -336,14 +319,9 @@ impl ChunkWaterData {
         ChunkWaterData::default()
     }
 
-    #[wasm_bindgen(js_name = setEdit)]
-    pub fn set_edit(&mut self, edit: WaterEditData) {
-        self.0.edit = Some(edit.0);
-    }
-
-    /// A poured lake. `chunks` holds (cx, cy) pairs and `coverage` their
-    /// planes in the same order. `sea` is the world sample where a lagoon
-    /// meets the sea, empty for a lake. See `terrain::PouredWater`.
+    /// A pour. `chunks` holds (cx, cy) pairs and `coverage` their planes in
+    /// the same order. `sea` is the world sample where a lagoon meets the
+    /// sea, empty for a lake. See `terrain::PouredWater`.
     #[wasm_bindgen(js_name = addPour)]
     #[allow(clippy::too_many_arguments)]
     pub fn add_pour(
@@ -383,7 +361,7 @@ impl ChunkWaterData {
     }
 }
 
-/// A poured generated lake. Take its coverage once, then call `free()`.
+/// A pour's footprint. Take its coverage once, then call `free()`.
 #[wasm_bindgen]
 pub struct PourBuild {
     footprint: terrain::Footprint,
@@ -453,6 +431,37 @@ impl PourBuild {
     pub fn read(&self) -> Vec<i32> {
         self.read.iter().flat_map(|&(cx, cy)| [cx, cy]).collect()
     }
+}
+
+/// The sea's pour into a chunk, and every chunk it read.
+#[wasm_bindgen]
+pub struct SeaPourBuild {
+    pour: Option<PourBuild>,
+    read: Vec<i32>,
+}
+
+#[wasm_bindgen]
+impl SeaPourBuild {
+    /// The pour, once; undefined where nothing joins the sea.
+    #[wasm_bindgen(js_name = takePour)]
+    pub fn take_pour(&mut self) -> Option<PourBuild> {
+        self.pour.take()
+    }
+
+    /// (cx, cy) pairs of every chunk the pour read.
+    pub fn read(&self) -> Vec<i32> {
+        self.read.clone()
+    }
+}
+
+/// `chunks` (cx, cy) pairs and `heights` their LOD-0 planes in the same order,
+/// keyed by chunk.
+fn known_chunk_heights(chunk_size: u32, chunks: &[i32], heights: &[f32]) -> Result<std::collections::HashMap<(i32, i32), Vec<f32>>, JsError> {
+    let plane = (chunk_size * chunk_size) as usize;
+    if !chunks.len().is_multiple_of(2) || heights.len() != plane * chunks.len() / 2 {
+        return Err(JsError::new("Known chunk heights do not match their chunks."));
+    }
+    Ok(chunks.as_chunks::<2>().0.iter().zip(heights.chunks_exact(plane)).map(|(&[cx, cy], h)| ((cx, cy), h.to_vec())).collect())
 }
 
 /// A chunk's resolved water. Take each array once, then call `free()`.
@@ -669,24 +678,56 @@ impl TerrainGenerator {
         known_chunks: Vec<i32>,
         known_heights: Vec<f32>,
     ) -> Result<Option<PourBuild>, JsError> {
-        let size = chunk_size as usize;
-        let plane = size * size;
-        if !known_chunks.len().is_multiple_of(2) || known_heights.len() != plane * known_chunks.len() / 2 {
-            return Err(JsError::new("Known chunk heights do not match their chunks."));
-        }
+        let known = known_chunk_heights(chunk_size, &known_chunks, &known_heights)?;
         let Some(lake) = terrain::Lakes::of(&self.heights).and_then(|l| l.at_cell(cell_x, cell_y)) else {
             return Ok(None);
         };
-        let known = known_chunks
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .zip(known_heights.chunks_exact(plane))
-            .map(|(&[cx, cy], h)| ((cx, cy), h.to_vec()))
-            .collect();
-        let settings = terrain::PourSettings::of(&self.heights, size, step as usize);
+        let settings = terrain::PourSettings::of(&self.heights, chunk_size as usize, step as usize);
         let (footprint, read) = terrain::pour::pour_lake(&self.heights, &settings, &lake, known);
         Ok(Some(PourBuild { footprint, read, body_id: lake.body_id }))
+    }
+
+    /// Pours placed pin `id` at world (`x`, `z`) with `flow` cubic metres a
+    /// second. Chunks as for `pourLake`.
+    #[wasm_bindgen(js_name = pourPin)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn pour_pin(
+        &self,
+        chunk_size: u32,
+        step: u32,
+        id: u32,
+        x: f64,
+        z: f64,
+        flow: f64,
+        known_chunks: Vec<i32>,
+        known_heights: Vec<f32>,
+    ) -> Result<PourBuild, JsError> {
+        let known = known_chunk_heights(chunk_size, &known_chunks, &known_heights)?;
+        let settings = terrain::PourSettings::of(&self.heights, chunk_size as usize, step as usize);
+        let pin = terrain::WaterPin { x, z, flow };
+        let (footprint, read) = terrain::pour::pour_pin(&self.heights, &settings, &pin, known);
+        Ok(PourBuild { footprint, read, body_id: terrain::pour::pin_body_id(id) })
+    }
+
+    /// The sea's pour into chunk (`cx`, `cy`), owned by the ocean. Chunks as
+    /// for `pourLake`; the second element of the result lists every chunk
+    /// read. The build is undefined where nothing joins the sea.
+    #[wasm_bindgen(js_name = pourSea)]
+    pub fn pour_sea(
+        &self,
+        chunk_size: u32,
+        step: u32,
+        cx: i32,
+        cy: i32,
+        known_chunks: Vec<i32>,
+        known_heights: Vec<f32>,
+    ) -> Result<SeaPourBuild, JsError> {
+        let known = known_chunk_heights(chunk_size, &known_chunks, &known_heights)?;
+        let settings = terrain::PourSettings::of(&self.heights, chunk_size as usize, step as usize);
+        let (footprint, read) = terrain::pour::pour_sea_chunk(&self.heights, &settings, cx, cy, known);
+        let read: Vec<i32> = read.iter().flat_map(|&(cx, cy)| [cx, cy]).collect();
+        let pour = footprint.map(|footprint| PourBuild { footprint, read: Vec::new(), body_id: terrain::lakes::OCEAN_BODY_ID });
+        Ok(SeaPourBuild { pour, read })
     }
 
     /// What every lake cell overlapping the lake-space box did, as
@@ -896,13 +937,6 @@ fn edit_patch<'a>(
     Ok(terrain::edit::Patch { heights, flags, x0, z0, width, span: span as i32, meters_per_sample })
 }
 
-fn texel_grid<T>(values: &[T], i0: i32, j0: i32, width: u32, step: u32) -> Result<terrain::edit::TexelGrid<'_, T>, JsError> {
-    if !values.len().is_multiple_of(width as usize) || step == 0 {
-        return Err(JsError::new("Texel grid values do not fill whole rows."));
-    }
-    Ok(terrain::edit::TexelGrid { values, i0, j0, width: width as usize, step: step as i32 })
-}
-
 /// Applies a sculpt stamp to a patch and returns the (cx, cy) of each chunk it
 /// changed. `brush` is a `SculptBrushType`. `baseline` holds the generated
 /// heights over the patch for `'reset'`, and may be empty otherwise.
@@ -940,106 +974,4 @@ pub fn sculpt_stamp(
     let mut patch = edit_patch(heights, flags, x0, z0, width, span, meters_per_sample, planes)?;
     let stamp = terrain::edit::SculptStamp { brush, centre_x, centre_z, radius, amount };
     Ok(terrain::edit::sculpt(&mut patch, &stamp, baseline).chunks())
-}
-
-/// Digs a patch toward a water stroke's bed and returns the (cx, cy) of each
-/// chunk it changed. `guard` is the stroke's `WaterGuard` over world texels
-/// from (`guardI0`, `guardJ0`), one every `step` samples, and `texel` a
-/// texel's width in metres. See `terrain::edit::carve`.
-#[wasm_bindgen(js_name = carveStamp)]
-#[allow(clippy::too_many_arguments)]
-pub fn carve_stamp(
-    heights: &mut [f32],
-    flags: &[u8],
-    x0: i32,
-    z0: i32,
-    width: u32,
-    span: u32,
-    meters_per_sample: f64,
-    originals: &[f32],
-    targets: &mut [f32],
-    guard: &[u8],
-    guard_i0: i32,
-    guard_j0: i32,
-    guard_width: u32,
-    step: u32,
-    texel: f64,
-    centre_x: f64,
-    centre_z: f64,
-    radius: f64,
-    level: f64,
-    depth: f64,
-    blend: f64,
-) -> Result<Vec<i32>, JsError> {
-    let planes = [originals.len(), targets.len()];
-    let mut patch = edit_patch(heights, flags, x0, z0, width, span, meters_per_sample, &planes)?;
-    let guard = texel_grid(guard, guard_i0, guard_j0, guard_width, step)?;
-    let carve = terrain::edit::Carve { centre_x, centre_z, radius, level, depth, blend };
-    let shore = terrain::edit::Shore::new(texel);
-    Ok(terrain::edit::carve(&mut patch, &carve, &guard, originals, targets, &shore).chunks())
-}
-
-/// Raises the lip of an add stroke over a patch and returns the (cx, cy) of
-/// each chunk it changed. `wet` and `own` are the planes of its `ShoreGrid`.
-/// See `terrain::edit::lip`.
-#[wasm_bindgen(js_name = waterLip)]
-#[allow(clippy::too_many_arguments)]
-pub fn water_lip(
-    heights: &mut [f32],
-    flags: &[u8],
-    x0: i32,
-    z0: i32,
-    width: u32,
-    span: u32,
-    meters_per_sample: f64,
-    originals: &[f32],
-    discs: &[f64],
-    wet: &[u8],
-    own: &[u8],
-    grid_i0: i32,
-    grid_j0: i32,
-    grid_width: u32,
-    step: u32,
-    texel: f64,
-    level: f64,
-    height: f64,
-) -> Result<Vec<i32>, JsError> {
-    let mut patch = edit_patch(heights, flags, x0, z0, width, span, meters_per_sample, &[originals.len()])?;
-    let wet = texel_grid(wet, grid_i0, grid_j0, grid_width, step)?;
-    let own = texel_grid(own, grid_i0, grid_j0, grid_width, step)?;
-    let shore = terrain::edit::Shore::new(texel);
-    Ok(terrain::edit::lip(&mut patch, discs, &wet, &own, originals, level, height, &shore).chunks())
-}
-
-/// Raises the bank of a remove stroke over a patch and returns the (cx, cy) of
-/// each chunk it changed. `levels` and `covered` are the planes of its
-/// `CutGrid`. See `terrain::edit::cut_bank`.
-#[wasm_bindgen(js_name = cutBank)]
-#[allow(clippy::too_many_arguments)]
-pub fn cut_bank(
-    heights: &mut [f32],
-    flags: &[u8],
-    x0: i32,
-    z0: i32,
-    width: u32,
-    span: u32,
-    meters_per_sample: f64,
-    discs: &[f64],
-    levels: &[f32],
-    covered: &[u8],
-    grid_i0: i32,
-    grid_j0: i32,
-    grid_width: u32,
-    step: u32,
-    texel: f64,
-    height: f64,
-) -> Result<Vec<i32>, JsError> {
-    let mut patch = edit_patch(heights, flags, x0, z0, width, span, meters_per_sample, &[])?;
-    let levels = texel_grid(levels, grid_i0, grid_j0, grid_width, step)?;
-    let covered = texel_grid(covered, grid_i0, grid_j0, grid_width, step)?;
-    if covered.values.len() != levels.values.len() {
-        return Err(JsError::new("Cut grid planes differ in size."));
-    }
-    let shore = terrain::edit::Shore::new(texel);
-    Ok(terrain::edit::cut_bank(&mut patch, discs, &levels, &covered, height, &shore).chunks())
 }

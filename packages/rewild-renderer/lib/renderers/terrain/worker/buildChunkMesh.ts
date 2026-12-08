@@ -9,7 +9,6 @@ import { PaintMask } from '../PaintMask';
 import { ScatterKillSet } from '../ScatterKillSet';
 import { ScatterInstances, scatterChunk } from '../Scatter';
 import { NeighbourWet, WaterMap, buildWaterMap } from '../WaterMap';
-import { WaterEdit } from '../WaterEdit';
 import { PouredLake } from '../WaterPours';
 import { Vector2 } from 'rewild-common';
 import { extractApronRing } from '../ApronRing';
@@ -48,9 +47,8 @@ export interface BuildChunkMeshRequest {
   scatterMask?: PaintMask;
   // Instances the author has plucked here, skipped by placement.
   scatterKills?: ScatterKillSet;
-  // The chunk's authored water, blended over the generated water map and read
-  // by placement's water conditions.
-  waterEdit?: WaterEdit;
+  // The pours covering the chunk or its neighbours, which build its water map
+  // and are read by placement's water conditions.
   pours?: PouredLake[];
   // The loaded neighbours' wet texels, read past the chunk's edges by the
   // water map's shore distance in place of the generated ones.
@@ -59,8 +57,8 @@ export interface BuildChunkMeshRequest {
   // edits, so this build leaves them out. Both are chunk-wide, not per LOD.
   skipSplat?: boolean;
   skipWater?: boolean;
-  // The chunk's mesh already matches these heights, as after a water edit or
-  // a neighbour's shore change, so the build leaves the mesh out and returns
+  // The chunk's mesh already matches these heights, as after a pour or a
+  // neighbour's shore change, so the build leaves the mesh out and returns
   // empty arrays for it.
   skipMesh?: boolean;
   // The chunk's resident shore distance, for the splat and scatter when
@@ -243,7 +241,6 @@ export function buildChunkMesh(
       climate,
       seaLevel,
       heights,
-      request.waterEdit ?? null,
       request.neighbourWet ?? null,
       request.pours ?? null
     );
@@ -268,7 +265,6 @@ export function buildChunkMesh(
       {
         biomeMask: request.biomeMask ?? null,
         seaLevel,
-        waterEdit: request.waterEdit ?? null,
         pours: request.pours ?? null,
         shore,
       }
@@ -301,7 +297,6 @@ export function buildChunkMesh(
         scatterMask: request.scatterMask ?? null,
         killSet: request.scatterKills ?? null,
         seaLevel,
-        waterEdit: request.waterEdit ?? null,
         pours: request.pours ?? null,
         shore,
       })

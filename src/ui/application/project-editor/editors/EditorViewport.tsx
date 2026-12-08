@@ -59,9 +59,9 @@ import { scatterPaintStore } from 'src/ui/stores/ScatterPaintStore';
 import { ScatterPaintToolbar } from './ScatterPaintToolbar';
 import { PositionReadout } from './PositionReadout';
 import { TerrainScatterPaintController } from './utils/TerrainScatterPaintController';
-import { waterBrushStore } from 'src/ui/stores/WaterBrushStore';
-import { WaterBrushToolbar } from './WaterBrushToolbar';
-import { TerrainWaterBrushController } from './utils/TerrainWaterBrushController';
+import { waterPinStore } from 'src/ui/stores/WaterPinStore';
+import { WaterPinToolbar } from './WaterPinToolbar';
+import { WaterPinController } from './utils/WaterPinController';
 import {
   DEFAULT_CAMERA_STATE,
   loadCameraState,
@@ -115,7 +115,7 @@ export class EditorViewport extends Component<Props> {
   placementSync: ConformedPlacementSync | null = null;
   biomePaintController: TerrainBiomePaintController | null = null;
   scatterPaintController: TerrainScatterPaintController | null = null;
-  waterBrushController: TerrainWaterBrushController | null = null;
+  waterPinController: WaterPinController | null = null;
   edgeWalkController: EdgeWalkController | null = null;
   selectedTransform: Transform | null = null;
   private didDrag = false;
@@ -191,7 +191,7 @@ export class EditorViewport extends Component<Props> {
         sculptStore.setEnabled(false);
         biomePaintStore.setEnabled(false);
         scatterPaintStore.setEnabled(false);
-        waterBrushStore.setEnabled(false);
+        waterPinStore.setEnabled(false);
         // A pending save would store the old level's camera under the new one.
         if (this.cameraSaveHandle !== null) {
           window.clearTimeout(this.cameraSaveHandle);
@@ -273,12 +273,20 @@ export class EditorViewport extends Component<Props> {
       this.render();
     });
 
-    this.on(waterBrushStore.dispatcher, () => {
-      if (!waterBrushStore.enabled) {
-        endWaterStroke();
-        this.waterBrushController?.hideCursor();
+    this.on(waterPinStore.dispatcher, (event) => {
+      const controller = this.waterPinController;
+      if (event.kind === 'flow') controller?.applyFlow();
+      else if (event.kind === 'delete')
+        controller
+          ?.deleteSelected()
+          .catch((err) => console.error('Failed to delete the water pin:', err));
+      else {
+        if (!waterPinStore.enabled) {
+          endPinDrag();
+          controller?.hideMarkers();
+        } else controller?.updateMarkers();
+        this.render();
       }
-      this.render();
     });
 
     const endSculptStroke = () => {
@@ -305,10 +313,10 @@ export class EditorViewport extends Component<Props> {
       if (this.orbitController) this.orbitController.enabled = true;
     };
 
-    const endWaterStroke = () => {
-      if (!this.waterBrushController?.isPainting) return;
-      this.waterBrushController.endStroke().catch((err) => {
-        console.error('Failed to save water edits:', err);
+    const endPinDrag = () => {
+      if (!this.waterPinController?.isDragging) return;
+      this.waterPinController.endDrag().catch((err) => {
+        console.error('Failed to save water pins:', err);
       });
       if (this.orbitController) this.orbitController.enabled = true;
     };
@@ -445,8 +453,8 @@ export class EditorViewport extends Component<Props> {
         biomePaintStore.setEnabled(false);
       } else if (event.code === 'Escape' && scatterPaintStore.enabled) {
         scatterPaintStore.setEnabled(false);
-      } else if (event.code === 'Escape' && waterBrushStore.enabled) {
-        waterBrushStore.setEnabled(false);
+      } else if (event.code === 'Escape' && waterPinStore.enabled) {
+        waterPinStore.setEnabled(false);
       } else if (event.code === 'Equal' || event.code === 'NumpadAdd') {
         this.gizmo?.increaseSize();
         this.updateGizmoScale();
@@ -542,9 +550,7 @@ export class EditorViewport extends Component<Props> {
         this.scatterPaintController = new TerrainScatterPaintController(
           this.renderer
         );
-        this.waterBrushController = new TerrainWaterBrushController(
-          this.renderer
-        );
+        this.waterPinController = new WaterPinController(this.renderer);
 
         this.installCameraObserver();
 
@@ -586,7 +592,7 @@ export class EditorViewport extends Component<Props> {
         sculptStore.enabled ||
         biomePaintStore.enabled ||
         scatterPaintStore.enabled ||
-        waterBrushStore.enabled
+        waterPinStore.enabled
       )
         return;
       if (this.didDrag) {
@@ -675,21 +681,17 @@ export class EditorViewport extends Component<Props> {
         return;
       }
 
-      if (waterBrushStore.enabled && this.waterBrushController) {
+      if (waterPinStore.enabled && this.waterPinController) {
         if (event.altKey) return;
 
-        const hit = this.waterBrushController.pickTerrain(
+        const hit = this.waterPinController.pickTerrain(
           createRaycaster(event.clientX, event.clientY)
         );
         if (hit) {
           this.orbitController?.cancelInteraction();
           if (this.orbitController) this.orbitController.enabled = false;
-          this.waterBrushController.beginStroke(
-            hit.point,
-            event.shiftKey,
-            event.clientY
-          );
-          document.addEventListener('mouseup', onWaterDocumentMouseUp);
+          this.waterPinController.beginDrag(hit.point);
+          document.addEventListener('mouseup', onPinDocumentMouseUp);
         }
         return;
       }
@@ -739,12 +741,10 @@ export class EditorViewport extends Component<Props> {
       endScatterStroke();
     };
 
-    const onWaterDocumentMouseUp = (event: MouseEvent) => {
+    const onPinDocumentMouseUp = (event: MouseEvent) => {
       if (event.button !== 0) return;
-      document.removeEventListener('mouseup', onWaterDocumentMouseUp);
-      // An add that found no water to read started no stroke.
-      if (this.waterBrushController?.isPainting) endWaterStroke();
-      else if (this.orbitController) this.orbitController.enabled = true;
+      document.removeEventListener('mouseup', onPinDocumentMouseUp);
+      endPinDrag();
     };
 
     const onMouseMove = (event: MouseEvent) => {
@@ -821,28 +821,13 @@ export class EditorViewport extends Component<Props> {
         return;
       }
 
-      if (waterBrushStore.enabled && this.waterBrushController) {
-        if (event.altKey && !this.waterBrushController.isPainting) {
-          this.waterBrushController.hideCursor();
-          return;
-        }
-
-        const hit = this.waterBrushController.pickTerrain(
-          createRaycaster(event.clientX, event.clientY)
-        );
-        if (this.waterBrushController.isPainting) {
-          this.waterBrushController.moveStroke(
-            hit?.point ?? null,
-            event.clientY
+      if (waterPinStore.enabled && this.waterPinController) {
+        if (this.waterPinController.isDragging) {
+          const hit = this.waterPinController.pickTerrain(
+            createRaycaster(event.clientX, event.clientY)
           );
-        } else if (hit) {
-          this.waterBrushController.prefetchEdits(
-            hit.point.x,
-            hit.point.z,
-            waterBrushStore.radius
-          );
-        }
-        this.waterBrushController.updateCursor(hit?.point ?? null);
+          this.waterPinController.moveDrag(hit?.point ?? null);
+        } else this.waterPinController.updateMarkers();
         return;
       }
 
@@ -1049,7 +1034,7 @@ export class EditorViewport extends Component<Props> {
     const scatterPaintToolbar = (
       <ScatterPaintToolbar />
     ) as ScatterPaintToolbar;
-    const waterBrushToolbar = (<WaterBrushToolbar />) as WaterBrushToolbar;
+    const waterPinToolbar = (<WaterPinToolbar />) as WaterPinToolbar;
     const loadingOverlay = (<Loading overlay label="Loading" />) as Loading;
     const errorBox = (
       <InfoBox variant="error" title="Could not open the level" />
@@ -1107,11 +1092,11 @@ export class EditorViewport extends Component<Props> {
       } else {
         scatterPaintToolbar.remove();
       }
-      if (waterBrushStore.enabled) {
-        if (!waterBrushToolbar.parentElement)
-          container.appendChild(waterBrushToolbar);
+      if (waterPinStore.enabled) {
+        if (!waterPinToolbar.parentElement)
+          container.appendChild(waterPinToolbar);
       } else {
-        waterBrushToolbar.remove();
+        waterPinToolbar.remove();
       }
       return container;
     };
@@ -1272,7 +1257,7 @@ export class EditorViewport extends Component<Props> {
     this.sculptController?.dispose();
     this.biomePaintController?.dispose();
     this.scatterPaintController?.dispose();
-    this.waterBrushController?.dispose();
+    this.waterPinController?.dispose();
     this.renderer.dispose();
   }
 }
