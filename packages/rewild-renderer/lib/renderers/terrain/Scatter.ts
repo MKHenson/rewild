@@ -6,7 +6,6 @@ import { PaintMask, paintMaskSize } from './PaintMask';
 import { getScatterLayerOrder } from './ScatterLayers';
 import { ScatterKillSet } from './ScatterKillSet';
 import { terrainGenerator } from './TerrainGenerator';
-import type { WaterEdit } from './WaterEdit';
 import { WATER_MAP_STEP } from './WaterMap';
 import { PouredLake, chunkWaterData } from './WaterPours';
 
@@ -72,9 +71,7 @@ export interface ScatterChunkOptions {
   withIds?: boolean;
   /** World height of the sea, which beaches and lakes are measured from. */
   seaLevel?: number;
-  /** The chunk's authored water, blended over the generated. */
-  waterEdit?: WaterEdit | null;
-  /** The poured lakes covering the chunk or its neighbours. */
+  /** The pours covering the chunk or its neighbours. */
   pours?: readonly PouredLake[] | null;
   /** The chunk's water map shore distance (WaterMap.shore), read by rules
    *  with a `shore` selector. Without it every point is 0 m from shore. */
@@ -115,10 +112,7 @@ export function scatterChunk(
   const region = options?.region;
   if (region) request.setRegion(region.x0, region.y0, region.x1, region.y1);
   request.setWithIds(options?.withIds === true);
-  const water = chunkWaterData(
-    options?.waterEdit ?? null,
-    options?.pours ?? null
-  );
+  const water = chunkWaterData(options?.pours ?? null);
   if (water) request.setWater(water);
   const shore = options?.shore;
   if (shore)

@@ -58,7 +58,7 @@ function setup(mode = 'wander') {
     new NamedMode(mode),
   ]);
   system.place(0, -8, 0, Math.PI / 2);
-  const breathing = new Breathing(BREATH, world, 1, () => 0);
+  const breathing = new Breathing(BREATH, 1, () => 0);
   const blows: number[][] = [];
   const run = (seconds: number) => {
     for (let t = 0; t < seconds; t += 0.05) {

@@ -24,12 +24,6 @@ import { ScatterKillSet, ScatterKillSetProvider } from './ScatterKillSet';
 import { TextureProperties } from '../../textures/Texture';
 import type { WaterMap } from './WaterMap';
 import { WATER_MAP_STEP } from './WaterMap';
-import {
-  WaterEdit,
-  WaterEditProvider,
-  createWaterEdit,
-  isWaterEditValid,
-} from './WaterEdit';
 import type { PouredLake } from './WaterPours';
 import { ChunkWater, WaterMapTextures } from '../water/ChunkWater';
 import type { TerrainUniforms } from '../../materials/uniforms/TerrainUniforms';
@@ -155,15 +149,12 @@ export class TerrainChunk implements IComponent {
   // with it after every edit.
   water: WaterMap | null = null;
   private waterVersion = -1;
-  // The chunk's authored water, or null when it has none. Read once on first
-  // use like the masks, and edited in place by the water tools.
-  waterEdit: WaterEdit | null = null;
-  // The poured lakes covering the chunk or its neighbours. Null until the
-  // first build asks for them.
+  // The pours covering the chunk or its neighbours. Null until a build asks
+  // for them.
   pours: PouredLake[] | null = null;
-  // Bumped when `waterEdit` changes, so the water map and the instances
-  // rebuild from it.
-  waterEditVersion = 0;
+  // Bumped when the pours around the chunk change, so the water map and the
+  // instances rebuild from them.
+  poursVersion = 0;
   // Bumped when a neighbour's wet texels change, so the water map rebuilds
   // its shore distance from them.
   shoreInputVersion = 0;
@@ -173,8 +164,6 @@ export class TerrainChunk implements IComponent {
   // all 0 when it is dry. Null before the first water build. Neighbours read
   // it for their shore distance.
   wetMask: Uint8Array | null = null;
-  private waterEditLookup: Promise<WaterEdit | null> | null = null;
-  private waterEditResolved = false;
   // `water` on the GPU, for the water and the terrain's wet band.
   private waterTextures: WaterMapTextures | null = null;
   // Draws `water`. Null while no water shows.
@@ -600,7 +589,7 @@ export class TerrainChunk implements IComponent {
       this.waterTextures?.dispose();
       this.waterTextures = null;
     }
-    return changed && (this.heightsAreEdited || this.waterEdit !== null);
+    return changed && (this.heightsAreEdited || this.poursVersion > 0);
   }
 
   /** Gives a terrain pass the chunk's water map, for its wet band. */
@@ -621,68 +610,11 @@ export class TerrainChunk implements IComponent {
         : null;
   }
 
-  /**
-   * Resolves this chunk's saved water edit, or null when its water has never
-   * been edited. Same one-lookup-per-chunk contract as resolveScatterMask; an
-   * edit that does not fit the chunk is discarded rather than misapplied.
-   */
-  resolveWaterEdit(
-    provider: WaterEditProvider | null
-  ): Promise<WaterEdit | null> {
-    if (this.waterEdit) return Promise.resolve(this.waterEdit);
-    if (!provider) {
-      this.waterEditResolved = true;
-      return Promise.resolve(null);
-    }
-    if (!this.waterEditLookup) {
-      this.waterEditLookup = provider(this.coord.x, this.coord.y).then(
-        (edit) => {
-          this.waterEditResolved = true;
-          if (!edit) return null;
-          if (!isWaterEditValid(edit, this.chunkSize)) {
-            console.warn(
-              `Chunk ${this.id} water edit does not fit the chunk — ignoring it.`
-            );
-            return null;
-          }
-          this.waterEdit = edit;
-          return edit;
-        },
-        (err) => {
-          this.waterEditResolved = true;
-          console.warn(`Chunk ${this.id} water edit read failed:`, err);
-          return null;
-        }
-      );
-    }
-    return this.waterEditLookup;
-  }
-
-  /** Whether the saved water edit has been read, so `waterEdit` is final. */
-  get waterEditIsResolved(): boolean {
-    return this.waterEditResolved;
-  }
-
-  /** The water edit a tool should change: created blank on first use, and
-   *  null until the saved one has been read. */
-  editableWaterEdit(): WaterEdit | null {
-    if (this.waterEdit) return this.waterEdit;
-    if (!this.waterEditResolved) return null;
-    this.waterEdit = createWaterEdit(this.chunkSize);
-    return this.waterEdit;
-  }
-
-  /** Replaces the water edit, e.g. to restore a captured one. */
-  setWaterEdit(edit: WaterEdit | null) {
-    this.waterEdit = edit;
-    this.waterEditLookup = Promise.resolve(edit);
-    this.waterEditResolved = true;
-    this.bumpWaterEditVersion();
-  }
-
-  // Marks the water map and the instances stale after the water edit changed.
-  bumpWaterEditVersion() {
-    this.waterEditVersion++;
+  // Drops the pours after they changed, so the next build asks for them
+  // again, and marks the water map and the instances stale.
+  invalidatePours() {
+    this.pours = null;
+    this.poursVersion++;
     this.scatterInputVersion++;
   }
 
@@ -695,10 +627,10 @@ export class TerrainChunk implements IComponent {
 
   // Everything besides the heights the water map is built from. Only rises.
   get waterInputVersion(): number {
-    return this.waterEditVersion + this.shoreInputVersion;
+    return this.poursVersion + this.shoreInputVersion;
   }
 
-  // The resident water map predates the latest water edit or neighbour change.
+  // The resident water map predates the latest pours or neighbour change.
   waterIsStale(): boolean {
     return this.waterInputBuilt !== this.waterInputVersion;
   }

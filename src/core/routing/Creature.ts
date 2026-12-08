@@ -235,7 +235,6 @@ export class Creature extends SkinnedAsset implements Damageable {
       if (this.preset.breath)
         this.breathing = new Breathing(
           this.preset.breath,
-          world,
           this.transform.scale.x
         );
       if (this.preset.calls) this.calls = new Calls(this.preset.calls);

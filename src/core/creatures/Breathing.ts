@@ -1,6 +1,5 @@
 import { Vector3 } from 'rewild-common';
 import { BreathSettings } from './CreaturePresets';
-import { CreatureWorld } from './Habitat';
 import { MovementSystem, WAVES_BREATH } from './MovementSystem';
 
 /** Metres from its place at the surface within which it counts as up. */
@@ -31,7 +30,6 @@ export class Breathing {
 
   constructor(
     readonly settings: BreathSettings,
-    private readonly world: CreatureWorld,
     /** Scale it is drawn at, which sizes its depth and blowhole. */
     private readonly scale = 1,
     private readonly random: () => number = Math.random

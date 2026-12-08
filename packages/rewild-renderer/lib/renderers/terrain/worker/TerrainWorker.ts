@@ -4,24 +4,23 @@ import { buildChunkMesh } from './buildChunkMesh';
 import { waterMapTransferables } from '../WaterMap';
 import { loadRewildWasm } from '../../../wasm/RewildWasm';
 import { resolveClimatePreset } from '../Biomes';
-import { pourLake } from '../WaterPours';
+import { pourWater } from '../WaterPours';
 
 const wasmReady = loadRewildWasm(wasmUrl);
 
 self.onmessage = async (event: MessageEvent) => {
   await wasmReady;
   if (event.data.type === 'pour') {
-    const { seed, climatePreset, seaLevel, chunkSize, step, cellX, cellY } =
+    const { seed, climatePreset, seaLevel, chunkSize, step, origin, known } =
       event.data;
-    const result = pourLake(
+    const result = pourWater(
       seed,
       resolveClimatePreset(climatePreset),
       seaLevel,
       chunkSize,
       step,
-      cellX,
-      cellY,
-      event.data.known
+      origin,
+      known
     );
     self.postMessage(result, {
       transfer: result.lake

@@ -1,13 +1,18 @@
-import { ChunkWaterData } from '../../../../rewild-wasm/pkg/rewild_wasm';
+import {
+  ChunkWaterData,
+  PourBuild,
+} from '../../../../rewild-wasm/pkg/rewild_wasm';
 import { ClimateConfig } from './Biomes';
-import { findLakes, waterEditData } from './Lakes';
+import { findLakes } from './Lakes';
+import { TERRAIN_METERS_PER_SAMPLE } from './MeshGenerator';
 import { terrainGenerator } from './TerrainGenerator';
-import type { WaterEdit } from './WaterEdit';
+import type { WaterPin } from './WaterPins';
 
-// Generated lakes as water pins, poured in Rust (crates/terrain/src/pour.rs).
-// A pour fills a lake from its pin until it finds a way out, grows as large as
-// its flow allows or reaches the sample cap. Footprints are a cache: never
-// saved, poured again from the heights whenever they are needed.
+// Where water stands, poured in Rust (crates/terrain/src/pour.rs). A pour
+// fills from a start until it finds a way out, grows as large as its flow
+// allows or reaches the sample cap. Three things pour: generated lakes, placed
+// pins, and the sea into sculpted chunks. Footprints are a cache: never saved,
+// poured again from the heights and the pins whenever they are needed.
 //
 // Positions are samples on the world grid: sample (i, j) sits at world
 // (i, −j) × metres per sample.
@@ -15,6 +20,23 @@ import type { WaterEdit } from './WaterEdit';
 export type PourLimit = 'outlet' | 'flow' | 'cap';
 
 const LIMITS: PourLimit[] = ['outlet', 'flow', 'cap'];
+
+/** What a pour starts from. */
+export type PourOrigin =
+  | { kind: 'lake'; cellX: number; cellY: number }
+  | { kind: 'pin'; pin: WaterPin }
+  | { kind: 'sea'; cx: number; cy: number };
+
+export function pourKey(origin: PourOrigin): string {
+  switch (origin.kind) {
+    case 'lake':
+      return `lake:${origin.cellX},${origin.cellY}`;
+    case 'pin':
+      return `pin:${origin.pin.id}`;
+    case 'sea':
+      return `sea:${origin.cx},${origin.cy}`;
+  }
+}
 
 export interface PourOutlet {
   i: number;
@@ -28,13 +50,13 @@ export interface PourOutlet {
 }
 
 export interface PouredLake {
-  cellX: number;
-  cellY: number;
+  origin: PourOrigin;
+  key: string;
   bodyId: number;
   /** World height of the surface. */
   level: number;
   limit: PourLimit;
-  /** The sample the water started from. */
+  /** The sample the water filled from: a placed pin's settles downhill. */
   pinI: number;
   pinJ: number;
   outlet: PourOutlet | null;
@@ -64,44 +86,18 @@ export interface PourResult {
   read: Int32Array;
 }
 
-/**
- * Pours the generated lake of cell (`cellX`, `cellY`) over the generator's
- * heights and `known` ones. Its lake is null where the cell holds none.
- */
-export function pourLake(
-  seed: number,
-  climate: ClimateConfig,
-  seaLevel: number,
+function pouredLake(
+  built: PourBuild,
+  origin: PourOrigin,
   chunkSize: number,
-  step: number,
-  cellX: number,
-  cellY: number,
-  known: readonly KnownHeights[]
-): PourResult {
-  const plane = chunkSize * chunkSize;
-  const coords = new Int32Array(known.length * 2);
-  const heights = new Float32Array(known.length * plane);
-  known.forEach((k, n) => {
-    coords[n * 2] = k.cx;
-    coords[n * 2 + 1] = k.cy;
-    heights.set(k.heights, n * plane);
-  });
-  const built = terrainGenerator(seed, climate, seaLevel).pourLake(
-    chunkSize,
-    step,
-    cellX,
-    cellY,
-    coords,
-    heights
-  );
-  if (!built) return { lake: null, read: new Int32Array(0) };
-
+  step: number
+): PouredLake {
   const outlet = built.outlet();
   const bounds = built.bounds();
   const start = built.start();
-  const lake: PouredLake = {
-    cellX,
-    cellY,
+  return {
+    origin,
+    key: pourKey(origin),
     bodyId: built.bodyId,
     level: built.level,
     limit: LIMITS[built.limit],
@@ -127,22 +123,84 @@ export function pourLake(
     chunks: built.coverageChunks(),
     coverage: built.takeCoverage(),
   };
-  const read = built.read();
+}
+
+/**
+ * Pours from `origin` over the generator's heights and `known` ones. The lake
+ * is null where a generated cell holds none or nothing joins the sea.
+ */
+export function pourWater(
+  seed: number,
+  climate: ClimateConfig,
+  seaLevel: number,
+  chunkSize: number,
+  step: number,
+  origin: PourOrigin,
+  known: readonly KnownHeights[]
+): PourResult {
+  const plane = chunkSize * chunkSize;
+  const coords = new Int32Array(known.length * 2);
+  const heights = new Float32Array(known.length * plane);
+  known.forEach((k, n) => {
+    coords[n * 2] = k.cx;
+    coords[n * 2 + 1] = k.cy;
+    heights.set(k.heights, n * plane);
+  });
+  const generator = terrainGenerator(seed, climate, seaLevel);
+
+  let built: PourBuild | undefined;
+  let read: Int32Array;
+  if (origin.kind === 'sea') {
+    const sea = generator.pourSea(
+      chunkSize,
+      step,
+      origin.cx,
+      origin.cy,
+      coords,
+      heights
+    );
+    built = sea.takePour();
+    read = sea.read();
+    sea.free();
+  } else {
+    if (origin.kind === 'lake')
+      built = generator.pourLake(
+        chunkSize,
+        step,
+        origin.cellX,
+        origin.cellY,
+        coords,
+        heights
+      );
+    else {
+      const { pin } = origin;
+      built = generator.pourPin(
+        chunkSize,
+        step,
+        pin.id,
+        pin.x,
+        pin.z,
+        pin.flow,
+        coords,
+        heights
+      );
+    }
+    read = built ? built.read() : new Int32Array(0);
+  }
+  if (!built) return { lake: null, read };
+  const lake = pouredLake(built, origin, chunkSize, step);
   built.free();
   return { lake, read };
 }
 
-/** A chunk's edit and the poured lakes around it, copied for one Rust call,
- *  which takes ownership of it. */
+/** The pours around a chunk, copied for one Rust call, which takes ownership
+ *  of them. */
 export function chunkWaterData(
-  edit: WaterEdit | null,
   pours: readonly PouredLake[] | null
 ): ChunkWaterData | undefined {
-  if (!edit && !pours?.length) return undefined;
+  if (!pours?.length) return undefined;
   const data = new ChunkWaterData();
-  const editData = waterEditData(edit);
-  if (editData) data.setEdit(editData);
-  for (const lake of pours ?? []) {
+  for (const lake of pours) {
     const sea = lake.outlet?.sea
       ? new Int32Array([lake.outlet.i, lake.outlet.j])
       : new Int32Array(0);
@@ -170,6 +228,52 @@ export function pourReaches(lake: PouredLake, cx: number, cy: number): boolean {
   return false;
 }
 
+/**
+ * Whether a change to the ground over the inclusive sample box (i0, j0)–(i1,
+ * j1) can move `lake`: the box comes within `margin` samples of its water,
+ * its start, its outlet or a placed pin it ran down from.
+ */
+export function pourTouches(
+  lake: PouredLake,
+  i0: number,
+  j0: number,
+  i1: number,
+  j1: number,
+  margin: number
+): boolean {
+  let li0 = lake.pinI;
+  let lj0 = lake.pinJ;
+  let li1 = lake.pinI;
+  let lj1 = lake.pinJ;
+  const { bounds, outlet } = lake;
+  if (bounds) {
+    li0 = Math.min(li0, bounds.i0);
+    lj0 = Math.min(lj0, bounds.j0);
+    li1 = Math.max(li1, bounds.i1);
+    lj1 = Math.max(lj1, bounds.j1);
+  }
+  if (outlet) {
+    li0 = Math.min(li0, outlet.i);
+    lj0 = Math.min(lj0, outlet.j);
+    li1 = Math.max(li1, outlet.i);
+    lj1 = Math.max(lj1, outlet.j);
+  }
+  if (lake.origin.kind === 'pin') {
+    const pi = Math.round(lake.origin.pin.x / TERRAIN_METERS_PER_SAMPLE);
+    const pj = Math.round(-lake.origin.pin.z / TERRAIN_METERS_PER_SAMPLE);
+    li0 = Math.min(li0, pi);
+    lj0 = Math.min(lj0, pj);
+    li1 = Math.max(li1, pi);
+    lj1 = Math.max(lj1, pj);
+  }
+  return (
+    i0 <= li1 + margin &&
+    i1 >= li0 - margin &&
+    j0 <= lj1 + margin &&
+    j1 >= lj0 - margin
+  );
+}
+
 export interface WaterPourHost {
   /** LOD-0 samples per chunk side. */
   readonly chunkSize: number;
@@ -178,11 +282,7 @@ export interface WaterPourHost {
   readonly climate: ClimateConfig;
   readonly seaLevel: number;
   /** Runs a pour on a terrain worker. */
-  pour(
-    cellX: number,
-    cellY: number,
-    known: readonly KnownHeights[]
-  ): Promise<PourResult>;
+  pour(origin: PourOrigin, known: readonly KnownHeights[]): Promise<PourResult>;
   /** A sculpted chunk's heights, in memory or saved, or null where the
    *  generator builds it. */
   sculptedHeights(cx: number, cy: number): Promise<Float32Array | null>;
@@ -192,52 +292,101 @@ export interface WaterPourHost {
 const MAX_POUR_ROUNDS = 4;
 
 /**
- * The generated lakes poured so far, kept in memory. A chunk asks for the
- * lakes around it before it builds its water.
+ * The pours so far, kept in memory, and the level's placed pins. A chunk asks
+ * for the pours around it before it builds its water.
  */
 export class WaterPours {
   private poured = new Map<string, Promise<PouredLake | null>>();
   private settled = new Map<string, PouredLake>();
+  private placed = new Map<number, WaterPin>();
+  private pinsReady: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly host: WaterPourHost) {}
 
-  /** Every lake poured so far. */
+  /** Every pour settled so far. */
   get lakes(): readonly PouredLake[] {
     return [...this.settled.values()];
   }
 
-  /** The poured lakes covering chunk (cx, cy) or its neighbours, pouring any
-   *  that have not been. */
+  /** The level's placed pins. */
+  get pins(): readonly WaterPin[] {
+    return [...this.placed.values()];
+  }
+
+  /** The settled pour of `key`, if any. */
+  settledPour(key: string): PouredLake | null {
+    return this.settled.get(key) ?? null;
+  }
+
+  /** Chunks wait on `ready` before they ask for the pins around them. */
+  waitForPins(ready: Promise<unknown>): void {
+    this.pinsReady = ready.catch(() => undefined);
+  }
+
+  /** Replaces the placed pins, forgetting the old ones' footprints. */
+  setPins(pins: readonly WaterPin[]): void {
+    for (const id of this.placed.keys()) this.forget(`pin:${id}`);
+    this.placed = new Map(pins.map((pin) => [pin.id, pin]));
+  }
+
+  /** Places `pin` or replaces the one with its id, and pours it again. */
+  setPin(pin: WaterPin): Promise<PouredLake | null> {
+    this.placed.set(pin.id, pin);
+    return this.repour({ kind: 'pin', pin });
+  }
+
+  /** Removes pin `id` and its footprint. */
+  removePin(id: number): void {
+    this.placed.delete(id);
+    this.forget(`pin:${id}`);
+  }
+
+  /** The pours covering chunk (cx, cy) or its neighbours, pouring any that
+   *  have not been. */
   async around(cx: number, cy: number): Promise<PouredLake[]> {
+    await this.pinsReady;
+    const pending: Promise<PouredLake | null>[] = [];
+    for (const pin of this.placed.values())
+      pending.push(this.pour({ kind: 'pin', pin }));
+
     const { chunkSize, seed, climate, seaLevel } = this.host;
-    if (!climate.lakes) return [];
-    const span = chunkSize - 1;
-    const half = chunkSize / 2;
-    const lakes = findLakes(
-      seed,
-      climate,
-      seaLevel,
-      (cx - 1) * span - half,
-      -(cy + 1) * span - half,
-      (cx + 1) * span + half,
-      -(cy - 1) * span + half
-    );
-    const poured = await Promise.all(
-      lakes.map((lake) => this.pour(lake.cellX, lake.cellY))
-    );
+    if (climate.lakes) {
+      const span = chunkSize - 1;
+      const half = chunkSize / 2;
+      const lakes = findLakes(
+        seed,
+        climate,
+        seaLevel,
+        (cx - 1) * span - half,
+        -(cy + 1) * span - half,
+        (cx + 1) * span + half,
+        -(cy - 1) * span + half
+      );
+      for (const lake of lakes)
+        pending.push(
+          this.pour({ kind: 'lake', cellX: lake.cellX, cellY: lake.cellY })
+        );
+    }
+
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++)
+        pending.push(this.pour({ kind: 'sea', cx: cx + dx, cy: cy + dy }));
+
+    const poured = await Promise.all(pending);
     return poured.filter(
       (lake): lake is PouredLake => !!lake && pourReaches(lake, cx, cy)
     );
   }
 
-  /** The lake of cell (cellX, cellY), poured once and kept. */
-  pour(cellX: number, cellY: number): Promise<PouredLake | null> {
-    const key = `${cellX},${cellY}`;
+  /** The pour from `origin`, poured once and kept. */
+  pour(origin: PourOrigin): Promise<PouredLake | null> {
+    const key = pourKey(origin);
     let pending = this.poured.get(key);
     if (!pending) {
-      pending = this.run(cellX, cellY).then((lake) => {
-        if (lake && this.poured.get(key) === pending)
-          this.settled.set(key, lake);
+      pending = this.run(origin).then((lake) => {
+        if (this.poured.get(key) !== pending) return lake;
+        if (lake) this.settled.set(key, lake);
+        else this.settled.delete(key);
         return lake;
       });
       this.poured.set(key, pending);
@@ -245,27 +394,43 @@ export class WaterPours {
     return pending;
   }
 
-  /** Pours the lake of cell (cellX, cellY) again, replacing what was kept. */
-  repour(cellX: number, cellY: number): Promise<PouredLake | null> {
-    const key = `${cellX},${cellY}`;
-    this.poured.delete(key);
-    this.settled.delete(key);
-    return this.pour(cellX, cellY);
+  /** Pours from `origin` again, replacing what was kept. */
+  repour(origin: PourOrigin): Promise<PouredLake | null> {
+    this.poured.delete(pourKey(origin));
+    return this.pour(origin);
   }
 
-  /** Forgets every footprint: the world they were poured over changed. */
+  /** Forgets every footprint, keeping the pins: the world they were poured
+   *  over changed. */
   clear(): void {
     this.poured.clear();
     this.settled.clear();
   }
 
+  private forget(key: string): void {
+    this.poured.delete(key);
+    this.settled.delete(key);
+  }
+
   // A pour reads the generator wherever it is not handed heights. When it
-  // read a sculpted chunk it was not given, it pours again with it.
-  private async run(cellX: number, cellY: number): Promise<PouredLake | null> {
+  // read a sculpted chunk it was not given, it pours again with it. The sea
+  // pours only into sculpted chunks with ground below sea level.
+  private async run(origin: PourOrigin): Promise<PouredLake | null> {
     const known = new Map<string, KnownHeights>();
+    if (origin.kind === 'sea') {
+      const heights = await this.host.sculptedHeights(origin.cx, origin.cy);
+      const sea = this.host.seaLevel;
+      if (!heights || !heights.some((h) => h < sea)) return null;
+      known.set(`${origin.cx},${origin.cy}`, {
+        cx: origin.cx,
+        cy: origin.cy,
+        heights,
+      });
+    }
+
     let result: PourResult | null = null;
     for (let round = 0; round < MAX_POUR_ROUNDS; round++) {
-      result = await this.host.pour(cellX, cellY, [...known.values()]);
+      result = await this.host.pour(origin, [...known.values()]);
       const { read } = result;
       let added = false;
       for (let n = 0; n < read.length; n += 2) {

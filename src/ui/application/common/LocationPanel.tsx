@@ -77,8 +77,11 @@ function formatDistance(metres: number): string {
     : `${(metres / 1000).toFixed(1)} km`;
 }
 
-// Generated lakes set the top bit of their body ID; the editor's do not.
+// Generated lakes set the top bit of their body ID, placed pins the next.
+// Mirrors lake_body_id in lakes.rs and pin_body_id in pour.rs.
 const GENERATED_LAKE_BIT = 0x80000000;
+const PIN_LAKE_BIT = 0x40000000;
+const PIN_ID_MASK = 0x3fffffff;
 
 // The water body showing under world (x, z) in its loaded chunk, or null.
 function waterUnder(
@@ -113,33 +116,33 @@ function waterUnder(
       ? 'Sea'
       : (id & GENERATED_LAKE_BIT) !== 0
       ? 'Generated lake'
-      : 'Painted lake';
+      : (id & PIN_LAKE_BIT) !== 0
+      ? `Pin lake ${id & PIN_ID_MASK}`
+      : `Lake ${id}`;
   const depth =
     ground === null ? '' : ` · ${(body.level - ground).toFixed(1)} m deep`;
-  return `${kind} ${
-    id === OCEAN_BODY_ID ? '' : `${id} `
-  }under you · level ${body.level.toFixed(1)} m${depth}`;
+  return `${kind} under you · level ${body.level.toFixed(1)} m${depth}`;
 }
 
-const PAINTED_SEARCH_METRES = 1000;
+const PIN_LAKE_SEARCH_METRES = 1000;
 
-interface PaintedWater {
+interface PinLake {
   id: number;
   level: number;
   distance: number;
 }
 
-// The nearest texel of a painted lake within PAINTED_SEARCH_METRES of world
+// The nearest texel of a pin's lake within PIN_LAKE_SEARCH_METRES of world
 // (x, z), over the loaded chunks' water maps, where its water shows.
-function nearestPainted(
+function nearestPinLake(
   renderer: Renderer,
   x: number,
   z: number
-): PaintedWater | null {
+): PinLake | null {
   const terrain = renderer.terrainRenderer;
   const span = terrain.chunkSize;
-  const reach = PAINTED_SEARCH_METRES;
-  let best: PaintedWater | null = null;
+  const reach = PIN_LAKE_SEARCH_METRES;
+  let best: PinLake | null = null;
   for (
     let cy = Math.round((z - reach) / span);
     cy <= Math.round((z + reach) / span);
@@ -159,8 +162,7 @@ function nearestPainted(
           const id = water.bodyIds[t];
           if (
             water.coverage[t] === 0 ||
-            id === OCEAN_BODY_ID ||
-            (id & GENERATED_LAKE_BIT) !== 0 ||
+            (id & PIN_LAKE_BIT) === 0 ||
             fromFloat16(water.heights[t]) >= fromFloat16(water.level[t])
           )
             continue;
@@ -170,7 +172,7 @@ function nearestPainted(
           );
           if (d > reach || (best && d >= best.distance)) continue;
           best = {
-            id,
+            id: id & PIN_ID_MASK,
             level: water.baseLevel + fromFloat16(water.level[t]),
             distance: d,
           };
@@ -179,16 +181,16 @@ function nearestPainted(
   return best;
 }
 
-function describePainted(painted: PaintedWater): string {
-  return `Painted lake ${painted.id} ${formatDistance(
-    painted.distance
-  )} away · level ${painted.level.toFixed(1)} m`;
+function describePinLake(lake: PinLake): string {
+  return `Pin lake ${lake.id} ${formatDistance(
+    lake.distance
+  )} away · level ${lake.level.toFixed(1)} m`;
 }
 
 /**
  * Where a point is: its world position, the climate biomes and the sea biomes
  * under it, the ground height, the water under it or else the nearest lake,
- * painted or generated, and the weather state and the ones coming. Refreshes
+ * a pin's or generated, and the weather state and the ones coming. Refreshes
  * while mounted.
  */
 @register('x-location-panel')
@@ -282,10 +284,10 @@ export class LocationPanel extends Component<Props> {
         lakeValue.textContent = under;
         return;
       }
-      const painted = nearestPainted(renderer, position.x, position.z);
+      const pinLake = nearestPinLake(renderer, position.x, position.z);
       if (!climate.lakes) {
-        lakeValue.textContent = painted
-          ? describePainted(painted)
+        lakeValue.textContent = pinLake
+          ? describePinLake(pinLake)
           : 'None in this climate';
         return;
       }
@@ -332,8 +334,8 @@ export class LocationPanel extends Component<Props> {
           nearest = lake;
         }
       }
-      if (painted && painted.distance < nearestDistance) {
-        lakeValue.textContent = describePainted(painted);
+      if (pinLake && pinLake.distance < nearestDistance) {
+        lakeValue.textContent = describePinLake(pinLake);
         return;
       }
       if (!nearest) {

@@ -1,4 +1,3 @@
-import { WaterEditData } from '../../../../rewild-wasm/pkg/rewild_wasm';
 import { ClimateConfig } from './Biomes';
 import { TERRAIN_METERS_PER_SAMPLE } from './MeshGenerator';
 import { terrainGenerator } from './TerrainGenerator';
@@ -8,7 +7,6 @@ import {
   OCEAN_WATER,
   getWaterTypeIndex,
 } from './Water';
-import type { WaterEdit } from './WaterEdit';
 import type { PouredLake } from './WaterPours';
 
 // Seeded lakes, generated in Rust (crates/terrain/src/lakes.rs): at most one
@@ -23,7 +21,7 @@ export const OCEAN_BODY_ID = 0;
 export interface Lake {
   cellX: number;
   cellY: number;
-  /** Has the top bit set, so it is never the ocean's or an edited body's. */
+  /** Has the top bit set, so it is never the ocean's or a pin's. */
   bodyId: number;
   /** Centre, in lake space. */
   u: number;
@@ -53,18 +51,15 @@ export interface Lake {
   irregularity: number;
 }
 
-/**
- * What the edit rules know about one body of water. A generated body is
- * rebuilt from the seed, so it costs nothing to save until it is edited.
- */
+/** One body of water a chunk's water map holds. */
 export interface WaterBody {
-  /** OCEAN_BODY_ID, or the lake's bodyId. */
+  /** OCEAN_BODY_ID, or the pour's bodyId. */
   id: number;
   /** World height of the surface. */
   level: number;
   /** The lowest point of the rim: the level cannot rise above it. */
   spillHeight: number;
-  /** Palette weights for new water in this body, MAX_WATER_TYPES long. */
+  /** Palette weights of the body's water, MAX_WATER_TYPES long. */
   typeWeights: number[];
 }
 
@@ -84,16 +79,6 @@ export function oceanBody(climate: ClimateConfig, seaLevel: number): WaterBody {
     level: seaLevel,
     spillHeight: seaLevel,
     typeWeights: bodyWeights(climate, OCEAN_WATER),
-  };
-}
-
-/** A generated lake's record. A lagoon's new water starts as lake water too. */
-export function lakeBody(lake: Lake, climate: ClimateConfig): WaterBody {
-  return {
-    id: lake.bodyId,
-    level: lake.level,
-    spillHeight: lake.spillHeight,
-    typeWeights: bodyWeights(climate, LAKE_WATER),
   };
 }
 
@@ -183,19 +168,4 @@ export function lakeSpaceToWorld(
 ): void {
   out[0] = (u + 0.5) * TERRAIN_METERS_PER_SAMPLE;
   out[1] = -(v + 0.5) * TERRAIN_METERS_PER_SAMPLE;
-}
-
-/** `edit` copied for one Rust call, which takes ownership of it. */
-export function waterEditData(
-  edit: WaterEdit | null
-): WaterEditData | undefined {
-  if (!edit) return undefined;
-  const { mask } = edit;
-  return new WaterEditData(
-    mask.weights,
-    mask.size,
-    mask.step,
-    edit.level,
-    edit.bodyIds
-  );
 }

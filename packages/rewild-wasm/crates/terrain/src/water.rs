@@ -1,6 +1,5 @@
 //! Where a chunk's water is, how high, and what kind: the ocean from the
-//! continent, the poured lakes that reach the chunk, and the chunk's edit
-//! blended over both (see `WaterEdit.ts`).
+//! continent and the pours that reach the chunk.
 //!
 //! Texels sit on chunk samples every `step` samples, so neighbouring chunks
 //! share their edge texels. The ocean reads the climate grid the heights read,
@@ -58,108 +57,6 @@ const LAGOON_BLEND_FROM: f64 = 0.2;
 
 pub(crate) const OCEAN_WATER: &str = "ocean";
 const LAKE_WATER: &str = "lake";
-
-// Planes of a water edit's mask. See `WaterEdit.ts`.
-const EDIT_AUTHORITY: usize = 0;
-const EDIT_COVERAGE: usize = 1;
-const EDIT_TYPES: usize = 2;
-pub const EDIT_CHANNELS: usize = EDIT_TYPES + MAX_WATER_TYPES;
-
-/// A chunk's authored water: channel-major u8 planes of `size` × `size`
-/// texels, one texel every `step` samples, with a level and a body per texel.
-pub struct WaterEdit {
-    pub size: usize,
-    pub step: f64,
-    pub weights: Vec<u8>,
-    pub level: Vec<f32>,
-    pub body_ids: Vec<u32>,
-}
-
-/// An edit at one point.
-#[derive(Default)]
-struct EditSample {
-    authority: f64,
-    coverage: f64,
-    level: f64,
-    body_id: u32,
-    types: [f64; MAX_WATER_TYPES],
-}
-
-impl WaterEdit {
-    /// Bilinear at sample (x, y). The level is weighted by each corner's
-    /// authority, since a texel the edit does not own has no level; the body
-    /// is the corner that owns most.
-    fn sample(&self, x: f64, y: f64) -> EditSample {
-        let max = self.size - 1;
-        let (fx, fy) = (x / self.step, y / self.step);
-        let x0 = (fast_max(fx.floor(), 0.0) as usize).min(max);
-        let y0 = (fast_max(fy.floor(), 0.0) as usize).min(max);
-        let x1 = if x0 < max { x0 + 1 } else { x0 };
-        let y1 = if y0 < max { y0 + 1 } else { y0 };
-        let tx = (fx - x0 as f64).clamp(0.0, 1.0);
-        let ty = (fy - y0 as f64).clamp(0.0, 1.0);
-        let plane = self.size * self.size;
-
-        let mut out = EditSample::default();
-        let (mut level_weight, mut owner) = (0.0, 0.0);
-        for corner in 0..4 {
-            let cx = if corner & 1 != 0 { x1 } else { x0 };
-            let cy = if corner & 2 != 0 { y1 } else { y0 };
-            let w = (if corner & 1 != 0 { tx } else { 1.0 - tx }) * (if corner & 2 != 0 { ty } else { 1.0 - ty });
-            if w <= 0.0 {
-                continue;
-            }
-            let t = cy * self.size + cx;
-            let channel = |c: usize| self.weights[c * plane + t] as f64 / 255.0;
-            let authority = channel(EDIT_AUTHORITY);
-            out.authority += w * authority;
-            out.coverage += w * channel(EDIT_COVERAGE);
-            for (c, ty) in out.types.iter_mut().enumerate() {
-                *ty += w * channel(EDIT_TYPES + c);
-            }
-            let owned = w * authority;
-            if owned > 0.0 {
-                out.level += owned * self.level[t] as f64;
-                level_weight += owned;
-                if owned > owner {
-                    owner = owned;
-                    out.body_id = self.body_ids[t];
-                }
-            }
-        }
-        if level_weight > 0.0 {
-            out.level /= level_weight;
-        }
-        out
-    }
-
-    /// Blends the edit at sample (x, y) over the generated `water`. Each side
-    /// counts by its coverage times its share of the authority, so an edit
-    /// that removes water leaves the level alone.
-    pub(crate) fn apply(&self, x: f64, y: f64, water: &mut WaterPoint) {
-        let edit = self.sample(x, y);
-        if edit.authority <= 0.0 {
-            return;
-        }
-        let generated = water.coverage * (1.0 - edit.authority);
-        let edited = edit.coverage * edit.authority;
-        let total = generated + edited;
-        water.coverage = total;
-        if total <= 0.0 {
-            water.types = [0.0; MAX_WATER_TYPES];
-            return;
-        }
-        if edited > 0.0 {
-            water.level = (generated * water.level + edited * edit.level) / total;
-        }
-        for (ty, edited_ty) in water.types.iter_mut().zip(edit.types) {
-            *ty = (generated * *ty + edited * edited_ty) / total;
-        }
-        if edited >= generated {
-            water.body_id = edit.body_id;
-        }
-    }
-}
 
 /// A poured lake as a chunk's water reads it. Positions are samples on the
 /// world grid (see `pour`).
@@ -269,8 +166,12 @@ impl PouredWater {
         (top * (1.0 - ty) + bottom * ty, true)
     }
 
-    // Share of the way from the pin to the sea at world sample (i, j).
+    // Share of the way from the pin to the sea at world sample (i, j). The
+    // sea's own pour is sea water throughout.
     fn toward_sea(&self, i: f64, j: f64) -> f64 {
+        if self.body_id == OCEAN_BODY_ID {
+            return 1.0;
+        }
         let Some((si, sj)) = self.sea else {
             return 0.0;
         };
@@ -280,11 +181,10 @@ impl PouredWater {
     }
 }
 
-/// The water a chunk is built from beside the ocean: the poured lakes that
-/// reach it or its neighbours, and its edit.
+/// The water a chunk is built from beside the ocean: the pours that reach it
+/// or its neighbours.
 #[derive(Default)]
 pub struct ChunkWater {
-    pub edit: Option<WaterEdit>,
     pub pours: Vec<PouredWater>,
 }
 
@@ -308,8 +208,8 @@ fn water_type(names: &[String], name: &str) -> Option<usize> {
     names.iter().position(|n| n == name).filter(|&i| i < MAX_WATER_TYPES)
 }
 
-/// The water of one chunk: the ocean from the continent, the poured lakes that
-/// reach it, and its edit over both.
+/// The water of one chunk: the ocean from the continent and the pours that
+/// reach it.
 pub struct WaterSampler {
     lakes: Vec<Lake>,
     pours: Vec<PouredWater>,
@@ -319,7 +219,6 @@ pub struct WaterSampler {
     origin: (f64, f64),
     ocean_type: Option<usize>,
     lake_type: Option<usize>,
-    edit: Option<WaterEdit>,
 }
 
 impl WaterSampler {
@@ -338,7 +237,6 @@ impl WaterSampler {
             origin,
             ocean_type: water_type(&names, OCEAN_WATER),
             lake_type: water_type(&names, LAKE_WATER),
-            edit: water.edit,
         }
     }
 
@@ -357,14 +255,6 @@ impl WaterSampler {
 
     /// The water at chunk sample (x, y), in 0..chunk_size - 1.
     pub fn sample(&self, x: f64, y: f64) -> WaterPoint {
-        let mut water = self.generated(x, y);
-        if let Some(edit) = &self.edit {
-            edit.apply(x, y, &mut water);
-        }
-        water
-    }
-
-    fn generated(&self, x: f64, y: f64) -> WaterPoint {
         let mut water = WaterPoint { level: self.sea_level, body_id: OCEAN_BODY_ID, ..Default::default() };
         let (i, j) = (x + self.origin.0 + 0.5, y + self.origin.1 + 0.5);
         for pour in &self.pours {
@@ -442,9 +332,8 @@ pub fn water_map_size(chunk_size: usize, step: usize) -> usize {
     (chunk_size - 1) / step + 1
 }
 
-/// The water of a chunk at chunk offset (`offset_x`, `offset_y`), with its
-/// edit blended over it. Needs no heights of its own, so it resolves for
-/// chunks that are not loaded.
+/// The water of a chunk at chunk offset (`offset_x`, `offset_y`). Needs no
+/// heights of its own, so it resolves for chunks that are not loaded.
 pub fn resolve(
     ground: &HeightGenerator,
     chunk_size: usize,
@@ -506,7 +395,7 @@ pub struct WaterMap {
 
 /// The water map of a chunk with LOD-0 `heights`, or None when the ground
 /// everywhere stands `WET_BAND_REACH` or more above the covered levels.
-/// `neighbours` are the wet texels of edited neighbours, for the shore
+/// `neighbours` are the wet texels of loaded neighbours, for the shore
 /// distance.
 #[allow(clippy::too_many_arguments)]
 pub fn build_map(
@@ -520,7 +409,7 @@ pub fn build_map(
     neighbours: NeighbourWet,
 ) -> Option<WaterMap> {
     let climate = ground.climate();
-    if climate.continent.is_none() && water.pours.is_empty() && water.edit.is_none() {
+    if climate.continent.is_none() && water.pours.is_empty() {
         return None;
     }
     let pours = water.pours.clone();
@@ -677,7 +566,7 @@ fn shore_distance(
                 }
                 let (x, y) = ((wx * step) as f64, (wy * step) as f64);
                 let sampler = sampler.get_or_insert_with(|| {
-                    let water = ChunkWater { edit: None, pours: pours.take().unwrap_or_default() };
+                    let water = ChunkWater { pours: pours.take().unwrap_or_default() };
                     WaterSampler::new(ground, field, offset_x, offset_y, water)
                 });
                 let point = sampler.sample(x, y);

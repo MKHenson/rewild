@@ -8,11 +8,19 @@ import {
 } from 'rewild-renderer/lib/renderers/terrain/Lakes';
 import { PouredLake } from 'rewild-renderer/lib/renderers/terrain/WaterPours';
 
+function pourSource(lake: PouredLake): string {
+  const { origin } = lake;
+  if (origin.kind === 'lake') return `lake ${origin.cellX},${origin.cellY}`;
+  if (origin.kind === 'pin') return `pin ${origin.pin.id}`;
+  return `sea ${origin.cx},${origin.cy}`;
+}
+
 // Lake inspection. A lake cell can roll nothing, lose to a neighbour, sit in
 // the ocean's reach or fail its slope test, and all of those look the same from
 // the camera: no water. These print which one it was, and fly to the lakes that
 // did settle. A settled lake is a pin; the pour decides where its water stands,
-// and showPours prints what each pour found.
+// and showPours prints what each pour found: generated lakes, placed pins and
+// the sea's pours into sculpted chunks.
 
 function activeOrbitController(): OrbitController | null {
   const detail: { renderer: Renderer | null; orbitController: OrbitController | null } = {
@@ -78,7 +86,7 @@ function pourRow(renderer: Renderer, lake: PouredLake): Record<string, unknown> 
   const outlet = lake.outlet;
   const [ox, oz] = outlet ? sampleToWorld(renderer, outlet.i, outlet.j) : [NaN, NaN];
   return {
-    cell: `${lake.cellX},${lake.cellY}`,
+    from: pourSource(lake),
     x: Math.round(x),
     z: Math.round(z),
     distance: Math.round(Math.hypot(x - camera.x, z - camera.z)),
@@ -96,27 +104,27 @@ export function registerLakeDebugCommands(renderer: Renderer) {
   (window as any).showPours = () => {
     const lakes = pouredNearest(renderer);
     console.log(
-      `showPours() — ${lakes.length} generated lakes poured, nearest first. ` +
+      `showPours() — ${lakes.length} pours, nearest first. ` +
         `'limit' is what stopped the water: an outlet, the lake's flow or the sample cap. ` +
-        `'into' is where the outlet leads. repourLake(i) pours the i-th again.`
+        `'into' is where the outlet leads. repour(i) pours the i-th again.`
     );
     console.table(lakes.map((lake) => pourRow(renderer, lake)));
   };
 
-  (window as any).repourLake = async (index = 0) => {
+  (window as any).repour = async (index = 0) => {
     const lake = pouredNearest(renderer)[index];
     if (!lake) {
-      console.warn(`repourLake(${index}) — nothing poured at that index; see showPours().`);
+      console.warn(`repour(${index}) — nothing poured at that index; see showPours().`);
       return;
     }
     const started = performance.now();
-    const poured = await renderer.terrainRenderer.repourLake(lake.cellX, lake.cellY);
+    const poured = await renderer.terrainRenderer.repour(lake.origin);
     const ms = performance.now() - started;
     if (!poured) {
-      console.log(`repourLake(${index}) — cell ${lake.cellX},${lake.cellY} holds no lake now.`);
+      console.log(`repour(${index}) — ${pourSource(lake)} holds no water now.`);
       return;
     }
-    console.log(`repourLake(${index}) — poured in ${ms.toFixed(0)} ms.`);
+    console.log(`repour(${index}) — poured in ${ms.toFixed(0)} ms.`);
     console.table([pourRow(renderer, poured)]);
   };
 

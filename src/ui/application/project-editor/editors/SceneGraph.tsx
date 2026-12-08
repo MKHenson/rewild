@@ -21,7 +21,7 @@ import { projectStore } from '../../../stores/ProjectStore';
 import { sculptStore } from '../../../stores/SculptStore';
 import { biomePaintStore } from '../../../stores/BiomePaintStore';
 import { scatterPaintStore } from '../../../stores/ScatterPaintStore';
-import { waterBrushStore } from '../../../stores/WaterBrushStore';
+import { waterPinStore } from '../../../stores/WaterPinStore';
 import { Subscriber } from 'rewild-common';
 
 interface Props {}
@@ -69,7 +69,7 @@ export class SceneGraph extends Component<Props> {
         !sculptStore.enabled &&
         !biomePaintStore.enabled &&
         !scatterPaintStore.enabled &&
-        !waterBrushStore.enabled
+        !waterPinStore.enabled
       ) {
         sceneGraphStore.setActiveContainer(null);
         return;

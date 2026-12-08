@@ -9,8 +9,6 @@ import {
 } from 'rewild-renderer/lib/renderers/terrain/Sculpt';
 import { Raycaster, Intersection } from 'rewild-renderer/lib/core/Raycaster';
 import { writeChunkSnapshot } from 'src/database/chunk-snapshots';
-import { writeWaterBodies } from 'src/database/water-bodies';
-import { writeWaterEdit } from 'src/database/water-edits';
 import { projectStore } from 'src/ui/stores/ProjectStore';
 import { sculptStore } from 'src/ui/stores/SculptStore';
 
@@ -31,13 +29,11 @@ interface StrokeState {
   flattenTarget: number;
   invert: boolean;
   lastStampTime: number;
-  // World box the stroke's stamps covered, and its widest brush, for the
-  // water edit rules.
+  // World box the stroke's stamps covered, over which the water pours again.
   minX: number;
   minZ: number;
   maxX: number;
   maxZ: number;
-  maxRadius: number;
 }
 
 /**
@@ -115,7 +111,6 @@ export class TerrainSculptController {
       minZ: Infinity,
       maxX: -Infinity,
       maxZ: -Infinity,
-      maxRadius: 0,
     };
     this.renderer.terrainRenderer.beginBrushStroke();
     // First stamp at a nominal frame's worth of time so a click sculpts too.
@@ -135,9 +130,8 @@ export class TerrainSculptController {
   /**
    * Ends the stroke and persists every touched chunk as a full-heightfield
    * snapshot (overwriting any previous snapshot and re-dirtying its metadata
-   * row for the next sync). Untouched chunks store nothing. Then applies the
-   * water edit rules over the stroke and saves the water they filled or
-   * drained.
+   * row for the next sync). Untouched chunks store nothing. Every pour the
+   * stroke reached pours again, so the water follows the ground.
    */
   async endStroke(): Promise<void> {
     const stroke = this.stroke;
@@ -146,6 +140,10 @@ export class TerrainSculptController {
     const terrain = this.renderer.terrainRenderer;
     terrain.endBrushStroke();
     if (stroke.touched.size === 0) return;
+
+    terrain
+      .repourWithin(stroke.minX, stroke.minZ, stroke.maxX, stroke.maxZ)
+      .catch((err) => console.warn('Pouring the water again failed:', err));
 
     const level = projectStore.levelRef;
     if (!level) {
@@ -162,32 +160,6 @@ export class TerrainSculptController {
       )
     );
 
-    try {
-      const settled = await terrain.waterRules.settle(
-        stroke.minX,
-        stroke.minZ,
-        stroke.maxX,
-        stroke.maxZ,
-        stroke.maxRadius
-      );
-      await Promise.all(
-        settled.chunks.map((t) => writeWaterEdit(level, t.cx, t.cy, t.edit))
-      );
-      if (settled.outcomes.length > 0)
-        await writeWaterBodies(level, terrain.waterRules.savedBodies());
-      for (const o of settled.outcomes)
-        if (o.drained)
-          console.log(
-            `Water body ${o.body.id} drained from ${o.previousLevel.toFixed(
-              2
-            )} m to ${o.body.level.toFixed(2)} m${
-              o.joined ? ', joining the ocean' : ''
-            }.`
-          );
-    } catch (err) {
-      console.warn('Water edit rules failed:', err);
-    }
-
     projectStore.dirty = true;
     projectStore.dispatcher.dispatch({ kind: 'changed' });
   }
@@ -198,8 +170,6 @@ export class TerrainSculptController {
    * kicked off so they are editable by the time the stroke reaches them.
    */
   prefetchHeights(centerX: number, centerZ: number, radius: number) {
-    const terrain = this.renderer.terrainRenderer;
-    terrain.waterRules.resolveRecords();
     this.heights.prefetch(centerX, centerZ, radius);
   }
 
@@ -232,7 +202,6 @@ export class TerrainSculptController {
     stroke.minZ = Math.min(stroke.minZ, point.z - radius);
     stroke.maxX = Math.max(stroke.maxX, point.x + radius);
     stroke.maxZ = Math.max(stroke.maxZ, point.z + radius);
-    stroke.maxRadius = Math.max(stroke.maxRadius, radius);
 
     const touched = applySculptStamp(this.source, {
       type,
