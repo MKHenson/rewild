@@ -7,7 +7,6 @@ import {
 } from './Biomes';
 import { PaintMask } from './PaintMask';
 import { terrainGenerator } from './TerrainGenerator';
-import type { WaterEdit } from './WaterEdit';
 import { WATER_MAP_STEP } from './WaterMap';
 import { PouredLake, chunkWaterData } from './WaterPours';
 
@@ -36,10 +35,8 @@ export interface SplatOptions {
   region?: SplatRegion;
   /** World height of the sea, which the beach bands are measured from. */
   seaLevel?: number;
-  /** The chunk's authored water, blended over the generated. The sea biomes
-   *  surface the bed wherever water stands. */
-  waterEdit?: WaterEdit | null;
-  /** The poured lakes covering the chunk or its neighbours. */
+  /** The pours covering the chunk or its neighbours. The sea biomes surface
+   *  the bed wherever water stands. */
   pours?: readonly PouredLake[] | null;
   /** The chunk's water map shore distance (WaterMap.shore), read by sea
    *  zones with a `shore` selector. Without it every point is 0 m from
@@ -136,7 +133,7 @@ export function generateSplatMap(
     biomeMask?.weights,
     biomeMask?.size ?? 0,
     biomeMask?.step ?? 0,
-    chunkWaterData(options?.waterEdit ?? null, options?.pours ?? null),
+    chunkWaterData(options?.pours ?? null),
     options?.shore,
     WATER_MAP_STEP,
     rx0,

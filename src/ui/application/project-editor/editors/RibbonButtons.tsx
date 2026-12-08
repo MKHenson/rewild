@@ -13,7 +13,7 @@ import { projectStore } from '../../../stores/ProjectStore';
 import { sculptStore } from '../../../stores/SculptStore';
 import { biomePaintStore } from '../../../stores/BiomePaintStore';
 import { scatterPaintStore } from '../../../stores/ScatterPaintStore';
-import { waterBrushStore } from '../../../stores/WaterBrushStore';
+import { waterPinStore } from '../../../stores/WaterPinStore';
 import { TerrainSettingsDialog } from './TerrainSettingsDialog';
 import { ProjectSettingsDialog } from './ProjectSettingsDialog';
 
@@ -30,7 +30,9 @@ export class RibbonButtons extends Component<Props> {
     this.on(sculptStore.dispatcher, () => this.render());
     this.on(biomePaintStore.dispatcher, () => this.render());
     this.on(scatterPaintStore.dispatcher, () => this.render());
-    this.on(waterBrushStore.dispatcher, () => this.render());
+    this.on(waterPinStore.dispatcher, (event) => {
+      if (event.kind === 'changed') this.render();
+    });
 
     const [openDialog, setOpenDialog] = this.useState<
       'project' | 'terrain' | null
@@ -53,7 +55,7 @@ export class RibbonButtons extends Component<Props> {
       sculptStore,
       biomePaintStore,
       scatterPaintStore,
-      waterBrushStore,
+      waterPinStore,
     ];
     const toggleBrush = (store: typeof brushes[number]) => {
       if (!store.enabled)

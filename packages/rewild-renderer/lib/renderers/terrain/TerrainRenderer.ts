@@ -21,15 +21,16 @@ import {
 } from './Biomes';
 import { ChunkSnapshotProvider } from './ChunkSnapshot';
 import { PaintMaskProvider } from './PaintMask';
-import { WaterEditProvider } from './WaterEdit';
-import { WaterBodyProvider } from './WaterBodies';
-import { WaterBodyRules } from './WaterBodyRules';
+import { WaterPin, WaterPinProvider } from './WaterPins';
 import {
   KnownHeights,
+  PourOrigin,
   PouredLake,
   WaterPourHost,
   WaterPours,
+  pourKey,
   pourReaches,
+  pourTouches,
 } from './WaterPours';
 import { ScatterKillSet, ScatterKillSetProvider } from './ScatterKillSet';
 import {
@@ -152,6 +153,10 @@ const _frustum = new Frustum();
 const _cullBox = new Box3();
 const _viewDir = new Vector3();
 
+// Samples past a pour's water, start and outlet within which a sculpt pours
+// it again: far enough to catch its rim.
+const REPOUR_MARGIN = 4;
+
 export class TerrainRenderer implements WaterQuerySource {
   viewPosOld: Vector3;
   // Camera facing at the last chunk-selection pass — a turn past
@@ -243,14 +248,14 @@ export class TerrainRenderer implements WaterQuerySource {
   biomeMaskProvider: PaintMaskProvider | null = null;
   // Saved scatter density masks, looked up per chunk on first placement.
   scatterMaskProvider: PaintMaskProvider | null = null;
-  // Saved water edits, looked up per chunk on its first build.
-  waterEditProvider: WaterEditProvider | null = null;
   // Saved kill sets, looked up alongside the density mask.
   scatterKillProvider: ScatterKillSetProvider | null = null;
-  /** The lake edit rules and the level's water body records. */
-  readonly waterRules = new WaterBodyRules(this);
-  // The generated lakes poured so far. Cleared with the chunks.
+  // The pours so far and the level's placed pins. Footprints are cleared
+  // with the chunks; the pins are read again from the provider.
   readonly waterPours = new WaterPours(this.pourHost());
+  private _waterPinProvider: WaterPinProvider | null = null;
+  // The latest pin read, so an older one that lands late is dropped.
+  private pinLoad: Promise<WaterPin[]> | null = null;
   private _enabled: boolean = true;
   /** Camera metres above the ground at which chunks have faded out to the
    *  horizon ring. A little past it the terrain goes far-only: no chunks
@@ -391,9 +396,14 @@ export class TerrainRenderer implements WaterQuerySource {
     this.clearChunks();
   }
 
-  // Saved water body records for the level, read on first use.
-  set waterBodyProvider(provider: WaterBodyProvider | null) {
-    this.waterRules.setProvider(provider);
+  get waterPinProvider(): WaterPinProvider | null {
+    return this._waterPinProvider;
+  }
+
+  // The level's placed pins, read now and poured.
+  set waterPinProvider(provider: WaterPinProvider | null) {
+    this._waterPinProvider = provider;
+    this.loadWaterPins();
   }
 
   get seaLevel() {
@@ -1091,7 +1101,6 @@ export class TerrainRenderer implements WaterQuerySource {
         out: chunk.splatData,
         region: window,
         seaLevel: chunk.seaLevel,
-        waterEdit: chunk.waterEdit,
         pours: chunk.pours,
         shore: chunk.water?.shore,
       }
@@ -1150,14 +1159,14 @@ export class TerrainRenderer implements WaterQuerySource {
   }
 
   /**
-   * Rebuilds a chunk's water map and instances after its water edit changed.
-   * Returns false when the chunk isn't loaded — its first build reads the
-   * saved edit anyway.
+   * Rebuilds a chunk's water map and instances from the pours around it,
+   * asked for again. Returns false when the chunk isn't loaded — its first
+   * build asks for them anyway.
    */
   refreshChunkWater(cx: number, cy: number): boolean {
     const chunk = this.terrainChunks.get(`${cx},${cy}`);
     if (!chunk) return false;
-    chunk.bumpWaterEditVersion();
+    chunk.invalidatePours();
     this._needsVisibilityUpdate = true;
     return true;
   }
@@ -1214,7 +1223,6 @@ export class TerrainRenderer implements WaterQuerySource {
             scatterMask: chunk.scatterMask,
             killSet: includeKilled ? null : chunk.scatterKills,
             seaLevel: chunk.seaLevel,
-            waterEdit: chunk.waterEdit,
             pours: chunk.pours,
             shore: chunk.water?.shore ?? null,
           },
@@ -1859,17 +1867,15 @@ export class TerrainRenderer implements WaterQuerySource {
 
   reset(seed: number, renderer: Renderer) {
     this.dispose();
-    // The old world's records name lakes by cell, which the new world reuses.
-    this.waterRules.clearRecords();
     this.init(renderer);
     this.seed = seed;
   }
 
-  /** Drops every chunk and saved water record, so they rebuild from the
-   *  current providers. GPU systems and workers are kept. */
+  /** Drops every chunk and footprint and reads the pins again, so they
+   *  rebuild from the current providers. GPU systems and workers are kept. */
   reload() {
     this.clearChunks();
-    this.waterRules.clearRecords();
+    this.loadWaterPins();
   }
 
   private pourHost(): WaterPourHost {
@@ -1888,15 +1894,14 @@ export class TerrainRenderer implements WaterQuerySource {
       get seaLevel() {
         return terrain.seaLevel;
       },
-      pour: (cellX: number, cellY: number, known: readonly KnownHeights[]) =>
+      pour: (origin: PourOrigin, known: readonly KnownHeights[]) =>
         terrain.workerPool.pour({
           chunkSize: terrain.mapChunkSizeLod,
           step: WATER_MAP_STEP,
           seed: terrain.seed,
           climatePreset: terrain.climatePreset,
           seaLevel: terrain.seaLevel,
-          cellX,
-          cellY,
+          origin,
           known: [...known],
         }),
       sculptedHeights: (cx: number, cy: number) =>
@@ -1904,27 +1909,136 @@ export class TerrainRenderer implements WaterQuerySource {
     };
   }
 
+  /** The level's placed pins. */
+  get waterPins(): readonly WaterPin[] {
+    return this.waterPours.pins;
+  }
+
+  /** The settled pour of placed pin `id`, if it has been poured. */
+  pinPour(id: number): PouredLake | null {
+    return this.waterPours.settledPour(`pin:${id}`);
+  }
+
   /**
-   * Pours the generated lake of cell (cellX, cellY) again over the current
-   * heights, and rebuilds the water of the loaded chunks its old or new
-   * footprint covers.
+   * Places `pin`, or moves the pin with its id, and pours it again. Refreshes
+   * the loaded chunks its old or new footprint covers.
    */
-  async repourLake(cellX: number, cellY: number): Promise<PouredLake | null> {
-    const old = this.waterPours.lakes.find(
-      (l) => l.cellX === cellX && l.cellY === cellY
+  async setWaterPin(pin: WaterPin): Promise<PouredLake | null> {
+    const old = this.pinPour(pin.id);
+    const lake = await this.waterPours.setPin(pin);
+    this.refreshPourChunks([old, lake]);
+    return lake;
+  }
+
+  /** Removes placed pin `id` and the water it poured. */
+  removeWaterPin(id: number): void {
+    const old = this.pinPour(id);
+    this.waterPours.removePin(id);
+    this.refreshPourChunks([old]);
+  }
+
+  /**
+   * Pours `origin` again over the current heights, and refreshes the loaded
+   * chunks its old or new footprint covers.
+   */
+  async repour(origin: PourOrigin): Promise<PouredLake | null> {
+    const old = this.waterPours.settledPour(pourKey(origin));
+    const lake = await this.waterPours.repour(origin);
+    this.refreshPourChunks([old, lake]);
+    return lake;
+  }
+
+  /**
+   * Pours again every pour a change to the ground over the world box (x0,
+   * z0)–(x1, z1) can move, and the sea into the chunks the box covers, after
+   * a sculpt. Refreshes the loaded chunks their old or new footprints cover.
+   */
+  async repourWithin(
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number
+  ): Promise<PouredLake[]> {
+    const mps = this.metersPerSample;
+    const i0 = Math.floor(Math.min(x0, x1) / mps);
+    const i1 = Math.ceil(Math.max(x0, x1) / mps);
+    const j0 = Math.floor(-Math.max(z0, z1) / mps);
+    const j1 = Math.ceil(-Math.min(z0, z1) / mps);
+
+    const origins = new Map<string, PourOrigin>();
+    for (const lake of this.waterPours.lakes)
+      if (pourTouches(lake, i0, j0, i1, j1, REPOUR_MARGIN))
+        origins.set(lake.key, lake.origin);
+    const span = this.chunkSize;
+    const half = span / 2;
+    for (
+      let cy = Math.ceil((Math.min(z0, z1) - half) / span);
+      cy <= Math.floor((Math.max(z0, z1) + half) / span);
+      cy++
+    )
+      for (
+        let cx = Math.ceil((Math.min(x0, x1) - half) / span);
+        cx <= Math.floor((Math.max(x0, x1) + half) / span);
+        cx++
+      ) {
+        const origin: PourOrigin = { kind: 'sea', cx, cy };
+        origins.set(pourKey(origin), origin);
+      }
+    // A pin's origin is its placed pin, which may have moved since it poured.
+    for (const pin of this.waterPours.pins) {
+      const key = `pin:${pin.id}`;
+      if (origins.has(key)) origins.set(key, { kind: 'pin', pin });
+    }
+
+    const old = [...origins.keys()].map((key) =>
+      this.waterPours.settledPour(key)
     );
-    const lake = await this.waterPours.repour(cellX, cellY);
+    const poured = await Promise.all(
+      [...origins.values()].map((origin) => this.waterPours.repour(origin))
+    );
+    this.refreshPourChunks([...old, ...poured]);
+    return poured.filter((lake): lake is PouredLake => !!lake);
+  }
+
+  // Reads the level's pins. Chunks that build meanwhile wait for them; loaded
+  // chunks built with the old pins have the new ones poured and refresh.
+  private loadWaterPins(): void {
+    const provider = this._waterPinProvider;
+    const old = this.waterPours.pins.map((pin) => this.pinPour(pin.id));
+    const load: Promise<WaterPin[]> = (
+      provider ? provider() : Promise.resolve([])
+    ).catch((err) => {
+      console.warn('Water pins read failed:', err);
+      return [];
+    });
+    this.pinLoad = load;
+    const ready = load.then((pins) => {
+      if (this.pinLoad === load) this.waterPours.setPins(pins);
+    });
+    this.waterPours.waitForPins(ready);
+    // Chunks that build later pour the pins themselves, so with none loaded,
+    // or no workers yet, there is nothing to refresh.
+    ready
+      .then(() =>
+        this.pinLoad === load && this.workerPool && this.terrainChunks.size > 0
+          ? Promise.all(
+              this.waterPours.pins.map((pin) =>
+                this.waterPours.pour({ kind: 'pin', pin })
+              )
+            )
+          : []
+      )
+      .then((poured) => this.refreshPourChunks([...old, ...poured]))
+      .catch((err) => console.warn('Water pins pour failed:', err));
+  }
+
+  // Asks the loaded chunks any of `lakes` covers for their pours again.
+  private refreshPourChunks(lakes: readonly (PouredLake | null)[]): void {
     for (const chunk of this.terrainChunks.values()) {
       const { x, y } = chunk.coord;
-      if (
-        !(old && pourReaches(old, x, y)) &&
-        !(lake && pourReaches(lake, x, y))
-      )
-        continue;
-      chunk.pours = null;
-      this.refreshChunkWater(x, y);
+      if (lakes.some((lake) => lake && pourReaches(lake, x, y)))
+        this.refreshChunkWater(x, y);
     }
-    return lake;
   }
 
   /** A chunk's LOD-0 heights where they are not the generator's: edited in

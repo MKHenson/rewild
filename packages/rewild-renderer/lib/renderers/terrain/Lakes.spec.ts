@@ -22,7 +22,7 @@ import { generateBiomeBlendedHeightMap } from './Noise';
 import { SCATTER_INSTANCE_STRIDE, scatterChunk } from './Scatter';
 import { generateSplatMap } from './Splat';
 import { WATER_MAP_STEP, buildWaterMap } from './WaterMap';
-import { PouredLake, pourLake } from './WaterPours';
+import { PouredLake, pourWater } from './WaterPours';
 import { LAKE_WATER, getWaterTypeIndex } from './Water';
 import { fromFloat16 } from '../../utils/float16';
 
@@ -50,7 +50,7 @@ function offsetOver(lake: Lake): Vector2 {
 }
 
 function pour(lake: Lake, climate: ClimateConfig): PouredLake {
-  return pourLake(SEED, climate, 0, SIZE, WATER_MAP_STEP, lake.cellX, lake.cellY, []).lake!;
+  return pourWater(SEED, climate, 0, SIZE, WATER_MAP_STEP, { kind: 'lake', cellX: lake.cellX, cellY: lake.cellY }, []).lake!;
 }
 
 function heightsAt(offset: Vector2, climate = INLAND): Float32Array {
@@ -138,7 +138,7 @@ describe('lake chunks', () => {
   });
 
   it('fills the water map with lake water at the poured level', () => {
-    const water = buildWaterMap(SIZE, SEED, offset, INLAND, 0, heights, null, null, [poured])!;
+    const water = buildWaterMap(SIZE, SEED, offset, INLAND, 0, heights, null, [poured])!;
     expect(water).not.toBeNull();
     const t = (water.size - 1) / 2;
     const texel = t + t * water.size;
@@ -150,7 +150,7 @@ describe('lake chunks', () => {
   });
 
   it('records the lake as a body', () => {
-    const water = buildWaterMap(SIZE, SEED, offset, INLAND, 0, heights, null, null, [poured])!;
+    const water = buildWaterMap(SIZE, SEED, offset, INLAND, 0, heights, null, [poured])!;
     const body = water.bodies.find((b) => b.id === lake.bodyId)!;
     expect(body).toBeDefined();
     expect(body.level).toBe(poured.level);
@@ -260,7 +260,7 @@ describe('lagoons', () => {
     const offset = offsetOver(lagoon);
     const heights = generateBiomeBlendedHeightMap(BIG, BIG, SEED, offset, COAST, 0);
     const pours = [pour(lagoon, COAST)];
-    const water = buildWaterMap(BIG, SEED, offset, COAST, 0, heights, null, null, pours)!;
+    const water = buildWaterMap(BIG, SEED, offset, COAST, 0, heights, null, pours)!;
     const lakeType = getWaterTypeIndex(COAST, LAKE_WATER);
     const t = (water.size - 1) / 2;
     const centre = t + t * water.size;

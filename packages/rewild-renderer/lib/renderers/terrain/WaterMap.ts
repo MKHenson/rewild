@@ -3,12 +3,11 @@ import { ClimateConfig } from './Biomes';
 import { Lake, OCEAN_BODY_ID, WaterBody, oceanBody, pouredBody } from './Lakes';
 import { BIOME_MASK_STEP, paintMaskSize } from './PaintMask';
 import { terrainGenerator } from './TerrainGenerator';
-import { WaterEdit, editedBody } from './WaterEdit';
 import { PouredLake, chunkWaterData } from './WaterPours';
 import { toFloat16 } from '../../utils/float16';
 
-// Where a chunk's water is, how high, and what kind: the ocean, the poured
-// lakes and the chunk's edit over both. Generated in Rust
+// Where a chunk's water is, how high, and what kind: the ocean and the pours
+// around the chunk. Generated in Rust
 // (crates/terrain/src/water.rs).
 //
 // Texels sit on LOD-0 samples every WATER_MAP_STEP samples, like a paint mask,
@@ -71,7 +70,7 @@ export interface NeighbourWet {
 }
 
 /** A chunk's water before its own heights are consulted: the ocean and the
- *  poured lakes with the chunk's edit blended over them, per water map texel. */
+ *  pours, per water map texel. */
 export interface ResolvedWater {
   size: number;
   step: number;
@@ -88,9 +87,8 @@ export interface ResolvedWater {
 }
 
 /**
- * The water of a chunk at sample-space `offset`: the ocean and `pours`, with
- * `edit` blended over them. Needs no heights of its own, so it resolves for
- * chunks that are not loaded.
+ * The water of a chunk at sample-space `offset`: the ocean and `pours`. Needs
+ * no heights of its own, so it resolves for chunks that are not loaded.
  */
 export function resolveWater(
   chunkSize: number,
@@ -98,7 +96,6 @@ export function resolveWater(
   offset: Vector2,
   climate: ClimateConfig,
   seaLevel: number,
-  edit: WaterEdit | null = null,
   pours: readonly PouredLake[] | null = null
 ): ResolvedWater {
   const step = WATER_MAP_STEP;
@@ -108,7 +105,7 @@ export function resolveWater(
     step,
     offset.x,
     offset.y,
-    chunkWaterData(edit, pours)
+    chunkWaterData(pours)
   );
   const resolved: ResolvedWater = {
     size,
@@ -156,8 +153,8 @@ export function waterShowsAt(
  * The water map for a chunk with LOD-0 `heights`, or null when the ground
  * everywhere stands WET_BAND_REACH or more above the covered levels. `offset`
  * is the chunk's sample-space offset, as for the height and splat generators.
- * `pours` are the poured lakes covering the chunk or its neighbours, and
- * `edit` the chunk's authored water, blended over them. `neighbours` stand in
+ * `pours` are the pours covering the chunk or its neighbours. `neighbours`
+ * stand in
  * for the water and ground past the chunk's edges in the shore distance.
  */
 export function buildWaterMap(
@@ -167,7 +164,6 @@ export function buildWaterMap(
   climate: ClimateConfig,
   seaLevel: number,
   heights: Float32Array,
-  edit: WaterEdit | null = null,
   neighbours: NeighbourWet | null = null,
   pours: readonly PouredLake[] | null = null
 ): WaterMap | null {
@@ -179,7 +175,7 @@ export function buildWaterMap(
     offset.x,
     offset.y,
     heights,
-    chunkWaterData(edit, pours),
+    chunkWaterData(pours),
     neighbours?.wet ?? new Uint8Array(0),
     neighbours?.present ?? 0
   );
@@ -194,12 +190,18 @@ export function buildWaterMap(
     const t = bodyTexels[i];
     const id = bodyIds[t];
     const lake = pours?.find((l) => l.bodyId === id);
-    if (lake) bodies.push(pouredBody(lake, climate));
-    else if (id === OCEAN_BODY_ID) bodies.push(oceanBody(climate, seaLevel));
+    if (id === OCEAN_BODY_ID) bodies.push(oceanBody(climate, seaLevel));
+    else if (lake) bodies.push(pouredBody(lake, climate));
     else
-      bodies.push(
-        editedBody(id, bodyLevels[i], typeWeights.subarray(t * 4, t * 4 + 4))
-      );
+      bodies.push({
+        id,
+        level: bodyLevels[i],
+        spillHeight: bodyLevels[i],
+        typeWeights: Array.from(
+          typeWeights.subarray(t * 4, t * 4 + 4),
+          (w) => w / 255
+        ),
+      });
   }
 
   const water: WaterMap = {

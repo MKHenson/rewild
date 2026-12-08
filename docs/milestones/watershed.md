@@ -266,17 +266,17 @@ Its outputs do not change: level, ground height, coverage, water type, body, flo
 
 Each TODO is one GitHub ticket in the Shoal milestone. The order follows the dependencies. "Expect" is what is true when the ticket is done.
 
-- [ ] **1. Pour**
+- [x] **1. Pour**
 
   - Scope: the pour in Rust: priority flood from a point, outlet, lake size from flow and the climate's evaporation, cap, other water as ground. Footprints with per-chunk coverage. Unit tests on small height fields.
   - Expect: a pin in a bowl fills to its lowest gap. A pin with little flow in a wide basin gives a pond below the rim. A pin on a slope gives no lake.
 
-- [ ] **2. Generated lakes as pins**
+- [x] **2. Generated lakes as pins**
 
   - Scope: the lake roll gives pins. The water map is built from the ocean and footprints. A read-only height source for chunks not loaded. Debug views for footprints and outlets.
   - Expect: generated lakes, tarns and lagoons appear where they did, and their shores follow the ground exactly. A lagoon blends into the sea.
 
-- [ ] **3. Pin tool**
+- [x] **3. Pin tool**
 
   - Scope: placed pins, saved per level, poured on level load. The pin tool and panel. Pouring again after a sculpt or a pin change. The sea's pour into sculpted chunks. Remove the water brush, the edit rules and the water blobs.
   - Expect: place a pin in a hollow and the lake fills and shows where it spills. Build a dam and the lake rises. Cut a gap and it drops. Fill the gap and it comes back. Dig a channel in from the coast and the sea fills it.

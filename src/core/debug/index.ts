@@ -14,7 +14,6 @@ import { registerLakeDebugCommands } from './LakeDebugCommands';
 import { registerSkinnedDebugCommands } from './SkinnedDebugCommands';
 import { registerSwimDebugCommands } from './SwimDebugCommands';
 import { registerWaterDebugCommands } from './WaterDebugCommands';
-import { registerWaterEditDevCommands } from './WaterEditDevCommands';
 import { registerPlayerDebugCommands } from './PlayerDebugCommands';
 import { registerTerrainDebugCommands } from './TerrainDebugCommands';
 import { registerCreatureDebugCommands } from './CreatureDebugCommands';
@@ -45,7 +44,6 @@ export function registerDebugCommands(renderer: Renderer, project: IProject) {
   registerWindDebugCommands(renderer);
   registerLakeDebugCommands(renderer);
   registerWaterDebugCommands(renderer);
-  registerWaterEditDevCommands(renderer, project);
   registerChunkSnapshotDevCommands(renderer, project);
   registerTerrainDebugCommands(renderer);
   registerPlayerDebugCommands();

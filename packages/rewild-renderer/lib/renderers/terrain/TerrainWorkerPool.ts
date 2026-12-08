@@ -2,8 +2,12 @@ import type { PaintMask } from './PaintMask';
 import type { ScatterKillSet } from './ScatterKillSet';
 import type { ScatterInstances } from './Scatter';
 import type { NeighbourWet, WaterMap } from './WaterMap';
-import type { WaterEdit } from './WaterEdit';
-import type { KnownHeights, PourResult, PouredLake } from './WaterPours';
+import type {
+  KnownHeights,
+  PourOrigin,
+  PourResult,
+  PouredLake,
+} from './WaterPours';
 
 interface TerrainWorkerRequest {
   chunkSize: number;
@@ -36,10 +40,7 @@ interface TerrainWorkerRequest {
   // Instances plucked here. A Set survives structured cloning, so it crosses
   // as the membership test placement wants rather than a list to rebuild.
   scatterKills?: ScatterKillSet;
-  // The chunk's authored water. Structured-cloned on the same terms as
-  // biomeMask.
-  waterEdit?: WaterEdit;
-  // The poured lakes covering the chunk or its neighbours. Structured-cloned:
+  // The pours covering the chunk or its neighbours. Structured-cloned:
   // the renderer keeps them for every chunk they cover.
   pours?: PouredLake[];
   // The loaded neighbours' wet texels, for the shore distance. Built per
@@ -76,15 +77,14 @@ export interface TerrainWorkerResponse {
   ring?: Float32Array;
 }
 
-/** Pours one generated lake. See pourLake in WaterPours. */
+/** One pour. See pourWater in WaterPours. */
 export interface PourRequest {
   chunkSize: number;
   step: number;
   seed: number;
   climatePreset: string;
   seaLevel: number;
-  cellX: number;
-  cellY: number;
+  origin: PourOrigin;
   known: KnownHeights[];
 }
 

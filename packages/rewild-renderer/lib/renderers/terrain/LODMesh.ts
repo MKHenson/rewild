@@ -168,14 +168,19 @@ export class LODMesh {
           renderer.terrainRenderer.biomeMaskProvider,
           climate.biomes.length
         );
-        const waterEdit = await this.chunk.resolveWaterEdit(
-          renderer.terrainRenderer.waterEditProvider
-        );
-        // The lakes are poured before the chunk's water is built from them.
-        this.chunk.pours ??= await renderer.terrainRenderer.waterPours.around(
-          this.chunk.coord.x,
-          this.chunk.coord.y
-        );
+        // The pours are found before the chunk's water is built from them.
+        // Pours that change meanwhile are asked for again.
+        let pours = this.chunk.pours;
+        for (;;) {
+          const stamp = this.chunk.poursVersion;
+          pours ??= await renderer.terrainRenderer.waterPours.around(
+            this.chunk.coord.x,
+            this.chunk.coord.y
+          );
+          if (stamp === this.chunk.poursVersion) break;
+          pours = null;
+        }
+        this.chunk.pours = pours;
         const version = this.chunk.heightsVersion;
         const maskVersion = this.chunk.maskVersion;
         const waterInputVersion = this.chunk.waterInputVersion;
@@ -252,8 +257,7 @@ export class LODMesh {
           scatter: wantsScatter,
           scatterMask: scatterMask ?? undefined,
           scatterKills: scatterKills ?? undefined,
-          waterEdit: waterEdit ?? undefined,
-          pours: this.chunk.pours,
+          pours,
           neighbourWet: neighbourWet ?? undefined,
           skipSplat,
           skipWater,

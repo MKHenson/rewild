@@ -119,7 +119,6 @@ describe('shore distance', () => {
         ocean,
         0,
         heights,
-        null,
         neighbours
       )!;
     const alone = at(null);

@@ -34,18 +34,6 @@ import {
 } from '../lib/renderers/terrain/Sculpt';
 import { HeightPatch } from '../lib/renderers/terrain/HeightPatch';
 import { sculptStamp } from '../../rewild-wasm/pkg/rewild_wasm';
-import {
-  applyCarveStamp,
-  applyCutBank,
-  applyWaterLip,
-  CutGrid,
-  SHORE_REACH,
-  ShoreGrid,
-} from '../lib/renderers/terrain/WaterCarve';
-import {
-  WATER_EDIT_STEP,
-  WaterGuard,
-} from '../lib/renderers/terrain/WaterEdit';
 import { TERRAIN_METERS_PER_SAMPLE } from '../lib/renderers/terrain/MeshGenerator';
 import { generateSplatMap } from '../lib/renderers/terrain/Splat';
 import { Box3, Frustum, Matrix4, Vector2 } from 'rewild-common';
@@ -159,18 +147,6 @@ const SCULPT_RADIUS = 100;
 
 /** The largest smooth kernel, SMOOTH_KERNEL_MAX in the sculpt controller. */
 const SMOOTH_KERNEL = 8;
-
-/** The largest water brush, WATER_BRUSH_RADIUS_MAX. */
-const WATER_RADIUS = 200;
-
-/** A world texel box around the edit corner, `reach` metres out. */
-function texelBox(reach: number) {
-  const unit = WATER_EDIT_STEP * TERRAIN_METERS_PER_SAMPLE;
-  const i0 = Math.floor((EDIT_CORNER - reach) / unit);
-  const i1 = Math.ceil((EDIT_CORNER + reach) / unit);
-  const width = i1 - i0 + 1;
-  return { i0, j0: i0, width, height: width, count: width * width };
-}
 
 /** Metres a chunk spans. Mirrors TerrainRenderer.chunkSize. */
 const CHUNK_METRES = (CHUNK_SIZE - 1) * TERRAIN_METERS_PER_SAMPLE;
@@ -486,78 +462,6 @@ await runBenchmarks((bench) => {
       boundary: called - gathered,
       commit: committed - called,
     };
-  });
-
-  const waterBox = texelBox(WATER_RADIUS + SHORE_REACH);
-  const guard: WaterGuard = {
-    ...waterBox,
-    blocked: new Uint8Array(waterBox.count),
-  };
-  bench('water carve', () => {
-    const source = editSource();
-    const originals = new Map(
-      EDIT_CHUNKS.map(({ cx, cy }) => [
-        `${cx},${cy}`,
-        source.getHeights(cx, cy)!.slice(),
-      ])
-    );
-    const targets = new Map(
-      EDIT_CHUNKS.map(({ cx, cy }) => [
-        `${cx},${cy}`,
-        new Float32Array(CHUNK_SIZE * CHUNK_SIZE).fill(Infinity),
-      ])
-    );
-    return timeEdit(() =>
-      applyCarveStamp(source, {
-        centerX: EDIT_CORNER,
-        centerZ: EDIT_CORNER,
-        radius: WATER_RADIUS,
-        level: 0,
-        depth: 3,
-        amount: 0.5,
-        guard,
-        original: (cx, cy) => originals.get(`${cx},${cy}`) ?? null,
-        targets: (cx, cy) => targets.get(`${cx},${cy}`) ?? null,
-      })
-    );
-  });
-
-  // A stroke of three stamps along x.
-  const discs = [-WATER_RADIUS / 2, 0, WATER_RADIUS / 2].flatMap((dx) => [
-    EDIT_CORNER + dx,
-    EDIT_CORNER,
-    WATER_RADIUS,
-  ]);
-  const strokeBox = texelBox((3 * WATER_RADIUS) / 2 + SHORE_REACH);
-  const shore: ShoreGrid = {
-    ...strokeBox,
-    wet: new Uint8Array(strokeBox.count),
-    own: new Uint8Array(strokeBox.count),
-  };
-  bench('water lip', () => {
-    const source = editSource();
-    return timeEdit(() =>
-      applyWaterLip(source, shore, discs, 0, 1, (cx, cy) =>
-        source.getBaseline(cx, cy)
-      )
-    );
-  });
-
-  // Water that stays covers the texels east of the corner.
-  const cut: CutGrid = {
-    ...strokeBox,
-    level: new Float32Array(strokeBox.count).fill(NaN),
-    covered: new Uint8Array(strokeBox.count),
-    released: [],
-  };
-  for (let g = 0; g < strokeBox.count; g++)
-    if (g % strokeBox.width > strokeBox.width / 2) {
-      cut.level[g] = 0;
-      cut.covered[g] = 1;
-    }
-  bench('water cut bank', () => {
-    const source = editSource();
-    return timeEdit(() => applyCutBank(source, cut, discs, 1));
   });
 
   // A splat repaint under the largest sculpt brush, and under one texel, whose

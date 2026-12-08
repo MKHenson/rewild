@@ -94,10 +94,10 @@ describe('TerrainChunk reuse across LODs', () => {
       expect(chunk.hasSplatFor(chunk.heightsVersion, 0)).toBe(false);
     });
 
-    it('is false after a water edit', () => {
+    it('is false after the pours change', () => {
       const chunk = makeChunk();
       chunk.populateSplat(renderer, splat(), 0, 0);
-      chunk.bumpWaterEditVersion();
+      chunk.invalidatePours();
       expect(chunk.hasSplatFor(0, chunk.waterInputVersion)).toBe(false);
     });
   });
@@ -138,16 +138,16 @@ describe('TerrainChunk reuse across LODs', () => {
       expect(makeChunk().waterIsCurrent(0, 0)).toBe(false);
     });
 
-    it('is true for the heights and water edit it was built from, dry or not', () => {
+    it('is true for the heights and pours it was built from, dry or not', () => {
       const chunk = makeChunk();
       chunk.populateWater(renderer, null, 0, 0);
       expect(chunk.waterIsCurrent(0, 0)).toBe(true);
     });
 
-    it('is false after a water edit', () => {
+    it('is false after the pours change', () => {
       const chunk = makeChunk();
       chunk.populateWater(renderer, null, 0, 0);
-      chunk.bumpWaterEditVersion();
+      chunk.invalidatePours();
 
       expect(
         chunk.waterIsCurrent(chunk.heightsVersion, chunk.waterInputVersion)
