@@ -1,8 +1,11 @@
 // A stream: a ribbon along its path, its surface a little below the ground
 // there, in the channel carved under it. It shows the refraction capture
-// through it, bent by its ripples, under what the sky and sun reflect.
-// Ripples and foam move downstream at the stream's speed: lace of the foam
-// texture where the water thins against the ground, and more of it on steep
+// through it, bent by its ripples, under what it mirrors of the scene on
+// screen, the sky where that misses, and the sun. Its surface rises and falls
+// over bumps from the water normal map's height. Bumps, ripples and foam move
+// downstream at the stream's speed. Foam lies in thin streaks along the
+// flow that hold still while its bubbles run through them: in the wake below
+// what stands near or out of fast water, on its bump crests, and on steep
 // water.
 //
 // The ribbon's uv is (metres across from the centre line at full flow, metres
@@ -16,12 +19,18 @@
 
 const HAS_FOLIAGE_SHADING: bool = false;
 
+// DEBUG: 0 off, 1 wake strength in red and the lanes' foam in green,
+// 2 wake strength in bands, 3 the foam's final opacity.
+const FOAM_DEBUG: i32 = 0;
+
 #include "./shader-lib/total-lighting.wgsl"
 #include "./shader-lib/brdf.wgsl"
 #include "./shader-lib/pbr-lighting.wgsl"
 #include "./shader-lib/ibl.wgsl"
 #include "./shader-lib/scene-output.wgsl"
 #include "./shader-lib/motion.wgsl"
+#include "./shader-lib/lod-fade.wgsl"
+#include "./shader-lib/screen-reflection.wgsl"
 #include "./shader-lib/cloud-shadow.wgsl"
 #include "./shader-lib/pcf.wgsl"
 #include "./shader-lib/directional-shadow.wgsl"
@@ -42,7 +51,8 @@ struct StreamParams {
   speed: f32,
   // Metres from the centre line to the banks.
   halfWidth: f32,
-  _pad: f32,
+  // Steps the reflected ray marches across the screen, 0 for the sky alone.
+  reflectionSteps: f32,
 }
 
 struct VertexInput {
@@ -66,6 +76,12 @@ struct VertexOutput {
   @location(7) drop : f32,
   // World x and z.
   @location(9) world : vec2f,
+  // The bumps' slope: (d/d across, d/d downstream).
+  @location(10) bumpSlope : vec2f,
+  // The bump's height mapped to -1..1.
+  @location(11) bumpRise : f32,
+  // Metres the bumps lift the surface above its rest.
+  @location(12) bumpHeight : f32,
 }
 
 @group(0) @binding(0) var<uniform> uniforms : Uniforms;
@@ -108,6 +124,17 @@ const NORMAL_SECOND_SPEED: f32 = 0.7;
 const NORMAL_SECOND_SHARE: f32 = 0.7;
 const RIPPLE_SLOPE: f32 = 0.5;
 const RIPPLE_HEIGHT: f32 = 0.04;
+// Bumps: the water normal map's height over BUMP_TILE metres across,
+// stretched BUMP_STRETCH times along the flow, mapped to -1..1 and scaled
+// to BUMP_HEIGHT metres, BUMP_RAPIDS times more on fully white water. The
+// vertices rise and fall with it, read at the mip whose texels are
+// BUMP_SPACING metres apart, the ribbon's vertex spacing, so it stays smooth
+// between them.
+const BUMP_TILE: f32 = 6.0;
+const BUMP_STRETCH: f32 = 2.0;
+const BUMP_HEIGHT: f32 = 0.07;
+const BUMP_RAPIDS: f32 = 1.5;
+const BUMP_SPACING: f32 = 0.5;
 // Metres the ground sinks under the middle of the stream (STREAM_CARVE in
 // StreamMap.ts), and the surface sits below the ground along its path
 // (STREAM_SURFACE_SINK).
@@ -124,22 +151,107 @@ const AIR_TO_WATER: f32 = 0.75;
 // barely bend what lies under it.
 const BEND_GAIN: f32 = 3.0;
 const MIN_BEND_DEPTH: f32 = 0.5;
-// Metres of water over the ground over which contact foam fades in and out
-// again: none on the ground itself, most just off it. CONTACT_FOAM is the
-// share of the foam texture it shows at most.
-const CONTACT_FOAM_IN: f32 = 0.005;
-const CONTACT_FOAM_OUT: f32 = 0.03;
-const CONTACT_FOAM: f32 = 0.5;
-// Share of the foam texture fully white water shows.
-const RAPIDS_COVER: f32 = 0.6;
-// The foam texture over FOAM_TILE metres, stretched FOAM_STRETCH times along
-// the flow, and again over FOAM_TILE_LARGE turned, FOAM_LARGE_SHARE of it.
-// FOAM_SOFT is the texture range its coverage edge fades over.
-const FOAM_TILE: f32 = 6.5;
-const FOAM_STRETCH: f32 = 1.0;
-const FOAM_TILE_LARGE: f32 = 4.0;
-const FOAM_LARGE_SHARE: f32 = 0.4;
-const FOAM_SOFT: f32 = 0.3;
+// ---------------------------------------------------------------------------
+// FOAM
+//
+// Foam is drawn in three layers, each feeding the next:
+//
+//   1. WHERE it can lie: two patterns of thin lines along the flow.
+//      - Lanes (the STREAK_ constants): long lines that hold still on the
+//        bed, the stream's standing foam lines. A lane shows only where
+//        something gives it "cover": steep water or bump crests.
+//      - Wake lines (the WAKE_LINE_ constants): finer lines, shown only
+//        downstream of something that stands in the water, such as a rock.
+//   2. HOW MUCH of a line shows: "cover", 0..1. Each source of foam (steep
+//      water, crests, wakes) gives a cover. Low cover shows only the lines'
+//      middles. High cover widens and joins them. Clumps then break the lines
+//      into pieces that run downstream with the water, so the foam moves
+//      while its lines stay put.
+//   3. WHAT it looks like: the foam texture's bubbles fill whatever shows,
+//      setting its opacity and shade (the FOAM_ constants, and FOAM_ALBEDO
+//      further down).
+// ---------------------------------------------------------------------------
+
+// Lanes: the standing foam lines. Ridges of value noise STREAK_WIDTH metres
+// across and STREAK_LENGTH metres downstream, raised to STREAK_SHARPNESS so
+// they narrow to their middles. They drift STREAK_DRIFT of the stream's speed
+// (0 holds them still). Where a cover shows them, their edge fades over
+// STREAK_SOFT.
+const STREAK_WIDTH: f32 = 0.6;
+const STREAK_LENGTH: f32 = 12.0;
+const STREAK_SOFT: f32 = 0.12;
+const STREAK_DRIFT: f32 = 0.0;
+const STREAK_SHARPNESS: f32 = 3.0;
+
+// Clumps: what moves. Value noise CLUMP_WIDTH metres across and CLUMP_LENGTH
+// metres downstream, running at the stream's speed, from CLUMP_LOW to
+// CLUMP_HIGH. It breaks CLUMP_SHARE of every shown lane and wake line into
+// pieces (0 leaves the lines solid).
+const CLUMP_WIDTH: f32 = 0.3;
+const CLUMP_LENGTH: f32 = 0.8;
+const CLUMP_LOW: f32 = 0.3;
+const CLUMP_HIGH: f32 = 0.7;
+const CLUMP_SHARE: f32 = 0.7;
+
+// Cover from steep water: the lanes' cover on fully white water. White water
+// is where the drop per metre passes WHITE_DROP_START, in full by
+// WHITE_DROP_FULL. It shows at any speed.
+const RAPIDS_COVER: f32 = 0.35;
+
+// Cover from crests: where a bump's height, mapped to -1..1, is CREST_LOW to
+// CREST_HIGH, up to CREST_FOAM more lane cover. 0 turns it off.
+const CREST_FOAM: f32 = 0.3;
+const CREST_LOW: f32 = 0.3;
+const CREST_HIGH: f32 = 0.7;
+
+// Speed: crests and wakes need fast water. None below CALM_SPEED metres a
+// second, in full from ROUGH_SPEED. Wakes keep WAKE_CALM of themselves below
+// CALM_SPEED.
+const CALM_SPEED: f32 = 0.5;
+const ROUGH_SPEED: f32 = 2.0;
+
+// Wakes: foam trailing downstream of what stands in the water. Each pixel
+// looks WAKE_TAPS times up to WAKE_LENGTH metres upstream in the refraction
+// capture for ground within WAKE_DEPTH metres of the surface at rest, or out
+// of it. What the capture shows more than WAKE_REACH metres along the surface
+// from where it looks is a bank or bump in the way, not ground there, and is
+// left out. A wake shows only while what makes it is on screen, weaker the
+// further upstream that is. Its strength times WAKE_FOAM is the cover of the
+// wake lines. Wakes fade from WAKE_BANK_START of the way to the bank, gone at
+// the bank.
+const WAKE_FOAM: f32 = 0.6;
+const WAKE_DEPTH: f32 = 0.05;
+const WAKE_LENGTH: f32 = 3.0;
+const WAKE_TAPS: i32 = 6;
+const WAKE_REACH: f32 = 0.5;
+const WAKE_BANK_START: f32 = 0.5;
+const WAKE_CALM: f32 = 0.4;
+
+// Wake lines: ridges of value noise WAKE_LINE_WIDTH metres across and
+// WAKE_LINE_LENGTH metres downstream, raised to WAKE_LINE_SHARPNESS. They hold
+// still like the lanes, and the clumps run along them.
+const WAKE_LINE_WIDTH: f32 = 0.35;
+const WAKE_LINE_LENGTH: f32 = 3.0;
+const WAKE_LINE_SHARPNESS: f32 = 1.0;
+
+// Bubbles: the foam texture over FOAM_TILE metres, stretched FOAM_STRETCH
+// times along the flow, moving with the water. Its holes, below
+// FOAM_BUBBLE_LOW, stay clear. It is opaque from FOAM_BUBBLE_HIGH, up to
+// FOAM_OPACITY. Its gaps shade down to FOAM_GAP_SHADE of the rims.
+const FOAM_TILE: f32 = 1.5;
+const FOAM_STRETCH: f32 = 1.5;
+const FOAM_BUBBLE_LOW: f32 = 0.15;
+const FOAM_BUBBLE_HIGH: f32 = 0.9;
+const FOAM_OPACITY: f32 = 0.6;
+const FOAM_GAP_SHADE: f32 = 0.35;
+
+// Depth: lanes need water under them. None over less than FOAM_LEAST_DEPTH
+// metres, in full from FOAM_FULL_DEPTH, so they part where the bed nearly
+// breaks the surface. Wakes keep theirs, since they rise from such places.
+const FOAM_LEAST_DEPTH: f32 = 0.0;
+const FOAM_FULL_DEPTH: f32 = 0.03;
+// ---------------------------------------------------------------------------
+
 // Below the eye's view of the water the steep gap along the view ray says
 // nothing of its depth: between these cosines to the up axis the bed depth
 // takes over.
@@ -166,7 +278,7 @@ const PULL_PER_METRE: f32 = 0.01;
 // Drop per metre over which the water turns white, and the foam's albedo.
 const WHITE_DROP_START: f32 = 0.08;
 const WHITE_DROP_FULL: f32 = 0.5;
-const FOAM_ALBEDO: f32 = 0.8;
+const FOAM_ALBEDO: f32 = 0.6;
 // Metres over which the width swells and pinches, and its least and most
 // share of the width the flow gives.
 const SWELL_LENGTH: f32 = 9.0;
@@ -195,6 +307,39 @@ fn valueNoise(p: vec2f) -> f32 {
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+struct Bump {
+  // Metres above the surface's rest.
+  height: f32,
+  // The map's height mapped to -1..1.
+  rise: f32,
+  // (d/d across, d/d downstream).
+  slope: vec2f,
+}
+
+// The bumps at (across, along) metres, the pattern moving with the water,
+// `gain` times BUMP_HEIGHT. The slope is the height's difference
+// BUMP_SPACING either side on each axis.
+fn bump(across: f32, along: f32, gain: f32) -> Bump {
+  let s = along - stream.time * stream.speed;
+  let scale = vec2f(1.0, 1.0 / BUMP_STRETCH) / BUMP_TILE;
+  let size = f32(textureDimensions(normalMap).x);
+  let lod = max(log2(BUMP_SPACING / BUMP_TILE * size), 0.0);
+  let p = vec2f(across, s);
+  let dx = vec2f(BUMP_SPACING, 0.0);
+  let dy = vec2f(0.0, BUMP_SPACING);
+  let metres = BUMP_HEIGHT * gain;
+  let h = textureSampleLevel(normalMap, foamSampler, p * scale, lod).a;
+  let east = textureSampleLevel(normalMap, foamSampler, (p + dx) * scale, lod).a;
+  let west = textureSampleLevel(normalMap, foamSampler, (p - dx) * scale, lod).a;
+  let north = textureSampleLevel(normalMap, foamSampler, (p + dy) * scale, lod).a;
+  let south = textureSampleLevel(normalMap, foamSampler, (p - dy) * scale, lod).a;
+  var out: Bump;
+  out.rise = h * 2.0 - 1.0;
+  out.height = out.rise * metres;
+  out.slope = vec2f(east - west, north - south) * 2.0 / (2.0 * BUMP_SPACING) * metres;
+  return out;
+}
+
 @vertex
 fn vs(input: VertexInput) -> VertexOutput {
   var output : VertexOutput;
@@ -207,7 +352,9 @@ fn vs(input: VertexInput) -> VertexOutput {
   let half = max(stream.halfWidth, MIN_HALF_WIDTH) * swell * pow(share, WIDTH_PER_SHARE_EXPONENT);
   let drawnHalf = max(half, MIN_HALF_WIDTH_PER_METRE * eye);
   let side = input.uv.x / max(stream.halfWidth, 1e-4) * drawnHalf;
-  let position = centre + across * side + vec3f(0.0, -SURFACE_SINK, 0.0);
+  let white = smoothstep(WHITE_DROP_START, WHITE_DROP_FULL, input.downstream.y);
+  let bumps = bump(side, input.uv.y, 1.0 + BUMP_RAPIDS * white);
+  let position = centre + across * side + vec3f(0.0, bumps.height - SURFACE_SINK, 0.0);
 
   let mvSurface = uniforms.modelViewMatrix * vec4f(position, 1.0);
   let pull = min(PULL + PULL_PER_METRE * eye, 0.5 * length(mvSurface.xyz));
@@ -223,6 +370,9 @@ fn vs(input: VertexInput) -> VertexOutput {
   output.halfWidth = drawnHalf;
   output.drop = input.downstream.y;
   output.world = position.xz;
+  output.bumpSlope = bumps.slope;
+  output.bumpRise = bumps.rise;
+  output.bumpHeight = bumps.height;
   return output;
 }
 
@@ -258,32 +408,89 @@ fn screenUV(view: vec3f) -> vec2f {
 }
 
 // Metres the surface stands above the scene seen through it at the capture's
-// texel `pixel`: below zero, that ground stands out of the water.
-fn heightAbove(input: VertexOutput, pixel: vec2i, up: vec3f) -> f32 {
+// texel `pixel`, along the sloped surface's normal `surfaceN`: below zero,
+// that ground stands out of the water. Measured along world up instead, a
+// ray level with the eye up a sloping stream gives no depth at all.
+fn heightAbove(input: VertexOutput, pixel: vec2i, surfaceN: vec3f) -> f32 {
   let behind = textureLoad(refraction, pixel, 0).a;
   let near = max(-input.viewPosition.z, 1e-4);
   let path = length(input.viewPosition) * (behind / near - 1.0);
-  return path * abs(dot(normalize(input.viewPosition), up));
+  return path * abs(dot(normalize(input.viewPosition), surfaceN));
 }
 
 // Metres of water over the ground seen at the capture's texel `pixel`, from
-// the gap between the surface and the scene behind it along the view ray;
-// `rest`, the depth the channel gives, where the ray runs too near level to
-// tell.
-fn thicknessAt(input: VertexOutput, pixel: vec2i, up: vec3f, rest: f32) -> f32 {
+// the gap between the surface and the scene behind it along the view ray,
+// taken along the sloped surface's normal `surfaceN`; `rest`, the depth the
+// channel gives, where the ray runs too near the surface to tell.
+fn thicknessAt(input: VertexOutput, pixel: vec2i, surfaceN: vec3f, rest: f32) -> f32 {
   let behind = textureLoad(refraction, pixel, 0).a;
   let near = max(-input.viewPosition.z, 1e-4);
   let path = length(input.viewPosition) * max(behind / near - 1.0, 0.0);
-  let steep = abs(dot(normalize(input.viewPosition), up));
+  let steep = abs(dot(normalize(input.viewPosition), surfaceN));
   return mix(rest, path * steep, smoothstep(GRAZING_LOW, GRAZING_HIGH, steep));
 }
 
-// The foam texture at `flowing` (metres across, metres downstream), 0..1.
-fn foamTexture(flowing: vec2f) -> f32 {
-  let small = textureSample(foamMap, foamSampler, vec2f(flowing.x, flowing.y / FOAM_STRETCH) / FOAM_TILE).r;
-  let turn = mat2x2f(0.8, 0.6, -0.6, 0.8) * (1.0 / FOAM_TILE_LARGE);
-  let large = textureSample(foamMap, foamSampler, turn * flowing).r;
-  return mix(small, large, FOAM_LARGE_SHARE);
+struct FoamTexture {
+  // Ridges along the flow, 0..1, highest on the streaks' middles.
+  streaks: f32,
+  // The wakes' thin lines along the flow, 0..1.
+  wakeLines: f32,
+  // The clumps running along both, 0..1: how much of a line shows.
+  clumps: f32,
+  // The bubbles, 0..1.
+  bubbles: f32,
+}
+
+// The foam at (`across`, `along`) metres on the ribbon.
+fn foamTexture(across: f32, along: f32) -> FoamTexture {
+  var out: FoamTexture;
+  let flowing = vec2f(across, along - stream.time * stream.speed);
+  let laneUV = vec2f(across, along - stream.time * stream.speed * STREAK_DRIFT) / vec2f(STREAK_WIDTH, STREAK_LENGTH);
+  let lane = pow(1.0 - abs(2.0 * valueNoise(laneUV) - 1.0), STREAK_SHARPNESS);
+  let clumpUV = flowing / vec2f(CLUMP_WIDTH, CLUMP_LENGTH) + 7.1;
+  let clumps = 0.6 * valueNoise(clumpUV) + 0.4 * valueNoise(clumpUV * 2.3 + 3.7);
+  let clumped = mix(1.0, smoothstep(CLUMP_LOW, CLUMP_HIGH, clumps), CLUMP_SHARE);
+  out.streaks = lane;
+  out.clumps = clumped;
+  let lineUV = vec2f(across / WAKE_LINE_WIDTH, along / WAKE_LINE_LENGTH) + 13.3;
+  out.wakeLines = pow(1.0 - abs(2.0 * valueNoise(lineUV) - 1.0), WAKE_LINE_SHARPNESS);
+  out.bubbles = textureSample(foamMap, foamSampler, vec2f(flowing.x, flowing.y / FOAM_STRETCH) / FOAM_TILE).r;
+  return out;
+}
+
+// How near the surface `surfaceN` the ground seen through the surface point
+// `view` stands: 1 out of the water, 0 at WAKE_DEPTH or more under it, off
+// screen, or where what the capture shows lies more than WAKE_REACH metres
+// along the surface from the point, so is not the ground there but a bank
+// or bump in front of it or beyond.
+fn shallowAt(view: vec3f, surfaceN: vec3f) -> f32 {
+  if (view.z > -1e-3) {
+    return 0.0;
+  }
+  let uv = screenUV(view);
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) {
+    return 0.0;
+  }
+  let size = vec2f(textureDimensions(refraction));
+  let behind = textureLoad(refraction, vec2i(uv * (size - 1.0)), 0).a;
+  let hit = view * (behind / -view.z);
+  let offset = hit - view;
+  let across = offset - surfaceN * dot(offset, surfaceN);
+  if (dot(across, across) > WAKE_REACH * WAKE_REACH) {
+    return 0.0;
+  }
+  return 1.0 - smoothstep(0.0, WAKE_DEPTH, -dot(offset, surfaceN));
+}
+
+// The wake at the surface point `view`: the nearest ground standing near the
+// surface upstream along `upstream`, less by how far up it stands.
+fn wakeAt(view: vec3f, upstream: vec3f, surfaceN: vec3f) -> f32 {
+  var wake = 0.0;
+  for (var i = 0; i < WAKE_TAPS; i++) {
+    let share = (f32(i) + 0.5) / f32(WAKE_TAPS);
+    wake = max(wake, shallowAt(view + upstream * (share * WAKE_LENGTH), surfaceN) * (1.0 - share));
+  }
+  return wake;
 }
 
 // The capture's texel seen through the water at the pixel, the ray bent by N
@@ -307,10 +514,13 @@ fn fs(input: VertexOutput) -> SceneFragment {
 
   let up = normalize(input.up);
   let along = normalize(input.downstream - up * dot(input.downstream, up));
+  // The surface drops `drop` metres per metre downstream, so its normal leans
+  // upstream by that slope.
+  let surfaceN = normalize(up + along * input.drop);
   let across = cross(along, up);
   let white = smoothstep(WHITE_DROP_START, WHITE_DROP_FULL, input.drop);
   let waves = ripple(input.uv.x, input.uv.y);
-  let slope = waves.slope * (1.0 + RAPIDS_RIPPLE * white);
+  let slope = waves.slope * (1.0 + RAPIDS_RIPPLE * white) + input.bumpSlope;
   let normalizedNormal = normalize(up - across * slope.x - along * slope.y);
   let normal = up;
   let viewPosition = input.viewPosition;
@@ -345,11 +555,12 @@ fn fs(input: VertexOutput) -> SceneFragment {
   let pixel = vec2i(input.position.xy);
   let across01 = saturate(abs(input.uv.x) / max(input.halfWidth, 1e-3));
   let channel = max(CHANNEL_CARVE * (1.0 - across01 * across01) - SURFACE_SINK, 0.0);
-  let thickness = thicknessAt(input, pixel, up, channel) + waves.height;
+  let thickness = thicknessAt(input, pixel, surfaceN, channel) + waves.height;
   let bentNormal = normalize(up + (normalizedNormal - up) * BEND_GAIN);
   let bent = refractedPixel(input, bentNormal, up, max(thickness, MIN_BEND_DEPTH));
   let under = textureLoad(refraction, bent, 0).rgb;
-  let reflected = sky * fresnel + glint * fresnel * sunShadow;
+  let mirrored = screenReflection(viewPosition, normalizedNormal, input.position.xy, STREAM_ROUGHNESS, i32(stream.reflectionSteps));
+  let reflected = mix(sky, mirrored.colour, mirrored.confidence) * fresnel + glint * fresnel * sunShadow;
   let water = under * (1.0 - fresnel) + reflected;
 
   let fray = 0.6 * valueNoise(input.world / FRAY_COARSE) + 0.4 * valueNoise(input.world / FRAY_FINE);
@@ -357,13 +568,43 @@ fn fs(input: VertexOutput) -> SceneFragment {
   let fade = min(BANK_FADE, 0.5 * bank);
   let edge = 1.0 - smoothstep(bank - fade, bank, abs(input.uv.x));
 
-  let flowing = vec2f(input.uv.x, input.uv.y - stream.time * stream.speed);
-  let lace = foamTexture(flowing);
-  let thin = smoothstep(0.0, CONTACT_FOAM_IN, thickness) * (1.0 - smoothstep(CONTACT_FOAM_IN, CONTACT_FOAM_OUT, thickness));
-  let cover = max(CONTACT_FOAM * thin, RAPIDS_COVER * white);
-  let foam = smoothstep(1.0 - cover, 1.0 - cover + FOAM_SOFT, lace) * step(1e-3, cover);
+  let lace = foamTexture(input.uv.x, input.uv.y);
+  let upstream = normalize(up * input.drop - along);
+  let inside = 1.0 - smoothstep(WAKE_BANK_START, 1.0, abs(input.uv.x) / max(bank, 1e-3));
+  let rough = smoothstep(CALM_SPEED, ROUGH_SPEED, stream.speed);
+  // Wakes look from the surface at rest, so the bumps' troughs, which bare
+  // the bed as they pass, do not start them.
+  let rest = viewPosition - up * input.bumpHeight;
+  let wakeStrength = wakeAt(rest, upstream, surfaceN) * inside * mix(WAKE_CALM, 1.0, rough);
+  let wakeCover = WAKE_FOAM * wakeStrength;
+  let wake = smoothstep(1.0 - wakeCover, 1.0 - wakeCover + STREAK_SOFT, lace.wakeLines) * step(1e-3, wakeCover) * lace.clumps;
+  let crest = CREST_FOAM * smoothstep(CREST_LOW, CREST_HIGH, input.bumpRise);
+  let cover = saturate(max(RAPIDS_COVER * white, crest * rough));
+  let lanes = smoothstep(1.0 - cover, 1.0 - cover + STREAK_SOFT, lace.streaks) * step(1e-3, cover) * lace.clumps;
+  let lies = max(lanes * smoothstep(FOAM_LEAST_DEPTH, FOAM_FULL_DEPTH, thickness), wake);
+  let foam = lies * smoothstep(FOAM_BUBBLE_LOW, FOAM_BUBBLE_HIGH, lace.bubbles) * FOAM_OPACITY;
+  let foamColour = FOAM_ALBEDO * lit * mix(FOAM_GAP_SHADE, 1.0, lace.bubbles);
 
   sceneReactive = 1.0;
-  let covered = smoothstep(0.0, WATERLINE_SOFT, heightAbove(input, pixel, up) + waves.height);
-  return sceneFragment(vec4f(mix(water, FOAM_ALBEDO * lit, foam), edge * covered));
+  let covered = smoothstep(0.0, WATERLINE_SOFT, heightAbove(input, pixel, surfaceN) + waves.height);
+  // DEBUG: remove before commit.
+  if (FOAM_DEBUG == 1) {
+    return sceneFragment(vec4f(vec3f(wakeStrength, lanes, 0.0) * 8.0, edge));
+  }
+  if (FOAM_DEBUG == 2) {
+    // Wake strength: black under 0.1, blue to 0.25, green to 0.5, yellow to
+    // 0.75, white above.
+    var band = vec3f(0.0);
+    if (wakeStrength > 0.75) { band = vec3f(1.0); }
+    else if (wakeStrength > 0.5) { band = vec3f(1.0, 1.0, 0.0); }
+    else if (wakeStrength > 0.25) { band = vec3f(0.0, 1.0, 0.0); }
+    else if (wakeStrength > 0.1) { band = vec3f(0.0, 0.0, 1.0); }
+    return sceneFragment(vec4f(band * 8.0, edge));
+  }
+  if (FOAM_DEBUG == 3) {
+    // White: the foam's final opacity. Red: where the depth fade removes it.
+    let cut = 1.0 - smoothstep(FOAM_LEAST_DEPTH, FOAM_FULL_DEPTH, thickness);
+    return sceneFragment(vec4f((vec3f(foam) + vec3f(cut * 0.3, 0.0, 0.0)) * 8.0, edge));
+  }
+  return sceneFragment(vec4f(mix(water, foamColour, foam), edge * covered));
 }
