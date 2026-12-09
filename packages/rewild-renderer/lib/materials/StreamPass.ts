@@ -10,12 +10,14 @@ import { Camera } from '../core/Camera';
 import { Lighting } from './uniforms/Lighting';
 import { EnvironmentUniforms } from './uniforms/EnvironmentUniforms';
 import { ISharedUniformBuffer } from '../../types/IUniformBuffer';
+import { waterReflectionSteps } from '../renderers/water/WaterQuality';
 
 const streamGroupIndex = 1;
 const lightingGroupIndex = 2;
 const environmentGroupIndex = 3;
 
-// StreamParams in stream.wgsl: time, speed, halfWidth, pad. 16 bytes.
+// StreamParams in stream.wgsl: time, speed, halfWidth, reflectionSteps.
+// 16 bytes.
 const PARAMS_FLOATS = 4;
 // Seconds the clock loops over, so f32 keeps its precision.
 const CLOCK_LOOP = 3600;
@@ -89,6 +91,9 @@ export class StreamUniforms implements ISharedUniformBuffer {
     data[0] = (renderer.totalDeltaTime / 1000) % CLOCK_LOOP;
     data[1] = this.speed;
     data[2] = this.halfWidth;
+    data[3] = renderer.terrainRenderer.waterReflections
+      ? waterReflectionSteps(renderer.quality.aspect('water'))
+      : 0;
     renderer.device.queue.writeBuffer(
       this.buffer,
       0,
