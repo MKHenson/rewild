@@ -41,10 +41,10 @@ const FLOW_HELP =
   'Flow is the water feeding the pin. A lake fills until it spills, or until evaporation from its surface takes all the flow, so the flow only limits a lake in a basin with no low way out.';
 
 const HINT =
-  'Click the ground to place a pin · Click a pin to select it, drag to move it · The water pours in from the pin until it finds a way out';
+  'Add pin, then click the ground to place it · Click a pin or its water to select it, drag a pin to move it · The water pours in from the pin until it finds a way out';
 
 // Floating pin controls shown over the viewport while the pin tool is active:
-// the selected pin's flow, delete, and what its pour found.
+// adding a pin, the selected pin's flow, delete, and what its pour found.
 @register('x-water-pin-toolbar')
 export class WaterPinToolbar extends Component<Props> {
   init() {
@@ -65,6 +65,16 @@ export class WaterPinToolbar extends Component<Props> {
       />
     ) as unknown as Slider;
     const flowValue = (<span class="value" />) as HTMLSpanElement;
+    const addLabel = (<span />) as HTMLSpanElement;
+    const addButton = (
+      <Button
+        variant="ghost"
+        onClick={() => waterPinStore.setPlacing(!waterPinStore.placing)}
+      >
+        <StyledIcon icon="circle-plus" size="s" />
+        {addLabel}
+      </Button>
+    ) as unknown as Button & HTMLElement;
     const deleteButton = (
       <Button variant="ghost" onClick={() => waterPinStore.deleteSelected()}>
         <StyledIcon icon="trash-2" size="s" />
@@ -89,6 +99,7 @@ export class WaterPinToolbar extends Component<Props> {
     const elm = (
       <div class="panel">
         {title}
+        {addButton}
         <div class="slider-row">
           <Typography variant="label">Flow</Typography>
           {flowSlider}
@@ -104,8 +115,12 @@ export class WaterPinToolbar extends Component<Props> {
 
     return () => {
       const selected = waterPinStore.selected;
-      title.textContent =
-        selected === null ? 'New pins' : `Water pin ${selected}`;
+      title.textContent = waterPinStore.placing
+        ? 'New pin: click the ground to place it'
+        : selected === null
+        ? 'No pin selected'
+        : `Water pin ${selected}`;
+      addLabel.textContent = waterPinStore.placing ? 'Cancel' : 'Add pin';
       flowSlider.value = toSlider(waterPinStore.flow);
       flowValue.textContent = formatFlow(waterPinStore.flow);
       largest.textContent = `Largest lake this flow keeps filled: ${formatArea(
@@ -114,7 +129,7 @@ export class WaterPinToolbar extends Component<Props> {
       deleteButton.classList.toggle('hidden', selected === null);
       info.textContent = waterPinStore.info;
       info.classList.toggle('empty', !waterPinStore.info);
-      hint.textContent = `${HINT} · Alt-drag or right-drag moves the camera · Esc exits`;
+      hint.textContent = `${HINT} · Alt-drag or right-drag moves the camera · Esc cancels placing, then exits`;
       return elm;
     };
   }

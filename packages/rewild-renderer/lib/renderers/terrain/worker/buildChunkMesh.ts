@@ -10,6 +10,7 @@ import { ScatterKillSet } from '../ScatterKillSet';
 import { ScatterInstances, scatterChunk } from '../Scatter';
 import { NeighbourWet, WaterMap, buildWaterMap } from '../WaterMap';
 import { PouredLake } from '../WaterPours';
+import { StreamMap, buildStreamMap, carveStreams } from '../StreamMap';
 import { Vector2 } from 'rewild-common';
 import { extractApronRing } from '../ApronRing';
 
@@ -57,13 +58,16 @@ export interface BuildChunkMeshRequest {
   // edits, so this build leaves them out. Both are chunk-wide, not per LOD.
   skipSplat?: boolean;
   skipWater?: boolean;
-  // The chunk's mesh already matches these heights, as after a pour or a
-  // neighbour's shore change, so the build leaves the mesh out and returns
-  // empty arrays for it.
+  // The chunk's mesh already matches these heights and the streams carved
+  // into it, as after a neighbour's shore change, so the build leaves the
+  // mesh out and returns empty arrays for it.
   skipMesh?: boolean;
   // The chunk's resident shore distance, for the splat and scatter when
   // skipWater leaves the water map out.
   shore?: Uint8Array;
+  // The chunk's stream coverage, for carving the mesh when skipWater leaves
+  // the stream map out.
+  streamCoverage?: Uint8Array;
 }
 
 // Fresh per build: the worker transfers the result's buffers, which detaches
@@ -131,6 +135,9 @@ export interface BuildChunkMeshResult {
   // Chunk-wide like the splat. Null when no water shows in the chunk. Absent
   // with skipWater, which is not the same as null: null means dry.
   water?: WaterMap | null;
+  // The streams across the chunk, built with the water map. Null where none
+  // reaches it; absent with skipWater.
+  stream?: StreamMap | null;
   // The generator's apron ring (see ApronRing), present only when this build
   // generated the heights. The chunk caches it for its later LOD builds.
   ring?: Float32Array;
@@ -233,7 +240,17 @@ export function buildChunkMesh(
 
   // Built from the same heights, so a sculpted chunk's shore follows the edit.
   let water: WaterMap | null | undefined;
+  let stream: StreamMap | null | undefined;
   if (!request.skipWater) {
+    stream = buildStreamMap(
+      chunkSize,
+      seed,
+      worldOffset,
+      climate,
+      seaLevel,
+      heights,
+      request.pours ?? null
+    );
     water = buildWaterMap(
       chunkSize,
       seed,
@@ -247,6 +264,19 @@ export function buildChunkMesh(
     lap('water');
   }
   const shore = water ? water.shore : request.shore ?? null;
+
+  // The mesh sinks under streams for their channels; `heights` stays as is.
+  const coverage =
+    stream !== undefined ? stream?.coverage : request.streamCoverage;
+  if (coverage && !request.skipMesh) {
+    meshHeights = carveStreams(
+      meshHeights,
+      chunkSize + 2 * meshApron,
+      meshApron,
+      chunkSize,
+      coverage
+    );
+  }
 
   // Per-biome material weights, derived from the same climate model that shaped
   // the heights plus each biome's slope/height layer rules, with any painted
@@ -314,6 +344,7 @@ export function buildChunkMesh(
     heights,
     scatter,
     water,
+    stream,
     ring,
   };
 }

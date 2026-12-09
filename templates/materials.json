@@ -161,6 +161,11 @@
       "colorSpace": "linear"
     },
     {
+      "name": "water-normal",
+      "url": "nature/water/water-normal.webp",
+      "colorSpace": "linear"
+    },
+    {
       "name": "moon",
       "url": "nature/atmosphere/moon.webp",
       "colorSpace": "srgb"

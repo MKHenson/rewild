@@ -1,7 +1,9 @@
 import { WaterMap } from '../terrain/WaterMap';
 import { toFloat16 } from '../../utils/float16';
+import { STREAM_SURFACE_SINK, StreamMap } from '../terrain/StreamMap';
 import {
   NO_BODY,
+  STREAM_BODY,
   PROBE_POINTS,
   PROBE_POINT_FLOATS,
   PROBE_RESULT_FLOATS,
@@ -229,5 +231,65 @@ describe('WaterQuery probes', () => {
     const query = new WaterQuery(makeSource(makeMap(), 9));
     for (let i = 0; i < PROBE_POINTS; i++) expect(query.acquireProbe()).toBe(i);
     expect(query.acquireProbe()).toBe(-1);
+  });
+});
+
+describe('WaterQuery streams', () => {
+  // A 5 × 5 stream map over the 16 m chunk, 4 m a texel: a stream down the
+  // middle column, its surface at 3, running toward +x.
+  function streamMap(): StreamMap {
+    const size = 5;
+    const coverage = new Uint8Array(size * size);
+    const surface = new Float32Array(size * size);
+    const flow = new Int8Array(size * size * 2);
+    for (let y = 0; y < size; y++) {
+      const t = 2 + y * size;
+      coverage[t] = 255;
+      surface[t] = 3;
+      flow[t * 2] = 127;
+    }
+    return { size, coverage, surface, flow, wet: new Uint8Array(size * size) };
+  }
+
+  function source(ground: number): WaterQuerySource {
+    return {
+      chunkSize: SPAN,
+      sampleHeight: () => ground,
+      waterMapAt: () => null,
+      streamMapAt: (cx, cy) => (cx === 0 && cy === 0 ? streamMap() : null),
+      streamType: 1,
+    };
+  }
+
+  it('reads a stream where there is no water map', () => {
+    const out = createWaterQuerySample();
+    expect(new WaterQuery(source(2)).sample(0, 0, out)).toBe(true);
+    expect(out.wet).toBe(true);
+    expect(out.level).toBeCloseTo(3 - STREAM_SURFACE_SINK);
+    expect(out.depth).toBeCloseTo(1 - STREAM_SURFACE_SINK);
+    expect(out.bodyId).toBe(STREAM_BODY);
+    expect(out.flowX).toBeCloseTo(1);
+    expect(Array.from(out.typeWeights)).toEqual([0, 1, 0, 0]);
+  });
+
+  it('is dry beside the stream and over ground above it', () => {
+    const out = createWaterQuerySample();
+    const query = new WaterQuery(source(2));
+    query.sample(-7, 0, out);
+    expect(out.wet).toBe(false);
+    expect(out.bodyId).toBe(NO_BODY);
+    new WaterQuery(source(4)).sample(0, 0, out);
+    expect(out.wet).toBe(false);
+  });
+
+  it('keeps the water map where its water stands', () => {
+    const out = createWaterQuerySample();
+    const query = new WaterQuery({
+      ...source(0),
+      waterMapAt: (cx, cy) => (cx === 0 && cy === 0 ? makeMap() : null),
+    });
+    query.sample(0, 0, out);
+    expect(out.wet).toBe(true);
+    expect(out.bodyId).not.toBe(STREAM_BODY);
   });
 });

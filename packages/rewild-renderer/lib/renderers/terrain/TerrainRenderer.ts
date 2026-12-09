@@ -22,6 +22,13 @@ import {
 import { ChunkSnapshotProvider } from './ChunkSnapshot';
 import { PaintMaskProvider } from './PaintMask';
 import { WaterPin, WaterPinProvider } from './WaterPins';
+import type { StreamMap } from './StreamMap';
+import { streamCarveAt } from './StreamMap';
+import {
+  StreamPoint,
+  StreamRibbons,
+  nearestStreamPoint,
+} from '../water/StreamRibbons';
 import {
   KnownHeights,
   PourOrigin,
@@ -75,7 +82,7 @@ import { shoreWaveHeight } from '../water/ShoreWaves';
 import { SHORE_FIELD_SPAN, ShoreField } from '../water/ShoreField';
 import { SurfaceFoam } from '../water/SurfaceFoam';
 import { WaterLevelField } from '../water/WaterLevelField';
-import { MAX_WATER_TYPES, OCEAN_WATER } from './Water';
+import { LAKE_WATER, MAX_WATER_TYPES, OCEAN_WATER } from './Water';
 import { MAX_WATER_GRID_BANDS, waterGridBands } from '../water/WaterGrid';
 
 export class LODInfo {
@@ -346,6 +353,10 @@ export class TerrainRenderer implements WaterQuerySource {
   private sampleOceanDepthDelegate = this.sampleOceanDepth.bind(this);
   private waterMapAtDelegate = this.waterMapAt.bind(this);
   private oceanType = -1;
+  /** The water palette entry streams are, or -1 for none. */
+  streamType = -1;
+  // The ribbons that draw the poured streams. Made in init.
+  private streamRibbons: StreamRibbons | null = null;
   private oceanChunk: TerrainChunk | null = null;
   private oceanChunkX = NaN;
   private oceanChunkY = NaN;
@@ -583,6 +594,8 @@ export class TerrainRenderer implements WaterQuerySource {
     this.horizonOcean = new HorizonOcean(renderer);
     this.shoreField = new ShoreField(renderer.device);
     this.surfaceFoam = new SurfaceFoam(renderer.device);
+    this.streamRibbons?.dispose();
+    this.streamRibbons = new StreamRibbons(renderer.scene);
     this.oceanTimer = new GpuPassTimer(renderer.metrics, 'gpu/water');
     this.oceanTimer.init(renderer.device, ['ocean']);
     this.causticsTimer = new GpuPassTimer(renderer.metrics, 'gpu/water');
@@ -838,16 +851,29 @@ export class TerrainRenderer implements WaterQuerySource {
   // chunk's in-memory LOD-0 heightfield; null when that chunk has no heights
   // yet. Exact regardless of terrain altitude (unlike a bounded raycast) and
   // reflects in-flight sculpt edits immediately — the mesh lags a rebuild
-  // behind. Used by the editor's orbit-camera ground clamp.
+  // behind. Sunk under streams as the mesh is. Used by the editor's
+  // orbit-camera ground clamp and the player's ground.
   sampleHeight(x: number, z: number): number | null {
     const span = this.chunkSize; // world units per chunk
     if (!span) return null;
 
     const cx = Math.round(x / span);
     const cy = Math.round(z / span);
-    const heights = this.terrainChunks.get(`${cx},${cy}`)?.heights;
+    const chunk = this.terrainChunks.get(`${cx},${cy}`);
+    const heights = chunk?.heights;
     if (!heights) return null;
-    return this.chunkHeight(heights, cx, cy, x, z);
+    const height = this.chunkHeight(heights, cx, cy, x, z);
+    const stream = chunk.stream;
+    if (!stream) return height;
+    const mps = this.metersPerSample;
+    return (
+      height -
+      streamCarveAt(
+        stream,
+        (x - cx * span + span / 2) / mps,
+        (cy * span + span / 2 - z) / mps
+      )
+    );
   }
 
   /**
@@ -910,6 +936,23 @@ export class TerrainRenderer implements WaterQuerySource {
    *  loaded. */
   waterMapAt(cx: number, cy: number): WaterMap | null {
     return this.terrainChunks.get(`${cx},${cy}`)?.water ?? null;
+  }
+
+  /** The stream map of chunk (cx, cy); null where no stream reaches it or it
+   *  is not loaded. */
+  streamMapAt(cx: number, cy: number): StreamMap | null {
+    return this.terrainChunks.get(`${cx},${cy}`)?.stream ?? null;
+  }
+
+  /** The nearest point on a poured stream within `reach` metres of world
+   *  (`x`, `z`), into `out`. False when there is none. */
+  nearestStream(
+    x: number,
+    z: number,
+    reach: number,
+    out: StreamPoint
+  ): boolean {
+    return nearestStreamPoint(this.waterPours.lakes, x, z, reach, out);
   }
 
   // Metres of ocean at world (x, z): sea level less the ground, where the
@@ -1352,6 +1395,7 @@ export class TerrainRenderer implements WaterQuerySource {
     this.updateChunkFades(renderer);
     this.updateHorizonOcean(renderer);
     this.updateWaterWaves(renderer, camera);
+    this.streamRibbons?.sync(this.waterPours.lakes, this.waterPours.version);
   }
 
   /**
@@ -1410,8 +1454,11 @@ export class TerrainRenderer implements WaterQuerySource {
     waves.setOrigin(eye.x, eye.z);
 
     this.oceanType = -1;
-    for (let i = 0; i < palette.length; i++)
+    this.streamType = -1;
+    for (let i = 0; i < palette.length; i++) {
       if (palette[i].name === OCEAN_WATER) this.oceanType = i;
+      if (palette[i].name === LAKE_WATER) this.streamType = i;
+    }
     this.resetOceanCache();
     this.shoreField.update(
       renderer.device,
@@ -1906,7 +1953,20 @@ export class TerrainRenderer implements WaterQuerySource {
         }),
       sculptedHeights: (cx: number, cy: number) =>
         terrain.sculptedHeights(cx, cy),
+      settled: (lake: PouredLake | null) => terrain.pourSettled(lake),
     };
+  }
+
+  // A stream can reach loaded chunks far from where its lake was poured.
+  // Those whose water was built without it build again.
+  private pourSettled(lake: PouredLake | null): void {
+    if (!lake?.stream) return;
+    for (const chunk of this.terrainChunks.values()) {
+      const pours = chunk.pours;
+      if (!pours || pours.some((p) => p.key === lake.key)) continue;
+      const { x, y } = chunk.coord;
+      if (pourReaches(lake, x, y)) this.refreshChunkWater(x, y);
+    }
   }
 
   /** The level's placed pins. */
@@ -2075,6 +2135,8 @@ export class TerrainRenderer implements WaterQuerySource {
 
   dispose() {
     this.clearChunks();
+    this.streamRibbons?.dispose();
+    this.streamRibbons = null;
     this.horizonOcean?.dispose();
     this.horizonOcean = null;
     this.shoreField?.dispose();

@@ -48,6 +48,8 @@ export class LODMesh {
   climatePreset: string;
   // chunk.heightsVersion the current mesh was built from.
   private builtVersion = -1;
+  // The chunk's pours the mesh was built for: their streams carve it.
+  private builtPours = -1;
   private building = false;
 
   constructor(
@@ -142,7 +144,11 @@ export class LODMesh {
     });
     // Heights may have changed while this LOD sat unloaded with its meshes
     // still cached — catch up now that it is visible again.
-    if (this.builtVersion !== this.chunk.heightsVersion) this.build(renderer);
+    if (
+      this.builtVersion !== this.chunk.heightsVersion ||
+      this.builtPours !== this.chunk.poursVersion
+    )
+      this.build(renderer);
   }
 
   // Builds (or rebuilds) this LOD's mesh from the chunk's current heights and
@@ -184,6 +190,7 @@ export class LODMesh {
         const version = this.chunk.heightsVersion;
         const maskVersion = this.chunk.maskVersion;
         const waterInputVersion = this.chunk.waterInputVersion;
+        const poursVersion = this.chunk.poursVersion;
 
         // Scatter rides whichever LOD build gets there first — the instances
         // are chunk state, identical for every LOD, so only one build pays.
@@ -215,7 +222,10 @@ export class LODMesh {
         // would produce, so no later LOD pays to generate it again.
         // The mesh already matches these heights, so this build only brings
         // the water, splat and scatter up to date. It needs no apron.
-        const meshCurrent = swapping && this.builtVersion === version;
+        const meshCurrent =
+          swapping &&
+          this.builtVersion === version &&
+          this.builtPours === poursVersion;
 
         const apron = meshCurrent
           ? undefined
@@ -242,6 +252,7 @@ export class LODMesh {
           heights,
           scatter,
           water,
+          stream,
           ring,
         } = await renderer.terrainRenderer.workerPool.enqueue({
           chunkSize: this.chunkSize,
@@ -266,6 +277,8 @@ export class LODMesh {
             skipWater && (wantsScatter || !skipSplat)
               ? this.chunk.water?.shore
               : undefined,
+          streamCoverage:
+            skipWater && !meshCurrent ? this.chunk.stream?.coverage : undefined,
         });
 
         // Cache the heightfield on the chunk so later LODs, snapshot writes,
@@ -293,7 +306,13 @@ export class LODMesh {
           this.chunk.populateSplat(renderer, splat, version, waterInputVersion);
         if (
           water !== undefined &&
-          this.chunk.populateWater(renderer, water, version, waterInputVersion)
+          this.chunk.populateWater(
+            renderer,
+            water,
+            stream ?? null,
+            version,
+            waterInputVersion
+          )
         )
           renderer.terrainRenderer.wetChanged(this.chunk.coord);
 
@@ -435,6 +454,7 @@ export class LODMesh {
         }
 
         this.builtVersion = version;
+        this.builtPours = poursVersion;
         this.gpuState = 'ready';
         this.chunk.dispatcher.dispatch({
           type: 'mesh-loaded',

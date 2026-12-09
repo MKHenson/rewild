@@ -13,6 +13,7 @@ use std::collections::{BinaryHeap, HashMap};
 
 use crate::climate::ocean_coverage;
 use crate::lakes::{field_origin, Lake, Lakes};
+use crate::stream::{run, Stream};
 use crate::water::{water_map_size, PouredWater, OCEAN_WATER};
 use crate::HeightGenerator;
 
@@ -147,34 +148,36 @@ impl Footprint {
 }
 
 const QUEUED: u8 = 1;
-const ADDED: u8 = 2;
+pub(crate) const ADDED: u8 = 2;
 /// Other water stands here; its ground is the water's level.
-const WATER: u8 = 4;
+pub(crate) const WATER: u8 = 4;
 /// The other water is the sea.
-const SEA: u8 = 8;
+pub(crate) const SEA: u8 = 8;
+/// Under a lake or pond this pour made, which later floods treat as water.
+pub(crate) const LAKE: u8 = 16;
 
 /// One chunk's samples, less its last row and column, which belong to the
 /// next chunk: each world sample has one tile.
-struct Tile {
-    ground: Vec<f32>,
-    state: Vec<u8>,
+pub(crate) struct Tile {
+    pub(crate) ground: Vec<f32>,
+    pub(crate) state: Vec<u8>,
 }
 
 /// The tiles a pour has read, keyed by (tx, ty) = (cx, −cy).
-struct Tiles<'a, S: PourSource> {
+pub(crate) struct Tiles<'a, S: PourSource> {
     source: &'a mut S,
     chunk_size: usize,
     span: i32,
     half: i32,
     index: HashMap<(i32, i32), usize>,
-    tiles: Vec<Tile>,
+    pub(crate) tiles: Vec<Tile>,
     heights: Vec<f32>,
     water: Vec<f32>,
     last: (i32, i32, usize),
 }
 
 impl<'a, S: PourSource> Tiles<'a, S> {
-    fn new(source: &'a mut S, chunk_size: usize) -> Self {
+    pub(crate) fn new(source: &'a mut S, chunk_size: usize) -> Self {
         let span = chunk_size as i32 - 1;
         Self {
             source,
@@ -191,7 +194,7 @@ impl<'a, S: PourSource> Tiles<'a, S> {
 
     /// The tile holding sample (i, j), read on first use, and the sample's
     /// index in it.
-    fn locate(&mut self, i: i32, j: i32) -> (usize, usize) {
+    pub(crate) fn locate(&mut self, i: i32, j: i32) -> (usize, usize) {
         let (tx, ty) = ((i + self.half).div_euclid(self.span), (j + self.half).div_euclid(self.span));
         let x = (i + self.half - tx * self.span) as usize;
         let y = (j + self.half - ty * self.span) as usize;
@@ -208,11 +211,38 @@ impl<'a, S: PourSource> Tiles<'a, S> {
     }
 
     /// Forgets what a flood queued and added, for another from scratch.
-    fn clear_flood(&mut self) {
+    pub(crate) fn clear_flood(&mut self) {
         for tile in &mut self.tiles {
             for state in &mut tile.state {
                 *state &= !(QUEUED | ADDED);
             }
+        }
+    }
+
+    /// The ground at sample (i, j), or the other water's level.
+    pub(crate) fn ground(&mut self, i: i32, j: i32) -> f32 {
+        let (tile, s) = self.locate(i, j);
+        self.tiles[tile].ground[s]
+    }
+
+    pub(crate) fn state(&mut self, i: i32, j: i32) -> u8 {
+        let (tile, s) = self.locate(i, j);
+        self.tiles[tile].state[s]
+    }
+
+    /// Marks `samples` as under a lake or pond.
+    pub(crate) fn mark_lake(&mut self, samples: &[(i32, i32)]) {
+        for &(i, j) in samples {
+            let (tile, s) = self.locate(i, j);
+            self.tiles[tile].state[s] |= LAKE;
+        }
+    }
+
+    /// Clears `mark_lake` from `samples`.
+    pub(crate) fn unmark_lake(&mut self, samples: &[(i32, i32)]) {
+        for &(i, j) in samples {
+            let (tile, s) = self.locate(i, j);
+            self.tiles[tile].state[s] &= !LAKE;
         }
     }
 
@@ -268,7 +298,7 @@ impl PartialEq for Edge {
 
 impl Eq for Edge {}
 
-const NEIGHBOURS: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)];
+pub(crate) const NEIGHBOURS: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)];
 
 // Samples searched for the sea from an outlet below sea level.
 const SEA_SEARCH: usize = 1 << 16;
@@ -308,26 +338,49 @@ pub const PIN_CASCADES: usize = 16;
 /// holds water, it carries on and fills that too, one lake with the water already poured, up
 /// to `PIN_CASCADES` dips. Water that finds no dip pours where the pin stands.
 pub fn pour<S: PourSource>(source: &mut S, settings: &PourSettings, pin: &WaterPin) -> Footprint {
-    let start = (
+    let mut tiles = Tiles::new(source, settings.chunk_size);
+    pin_flood(&mut tiles, settings, pin).0
+}
+
+/// `pour`, and the stream that runs from the pin down into the lake and
+/// from its outlet. Where the outlet only leads into a dip that fills back
+/// into the lake, the lake takes it in and rises on.
+pub fn pour_running<S: PourSource>(source: &mut S, settings: &PourSettings, pin: &WaterPin) -> (Footprint, Option<Stream>) {
+    let mut tiles = Tiles::new(source, settings.chunk_size);
+    let (print, under, dips) = pin_flood(&mut tiles, settings, pin);
+    run(&mut tiles, settings, (print, under, dips), pin.flow, Some(pin_sample(settings, pin)), true)
+}
+
+fn pin_sample(settings: &PourSettings, pin: &WaterPin) -> (i32, i32) {
+    (
         (pin.x / settings.meters_per_sample).round() as i32,
         (-pin.z / settings.meters_per_sample).round() as i32,
-    );
-    let mut tiles = Tiles::new(source, settings.chunk_size);
-    let Some(first) = settle(&mut tiles, start, PIN_SETTLE_LIMIT) else {
-        return flood(&mut tiles, settings, start, pin.flow, &[]);
+    )
+}
+
+/// A lake as poured: its footprint, its samples under water and the dips it
+/// filled.
+pub(crate) type Poured = (Footprint, Vec<(i32, i32)>, Vec<(i32, i32)>);
+
+// The pin's lake.
+fn pin_flood<S: PourSource>(tiles: &mut Tiles<S>, settings: &PourSettings, pin: &WaterPin) -> Poured {
+    let start = pin_sample(settings, pin);
+    let Some(first) = settle(tiles, start, PIN_SETTLE_LIMIT) else {
+        let (print, under) = flood(tiles, settings, start, pin.flow, &[]);
+        return (print, under, vec![start]);
     };
     let mut dips = vec![first];
     loop {
-        let lowest = lowest_dip(&mut tiles, &dips);
-        let print = flood(&mut tiles, settings, lowest, pin.flow, &dips);
+        let lowest = lowest_dip(tiles, &dips);
+        let (print, under) = flood(tiles, settings, lowest, pin.flow, &dips);
         let next = match print.outlet {
             Some(o) if !o.water && print.limit == Limit::Outlet && dips.len() < PIN_CASCADES => {
-                settle(&mut tiles, (o.i, o.j), PIN_SETTLE_LIMIT).filter(|&d| !dips.contains(&d) && holds_water(&mut tiles, d))
+                settle(tiles, (o.i, o.j), PIN_SETTLE_LIMIT).filter(|&d| !dips.contains(&d) && holds_water(tiles, d))
             }
             _ => None,
         };
         let Some(next) = next else {
-            return print;
+            return (print, under, dips);
         };
         dips.push(next);
         tiles.clear_flood();
@@ -345,7 +398,7 @@ fn holds_water<S: PourSource>(tiles: &mut Tiles<S>, (i, j): (i32, i32)) -> bool 
     })
 }
 
-fn lowest_dip<S: PourSource>(tiles: &mut Tiles<S>, dips: &[(i32, i32)]) -> (i32, i32) {
+pub(crate) fn lowest_dip<S: PourSource>(tiles: &mut Tiles<S>, dips: &[(i32, i32)]) -> (i32, i32) {
     let mut lowest = dips[0];
     let mut low = f32::INFINITY;
     for &(i, j) in dips {
@@ -409,19 +462,32 @@ fn descend<S: PourSource>(tiles: &mut Tiles<S>, start: (i32, i32), limit: usize)
 /// Pours `flow` from sample `start`.
 pub fn pour_at<S: PourSource>(source: &mut S, settings: &PourSettings, start: (i32, i32), flow: f64) -> Footprint {
     let mut tiles = Tiles::new(source, settings.chunk_size);
-    flood(&mut tiles, settings, start, flow, &[])
+    flood(&mut tiles, settings, start, flow, &[]).0
 }
 
-// The priority flood from `start`. Lower ground that runs down into the water
-// or one of `dips` is no outlet: it is water already poured, and joins the
-// lake.
-fn flood<S: PourSource>(
+/// `pour_at`, and the stream that runs from its outlet.
+pub fn pour_at_running<S: PourSource>(
+    source: &mut S,
+    settings: &PourSettings,
+    start: (i32, i32),
+    flow: f64,
+) -> (Footprint, Option<Stream>) {
+    let mut tiles = Tiles::new(source, settings.chunk_size);
+    let (print, under) = flood(&mut tiles, settings, start, flow, &[]);
+    run(&mut tiles, settings, (print, under, vec![start]), flow, None, false)
+}
+
+// The priority flood from `start`, and the samples under water. Lower ground
+// that runs down into the water or one of `dips` is no outlet: it is water
+// already poured, and joins the lake. A lake or pond marked earlier is other
+// water.
+pub(crate) fn flood<S: PourSource>(
     tiles: &mut Tiles<S>,
     settings: &PourSettings,
     start: (i32, i32),
     flow: f64,
     dips: &[(i32, i32)],
-) -> Footprint {
+) -> (Footprint, Vec<(i32, i32)>) {
     let span = settings.chunk_size - 1;
     assert!(
         settings.step > 0 && span.is_multiple_of(2 * settings.step),
@@ -449,7 +515,7 @@ fn flood<S: PourSource>(
         let edge = heap.pop().expect("the sample grid has no edge");
         let (tile, s) = tiles.locate(edge.i, edge.j);
         let state = tiles.tiles[tile].state[s];
-        let water = state & WATER != 0;
+        let water = state & (WATER | LAKE) != 0;
         let below_sea = sea_level.is_some_and(|sea| edge.ground < sea);
         if edge.ground < level && below_sea && !water && !sea_backed {
             sea_backed = reaches_sea(tiles, edge.i, edge.j, sea_level.unwrap());
@@ -491,7 +557,7 @@ fn flood<S: PourSource>(
         }
     };
 
-    let mut samples = 0;
+    let mut under = Vec::new();
     let mut bounds: Option<SampleBox> = None;
     let mut coverage = Coverage::new(settings.chunk_size, settings.step);
     for &(i, j) in &added {
@@ -499,16 +565,23 @@ fn flood<S: PourSource>(
         if tiles.tiles[tile].ground[s] >= level {
             continue;
         }
-        samples += 1;
+        under.push((i, j));
         let b = bounds.get_or_insert(SampleBox { i0: i, j0: j, i1: i, j1: j });
         b.i0 = b.i0.min(i);
         b.j0 = b.j0.min(j);
         b.i1 = b.i1.max(i);
         b.j1 = b.j1.max(j);
-        coverage.cover(i, j);
+        // A corner the flood never reached, below the level, is past the
+        // outlet: water covering it would stand over the ground falling away.
+        coverage.cover(i, j, |a, b| {
+            let (tile, s) = tiles.locate(a, b);
+            let t = &tiles.tiles[tile];
+            t.state[s] & ADDED != 0 || t.ground[s] >= level
+        });
     }
 
-    Footprint { start, level: level as f64, limit, outlet, samples, bounds, chunks: coverage.chunks }
+    let print = Footprint { start, level: level as f64, limit, outlet, samples: under.len(), bounds, chunks: coverage.chunks };
+    (print, under)
 }
 
 /// Heights as the generator builds a chunk, lakes carved, except where
@@ -639,17 +712,17 @@ pub fn lake_pin(source: &mut GeneratedSource, lake: &Lake) -> ((i32, i32), f64) 
 }
 
 /// Pours generated `lake` over the generator's heights and `known` ones.
-/// Returns the footprint and every chunk the pour read.
+/// Returns the footprint, its stream and every chunk the pour read.
 pub fn pour_lake(
     ground: &HeightGenerator,
     settings: &PourSettings,
     lake: &Lake,
     known: HashMap<(i32, i32), Vec<f32>>,
-) -> (Footprint, Vec<(i32, i32)>) {
+) -> (Footprint, Option<Stream>, Vec<(i32, i32)>) {
     let mut source = GeneratedSource::new(ground, settings.chunk_size, known);
     let (start, flow) = lake_pin(&mut source, lake);
-    let footprint = pour_at(&mut source, settings, start, flow);
-    (footprint, source.read)
+    let (footprint, stream) = pour_at_running(&mut source, settings, start, flow);
+    (footprint, stream, source.read)
 }
 
 /// The body ID of placed pin `id`. Never the ocean's or a generated lake's.
@@ -658,16 +731,16 @@ pub fn pin_body_id(id: u32) -> u32 {
 }
 
 /// Pours placed `pin` over the generator's heights and `known` ones. Returns
-/// the footprint and every chunk the pour read.
+/// the footprint, its stream and every chunk the pour read.
 pub fn pour_pin(
     ground: &HeightGenerator,
     settings: &PourSettings,
     pin: &WaterPin,
     known: HashMap<(i32, i32), Vec<f32>>,
-) -> (Footprint, Vec<(i32, i32)>) {
+) -> (Footprint, Option<Stream>, Vec<(i32, i32)>) {
     let mut source = GeneratedSource::new(ground, settings.chunk_size, known);
-    let footprint = pour(&mut source, settings, pin);
-    (footprint, source.read)
+    let (footprint, stream) = pour_running(&mut source, settings, pin);
+    (footprint, stream, source.read)
 }
 
 /// The sea's pour into chunk (cx, cy): every stretch of dry ground below sea
@@ -742,7 +815,7 @@ pub fn pour_sea<S: PourSource>(source: &mut S, settings: &PourSettings, cx: i32,
         b.j0 = b.j0.min(j);
         b.i1 = b.i1.max(i);
         b.j1 = b.j1.max(j);
-        coverage.cover(i, j);
+        coverage.cover(i, j, |_, _| true);
     }
     Some(Footprint {
         start: added[0],
@@ -793,14 +866,16 @@ impl Coverage {
     }
 
     /// Covers the texels at the corners of the cell holding lake sample
-    /// (i, j), in every chunk that shares them.
-    fn cover(&mut self, i: i32, j: i32) {
+    /// (i, j), in every chunk that shares them, those `holds` allows.
+    fn cover(&mut self, i: i32, j: i32, mut holds: impl FnMut(i32, i32) -> bool) {
         let step = self.step;
         let (ti, tj) = (i.div_euclid(step), j.div_euclid(step));
         let (ti1, tj1) = (if i % step == 0 { ti } else { ti + 1 }, if j % step == 0 { tj } else { tj + 1 });
         for tj in tj..=tj1 {
             for ti in ti..=ti1 {
-                self.texel(ti * step, tj * step);
+                if holds(ti * step, tj * step) {
+                    self.texel(ti * step, tj * step);
+                }
             }
         }
     }

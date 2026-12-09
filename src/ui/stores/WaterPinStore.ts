@@ -14,11 +14,13 @@ export type WaterPinStoreEvents =
   | { kind: 'flow' }
   | { kind: 'delete' };
 
-// Editor water pin tool: whether it is armed, the selected pin, its flow, and
+// Editor water pin tool: whether it is on, whether a click places a pin, the selected pin, its flow, and
 // what its pour found. Shared between the ribbon toggle, the pin panel and
 // the pin controller.
 export class WaterPinStore {
   enabled = false;
+  /** The next click on the ground places a pin. */
+  placing = false;
   /** The selected pin's id, or null. */
   selected: number | null = null;
   /** Cubic metres a second: the selected pin's, or the next placed pin's. */
@@ -33,7 +35,10 @@ export class WaterPinStore {
   setEnabled(value: boolean) {
     if (this.enabled === value) return;
     this.enabled = value;
-    if (!value) this.select(null);
+    if (!value) {
+      this.placing = false;
+      this.select(null);
+    }
     this.dispatcher.dispatch({ kind: 'changed' });
   }
 
@@ -43,6 +48,15 @@ export class WaterPinStore {
     this.selected = id;
     this.flow = flow;
     if (id === null) this.info = '';
+    this.dispatcher.dispatch({ kind: 'changed' });
+  }
+
+  /** Arms or disarms placing a pin. Arming clears the selection, so the flow
+   *  is the new pin's. */
+  setPlacing(value: boolean) {
+    if (this.placing === value) return;
+    this.placing = value;
+    if (value) this.select(null);
     this.dispatcher.dispatch({ kind: 'changed' });
   }
 

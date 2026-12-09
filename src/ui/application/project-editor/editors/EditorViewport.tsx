@@ -453,6 +453,8 @@ export class EditorViewport extends Component<Props> {
         biomePaintStore.setEnabled(false);
       } else if (event.code === 'Escape' && scatterPaintStore.enabled) {
         scatterPaintStore.setEnabled(false);
+      } else if (event.code === 'Escape' && waterPinStore.placing) {
+        waterPinStore.setPlacing(false);
       } else if (event.code === 'Escape' && waterPinStore.enabled) {
         waterPinStore.setEnabled(false);
       } else if (event.code === 'Equal' || event.code === 'NumpadAdd') {
@@ -684,13 +686,12 @@ export class EditorViewport extends Component<Props> {
       if (waterPinStore.enabled && this.waterPinController) {
         if (event.altKey) return;
 
-        const hit = this.waterPinController.pickTerrain(
+        const started = this.waterPinController.beginDrag(
           createRaycaster(event.clientX, event.clientY)
         );
-        if (hit) {
+        if (started) {
           this.orbitController?.cancelInteraction();
           if (this.orbitController) this.orbitController.enabled = false;
-          this.waterPinController.beginDrag(hit.point);
           document.addEventListener('mouseup', onPinDocumentMouseUp);
         }
         return;
@@ -745,6 +746,7 @@ export class EditorViewport extends Component<Props> {
       if (event.button !== 0) return;
       document.removeEventListener('mouseup', onPinDocumentMouseUp);
       endPinDrag();
+      if (this.orbitController) this.orbitController.enabled = true;
     };
 
     const onMouseMove = (event: MouseEvent) => {

@@ -3,7 +3,7 @@ import { ClimateConfig } from './Biomes';
 import { Lake, OCEAN_BODY_ID, WaterBody, oceanBody, pouredBody } from './Lakes';
 import { BIOME_MASK_STEP, paintMaskSize } from './PaintMask';
 import { terrainGenerator } from './TerrainGenerator';
-import { PouredLake, chunkWaterData } from './WaterPours';
+import { PouredLake, chunkWaterData, pouredWaters } from './WaterPours';
 import { toFloat16 } from '../../utils/float16';
 
 // Where a chunk's water is, how high, and what kind: the ocean and the pours
@@ -186,10 +186,11 @@ export function buildWaterMap(
   const bodyTexels = built.bodyTexels();
   const bodyLevels = built.bodyLevels();
   const bodies: WaterBody[] = [];
+  const waters = pours ? [...pouredWaters(pours)] : [];
   for (let i = 0; i < bodyTexels.length; i++) {
     const t = bodyTexels[i];
     const id = bodyIds[t];
-    const lake = pours?.find((l) => l.bodyId === id);
+    const lake = waters.find((l) => l.bodyId === id);
     if (id === OCEAN_BODY_ID) bodies.push(oceanBody(climate, seaLevel));
     else if (lake) bodies.push(pouredBody(lake, climate));
     else

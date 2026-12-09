@@ -162,6 +162,8 @@ struct VertexOutput {
   @location(6) surfaceOffset : vec3f,
   @location(7) motionClip : vec4f,
   @location(8) motionPreviousClip : vec4f,
+  // How damp a stream leaves the ground, sampled per vertex.
+  @location(9) streamDamp : f32,
 }
 
 @group(0) @binding(0) var<uniform> uniforms : Uniforms;
@@ -188,6 +190,9 @@ struct VertexOutput {
 // The swash field (ShoreField): seconds a wave takes to get to the nearest
 // water it reaches, and its strength there.
 @group(1) @binding(13) var swashMap: texture_2d<f32>;
+// The chunk's stream map (StreamMap), one texel per LOD-0 sample: r how much
+// is stream, g how wet the banks are.
+@group(1) @binding(15) var streamMap: texture_2d<f32>;
 @group(2) @binding(0) var<storage, read> lighting : LightingUniforms;
 @group(3) @binding(0) var cloudShadowMap: texture_2d<f32>;
 @group(3) @binding(1) var cloudShadowSampler: sampler;
@@ -409,6 +414,12 @@ const FILM_ROUGHNESS: f32 = 0.08;
 const SHEEN_SECONDS: f32 = 1.0;
 const SOAK_DARKEN: f32 = 0.7;
 const SOAK_SECONDS: f32 = 3.0;
+// Ground a stream wets is soaked through, not just damp: its damp also soaks
+// it by this share, glosses it toward the film by STREAM_SHEEN and darkens
+// it on top by STREAM_DARKEN.
+const STREAM_SOAK: f32 = 1.0;
+const STREAM_SHEEN: f32 = 0.6;
+const STREAM_DARKEN: f32 = 0.7;
 const WET_FLAT_SLOPE: f32 = 0.94;
 const WET_STEEP_SLOPE: f32 = 0.766;
 // Under water, light reaching the bed has crossed the water: the sun along its
@@ -443,10 +454,25 @@ fn sunCosine(up: vec3f) -> f32 {
   return 1.0;
 }
 
+// How damp the banks of a stream leave the ground at `uv`. The stream map
+// already holds how far above the water the banks stay wet. Read in the vertex
+// stage: the map has one texel per LOD-0 vertex, and the fragment stage has no
+// texture slot to spare.
+fn sampleStreamDamp(uv: vec2f) -> f32 {
+  return sampleStream(uv).g;
+}
+
+// Stream coverage in .r and bank wetness in .g at `uv`.
+fn sampleStream(uv: vec2f) -> vec2f {
+  let size = vec2f(textureDimensions(streamMap));
+  let suv = (uv * (size - 1.0) + 0.5) / size;
+  return textureSampleLevel(streamMap, splatSampler, suv, 0.0).rg;
+}
+
 // The chunk's water at a fragment `height` metres up in the chunk's space, at
 // `uv` across it, on ground whose world normal rises `rise`, `distance`
 // metres from the camera.
-fn terrainWater(uv: vec2f, height: f32, rise: f32, distance: f32) -> TerrainWater {
+fn terrainWater(uv: vec2f, height: f32, rise: f32, distance: f32, damp: f32) -> TerrainWater {
   var out: TerrainWater;
   out.damp = 0.0;
   out.sheen = 0.0;
@@ -454,6 +480,9 @@ fn terrainWater(uv: vec2f, height: f32, rise: f32, distance: f32) -> TerrainWate
   out.submerged = 0.0;
   out.sunPassed = vec3f(1.0);
   out.skyPassed = vec3f(1.0);
+  out.damp = damp;
+  out.soak = damp * STREAM_SOAK;
+  out.sheen = damp * STREAM_SHEEN;
   let texels = terrainParams.water.y;
   if (texels <= 0.0) {
     return out;
@@ -491,11 +520,11 @@ fn terrainWater(uv: vec2f, height: f32, rise: f32, distance: f32) -> TerrainWate
   let waveReach = max(WAVE_WET_SHARE * 4.0 * sqrt(variance), swash.highest);
   let wet = mix(1.0, LAKE_WET_SHARE, saturate(dot(waves.lakeTypes, weights)));
   let reach = WET_CAPILLARY * wet + gentle * waveReach;
-  out.damp = (1.0 - smoothstep(reach, reach + WET_FADE * wet, above)) * strength;
+  out.damp = max(out.damp, (1.0 - smoothstep(reach, reach + WET_FADE * wet, above)) * strength);
   if (swash.runup > 0.0) {
     let drained = swashDrained(swash, above);
-    out.sheen = exp(-drained / SHEEN_SECONDS) * gentle * strength;
-    out.soak = exp(-drained / SOAK_SECONDS) * gentle * strength;
+    out.sheen = max(out.sheen, exp(-drained / SHEEN_SECONDS) * gentle * strength);
+    out.soak = max(out.soak, exp(-drained / SOAK_SECONDS) * gentle * strength);
   }
 
   let depth = max(-above, 0.0);
@@ -543,6 +572,7 @@ fn vs(input: VertexInput) -> VertexOutput {
   output.objectHeight = input.position.y;
   output.reliefDepth = 0.0;
   output.surfaceOffset = vec3f(0.0);
+  output.streamDamp = sampleStreamDamp(input.uv);
   return output;
 }
 
@@ -559,6 +589,7 @@ fn fs(
   @location(6) surfaceOffset: vec3f,
   @location(7) motionClip: vec4f,
   @location(8) motionPreviousClip: vec4f,
+  @location(9) streamDamp: f32,
   @builtin(position) fragCoord: vec4f
 ) -> SceneFragment {
   sceneMotion = motionVector(motionClip, motionPreviousClip);
@@ -1182,8 +1213,8 @@ fn fs(
     blendedTangentNormal = vec3f(0.0, 0.0, 1.0);
   }
 
-  let wet = terrainWater(fragUV, objectHeight, normalize(objectNormal).y, viewDistance);
-  blendedColor *= mix(1.0, WET_DARKEN, wet.damp) * mix(1.0, SOAK_DARKEN, wet.soak);
+  let wet = terrainWater(fragUV, objectHeight, normalize(objectNormal).y, viewDistance, streamDamp);
+  blendedColor *= mix(1.0, WET_DARKEN, wet.damp) * mix(1.0, SOAK_DARKEN, wet.soak) * mix(1.0, STREAM_DARKEN, streamDamp);
   shadingRoughness = mix(shadingRoughness, min(shadingRoughness, WET_ROUGHNESS), WET_GLOSS * wet.damp);
   shadingRoughness = mix(shadingRoughness, FILM_ROUGHNESS, wet.sheen);
   let rain = rainWet(blendedColor, shadingRoughness, 0.0, normalize(objectNormal).y, max(wet.damp, wet.soak));

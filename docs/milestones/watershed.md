@@ -153,7 +153,7 @@ Water that leaves through an outlet runs downhill as a stream.
 
 **Dips.** A dip becomes a pond: a pin with the stream's flow, which fills to its own outlet. The stream carries on from there. A chain of ponds has a length limit.
 
-**Mesh.** A stream is a ribbon mesh along its path, as wide as its flow gives. Its surface sits a little above the bed and slopes with it. It uses the water shader with a flow direction, so the surface moves downstream.
+**Mesh.** A stream is a ribbon mesh along its path, as wide as its flow gives, and drawn at least 2 m wide. On gentle ground its path swings in bends about twelve widths long, or shorter on a short run. They swing about a third as far on steep ground, and are pulled back wherever the ground beside the path rises more than 0.3 m above it, which would bury the water, or falls more than 0.15 m below it, which would strand it. Its drawn width swells and pinches along it, and its banks fray. The ground under and beside it is wet to twice the width drawn. The displaced terrain patch around the camera keeps no texture relief under it, and the terrain mesh sinks up to 0.4 m under it in a channel, deepest in the middle and rounding into the banks, and its surface is drawn 0.15 m below the ground along its path, whatever the stream's depth; the ground heights a chunk keeps and saves are left uncarved, and its height lookups sink by the same channel. A stream cut short by a limit narrows, shallows and slows toward its end as its share of the flow falls to none. Its surface slopes with the ground along its path. It shows the ground through it from the refraction capture, bent by its ripples but untinted. Its ripples and foam move downstream. Its surface is flat across, and the water normal map's height moves the waterline by a few centimetres, so where the bed comes near the surface it breaks up and the ground shows through. Foam, from the water's foam texture, laces the water where it thins against the ground, and more of it covers steep water.
 
 **Cutting a river.** The stream follows the lowest ground, so a channel cut with the terrain tools is where the river goes. The stream does not carve.
 
@@ -281,7 +281,7 @@ Each TODO is one GitHub ticket in the Shoal milestone. The order follows the dep
   - Scope: placed pins, saved per level, poured on level load. The pin tool and panel. Pouring again after a sculpt or a pin change. The sea's pour into sculpted chunks. Remove the water brush, the edit rules and the water blobs.
   - Expect: place a pin in a hollow and the lake fills and shows where it spills. Build a dam and the lake rises. Cut a gap and it drops. Fill the gap and it comes back. Dig a channel in from the coast and the sea fills it.
 
-- [ ] **4. Streams**
+- [x] **4. Streams**
 
   - Scope: the stream path from an outlet, ponds in dips, the ribbon mesh with flow. The stream map, read by water queries, habitats, scatter, spawning and the wet band.
   - Expect: cut a channel from a lake to the sea and a stream runs down it. A dip on the way becomes a pond. The player wades in the stream and hears it, and its banks are wet.

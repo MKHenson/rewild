@@ -4,7 +4,11 @@ import {
   WaterPin,
   nextPinId,
 } from 'rewild-renderer/lib/renderers/terrain/WaterPins';
-import { PouredLake } from 'rewild-renderer/lib/renderers/terrain/WaterPours';
+import {
+  PouredLake,
+  pourCovers,
+  pouredWaters,
+} from 'rewild-renderer/lib/renderers/terrain/WaterPours';
 import { Raycaster, Intersection } from 'rewild-renderer/lib/core/Raycaster';
 import { writeWaterPins } from 'src/database/water-pins';
 import { projectStore } from 'src/ui/stores/ProjectStore';
@@ -17,6 +21,8 @@ const MARKER_SCALE = 0.025;
 const MARKER_MIN = 3;
 // Pick radius as a multiple of the marker radius.
 const PICK_REACH = 2;
+// Metres past a stream's bank a click still picks it.
+const STREAM_PICK_MARGIN = 2;
 // Milliseconds a flow change waits for the next before it is saved.
 const FLOW_SAVE_DELAY = 400;
 
@@ -34,9 +40,15 @@ function area(squareMetres: number): string {
     : `${Math.round(squareMetres)} m²`;
 }
 
+const pinOfKey = (key: string): number | null => {
+  const match = /^pin:(\d+)/.exec(key);
+  return match ? Number(match[1]) : null;
+};
+
 /**
- * Editor water pin tool. A click on the ground places a pin; a click on a pin
- * selects it, and a drag moves it. The pin pours again as it moves, latest
+ * Editor water pin tool. With placing armed, a click on the ground places a
+ * pin; a click on a pin selects it and a drag moves it; a click on a pin's
+ * lake, ponds or stream selects it. The pin pours again as it moves, latest
  * position first, and its level, outlet and what stopped the water show in
  * the panel. Pins are saved when a drag ends, the flow settles or a pin is
  * deleted.
@@ -81,24 +93,47 @@ export class WaterPinController {
     );
   }
 
-  /** Selects the pin under `point`, or places a new one there, and starts
-   *  dragging it. */
-  beginDrag(point: Vector3) {
+  /** Selects the pin whose marker the ray passes over, or with placing armed
+   *  places a new one where it meets the ground, and starts dragging it.
+   *  Markers draw over the ground, so a pin behind it is still picked, but
+   *  only selected: the drag follows the ground in front. Otherwise selects
+   *  the pin whose water the ray meets. Returns whether the pointer is held
+   *  by the tool, which only a marker or a new pin does. */
+  beginDrag(raycaster: Raycaster): boolean {
     const terrain = this.renderer.terrainRenderer;
-    let pin = this.pinNear(point);
-    if (!pin) {
+    const hit = this.pickTerrain(raycaster);
+    let pin = this.pinOnRay(raycaster);
+    let drag = true;
+    if (pin) {
+      const at = this.surfaceAt(pin, this.scratchPoint);
+      const reach = this.markerRadius(at) * PICK_REACH;
+      drag =
+        !hit || hit.distance >= raycaster.ray.origin.distanceTo(at) - reach;
+    } else if (waterPinStore.placing) {
+      if (!hit) return false;
       pin = {
         id: nextPinId(terrain.waterPins),
-        x: point.x,
-        z: point.z,
+        x: hit.point.x,
+        z: hit.point.z,
         flow: waterPinStore.flow,
       };
+      waterPinStore.setPlacing(false);
       this.pour(pin);
+    } else {
+      const id = this.pinOfWater(raycaster, hit);
+      const owner = terrain.waterPins.find((p) => p.id === id);
+      if (owner) {
+        waterPinStore.select(owner.id, owner.flow);
+        this.report(terrain.pinPour(owner.id));
+        this.updateMarkers();
+      }
+      return false;
     }
     waterPinStore.select(pin.id, pin.flow);
     this.report(terrain.pinPour(pin.id));
-    this.dragging = pin;
+    this.dragging = drag ? pin : null;
     this.updateMarkers();
+    return true;
   }
 
   /** Moves the dragged pin to `point`. */
@@ -212,19 +247,68 @@ export class WaterPinController {
     );
   }
 
-  private pinNear(point: Vector3): WaterPin | null {
+  // The pin whose marker the ray passes closest to, as a share of its pick
+  // reach, or null where it passes none.
+  private pinOnRay(raycaster: Raycaster): WaterPin | null {
     const at = this.scratchPoint;
     let best: WaterPin | null = null;
-    let bestDistance = Infinity;
+    let bestShare = 1;
     for (const pin of this.renderer.terrainRenderer.waterPins) {
-      const reach = this.markerRadius(this.surfaceAt(pin, at)) * PICK_REACH;
-      const distance = Math.hypot(pin.x - point.x, pin.z - point.z);
-      if (distance <= reach && distance < bestDistance) {
+      this.surfaceAt(pin, at);
+      const share =
+        raycaster.ray.distanceToPoint(at) /
+        (this.markerRadius(at) * PICK_REACH);
+      if (share <= bestShare) {
         best = pin;
-        bestDistance = distance;
+        bestShare = share;
       }
     }
     return best;
+  }
+
+  // The pin whose water the ray meets first: a lake or pond surface in front
+  // of the ground, else a stream beside the ground it meets.
+  private pinOfWater(
+    raycaster: Raycaster,
+    hit: Intersection | null
+  ): number | null {
+    const terrain = this.renderer.terrainRenderer;
+    const { origin, direction } = raycaster.ray;
+    const mps = terrain.metersPerSample;
+    let nearest = hit ? hit.distance : Infinity;
+    let owner: number | null = null;
+    for (const water of pouredWaters(terrain.waterPours.lakes)) {
+      const id = pinOfKey(water.key);
+      if (id === null || water.samples === 0 || direction.y === 0) continue;
+      const t = (water.level - origin.y) / direction.y;
+      if (!(t > 0) || t >= nearest) continue;
+      const x = origin.x + direction.x * t;
+      const z = origin.z + direction.z * t;
+      if (!pourCovers(water, x / mps, -z / mps)) continue;
+      nearest = t;
+      owner = id;
+    }
+    if (owner !== null || !hit) return owner;
+
+    const { x, z } = hit.point;
+    let best = Infinity;
+    for (const water of pouredWaters(terrain.waterPours.lakes)) {
+      const stream = water.stream;
+      const id = pinOfKey(water.key);
+      if (!stream || id === null) continue;
+      const reach = Math.max(stream.width, 2) / 2 + STREAM_PICK_MARGIN;
+      const { points } = stream;
+      for (let p = 0; p < points.length; p += 3) {
+        const dx = points[p] - x;
+        const dz = points[p + 1] - z;
+        const d = dx * dx + dz * dz;
+        if (d < best && d <= reach * reach) {
+          best = d;
+          owner = id;
+        }
+      }
+    }
+    return owner;
   }
 
   // The pin on the ground, or on its water where the water stands above it.

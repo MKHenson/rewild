@@ -359,14 +359,85 @@ impl ChunkWaterData {
         ));
         Ok(())
     }
+
+    /// A stream `width` metres across. `points` holds (x, z, surface) per
+    /// point, `shares` the share of its flow per point, and `runs` the first
+    /// point of each run and the end of the last. See `terrain::StreamLine`.
+    #[wasm_bindgen(js_name = addStream)]
+    pub fn add_stream(&mut self, width: f64, points: Vec<f32>, runs: Vec<u32>, shares: Vec<f32>) -> Result<(), JsError> {
+        let count = points.len() / 3;
+        if !points.len().is_multiple_of(3) || shares.len() != count || runs.len() < 2 || runs.iter().any(|&r| r as usize > count) || runs.windows(2).any(|r| r[1] < r[0]) {
+            return Err(JsError::new("Stream points do not match its runs."));
+        }
+        let points = points
+            .chunks_exact(3)
+            .zip(shares)
+            .map(|(p, share)| terrain::stream::StreamPoint { x: p[0], z: p[1], surface: p[2], share })
+            .collect();
+        let runs = runs.iter().map(|&r| r as usize).collect();
+        self.0.streams.push(terrain::StreamLine { width, points, runs });
+        Ok(())
+    }
 }
 
-/// A pour's footprint. Take its coverage once, then call `free()`.
+/// A pour's footprint and the stream from its outlet. Take its coverage and
+/// ponds once, then call `free()`.
 #[wasm_bindgen]
 pub struct PourBuild {
     footprint: terrain::Footprint,
     read: Vec<(i32, i32)>,
     body_id: u32,
+    stream: Option<terrain::StreamLine>,
+    stream_chunks: Vec<i32>,
+    stream_end: u32,
+    stream_depth: f64,
+    stream_flow: f64,
+    ponds: Vec<Option<terrain::Footprint>>,
+}
+
+impl PourBuild {
+    fn new(
+        footprint: terrain::Footprint,
+        stream: Option<terrain::Stream>,
+        read: Vec<(i32, i32)>,
+        body_id: u32,
+        settings: &terrain::PourSettings,
+    ) -> Self {
+        let Some(stream) = stream else {
+            return PourBuild {
+                footprint,
+                read,
+                body_id,
+                stream: None,
+                stream_chunks: Vec::new(),
+                stream_end: 0,
+                stream_depth: 0.0,
+                stream_flow: 0.0,
+                ponds: Vec::new(),
+            };
+        };
+        let line = stream.line();
+        let stream_chunks = line.chunks(settings.chunk_size, settings.meters_per_sample).iter().flat_map(|&(cx, cy)| [cx, cy]).collect();
+        let stream_end = match stream.end {
+            terrain::stream::StreamEnd::Sea => 0,
+            terrain::stream::StreamEnd::Lake => 1,
+            terrain::stream::StreamEnd::Pond => 2,
+            terrain::stream::StreamEnd::Steps => 3,
+            terrain::stream::StreamEnd::Ponds => 4,
+            terrain::stream::StreamEnd::Held => 5,
+        };
+        PourBuild {
+            footprint,
+            read,
+            body_id,
+            stream: Some(line),
+            stream_chunks,
+            stream_end,
+            stream_depth: stream.depth,
+            stream_flow: stream.flow,
+            ponds: stream.ponds.into_iter().map(Some).collect(),
+        }
+    }
 }
 
 #[wasm_bindgen]
@@ -430,6 +501,118 @@ impl PourBuild {
     /// (cx, cy) pairs of every chunk the pour read.
     pub fn read(&self) -> Vec<i32> {
         self.read.iter().flat_map(|&(cx, cy)| [cx, cy]).collect()
+    }
+
+    /// Whether water runs out of the lake as a stream.
+    #[wasm_bindgen(getter, js_name = hasStream)]
+    pub fn has_stream(&self) -> bool {
+        self.stream.is_some()
+    }
+
+    /// Metres across the stream; 0 with none.
+    #[wasm_bindgen(getter, js_name = streamWidth)]
+    pub fn stream_width(&self) -> f64 {
+        self.stream.as_ref().map_or(0.0, |s| s.width)
+    }
+
+    /// Metres from the stream's bed to its surface; 0 with none.
+    #[wasm_bindgen(getter, js_name = streamDepth)]
+    pub fn stream_depth(&self) -> f64 {
+        self.stream_depth
+    }
+
+    /// Cubic metres a second the stream carries; 0 with none.
+    #[wasm_bindgen(getter, js_name = streamFlow)]
+    pub fn stream_flow(&self) -> f64 {
+        self.stream_flow
+    }
+
+    /// What the stream ran into. 0: the sea, 1: other water, 2: a pond with
+    /// no outlet, 3: its step limit, 4: its pond limit, 5: the lake has no
+    /// outlet, only the water running into it.
+    #[wasm_bindgen(getter, js_name = streamEnd)]
+    pub fn stream_end(&self) -> u32 {
+        self.stream_end
+    }
+
+    /// (x, z, surface) per point of the stream's runs, end to end.
+    #[wasm_bindgen(js_name = streamPoints)]
+    pub fn stream_points(&self) -> Vec<f32> {
+        self.stream.as_ref().map_or_else(Vec::new, |s| s.points.iter().flat_map(|p| [p.x, p.z, p.surface]).collect())
+    }
+
+    /// The share of the stream's flow per point: 1 throughout, unless a limit
+    /// cut it short, when it falls to 0 at its end.
+    #[wasm_bindgen(js_name = streamShares)]
+    pub fn stream_shares(&self) -> Vec<f32> {
+        self.stream.as_ref().map_or_else(Vec::new, |s| s.points.iter().map(|p| p.share).collect())
+    }
+
+    /// The first point of each run, then the end of the last.
+    #[wasm_bindgen(js_name = streamRuns)]
+    pub fn stream_runs(&self) -> Vec<u32> {
+        self.stream.as_ref().map_or_else(Vec::new, |s| s.runs.iter().map(|&r| r as u32).collect())
+    }
+
+    /// (cx, cy) pairs of the chunks the stream or its wet banks reach.
+    #[wasm_bindgen(js_name = streamChunks)]
+    pub fn stream_chunks(&self) -> Vec<i32> {
+        self.stream_chunks.clone()
+    }
+
+    /// Ponds the stream filled on its way.
+    #[wasm_bindgen(getter, js_name = pondCount)]
+    pub fn pond_count(&self) -> usize {
+        self.ponds.len()
+    }
+
+    /// Pond `n` as a pour of its own, once.
+    #[wasm_bindgen(js_name = takePond)]
+    pub fn take_pond(&mut self, n: usize) -> Option<PourBuild> {
+        let footprint = self.ponds.get_mut(n)?.take()?;
+        let body_id = terrain::stream::pond_body_id(self.body_id, n);
+        Some(PourBuild {
+            footprint,
+            read: Vec::new(),
+            body_id,
+            stream: None,
+            stream_chunks: Vec::new(),
+            stream_end: 0,
+            stream_depth: 0.0,
+            stream_flow: 0.0,
+            ponds: Vec::new(),
+        })
+    }
+}
+
+/// A chunk's stream map. Take each array once, then call `free()`.
+#[wasm_bindgen]
+pub struct StreamMapBuild(terrain::StreamMap);
+
+#[wasm_bindgen]
+impl StreamMapBuild {
+    /// 0..255 per LOD-0 sample: how much of it is stream.
+    #[wasm_bindgen(js_name = takeCoverage)]
+    pub fn take_coverage(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.0.coverage)
+    }
+
+    /// World height of the stream's surface per sample.
+    #[wasm_bindgen(js_name = takeSurface)]
+    pub fn take_surface(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.0.surface)
+    }
+
+    /// RG8 snorm flow direction in world (x, z) per sample.
+    #[wasm_bindgen(js_name = takeFlow)]
+    pub fn take_flow(&mut self) -> Vec<i8> {
+        std::mem::take(&mut self.0.flow)
+    }
+
+    /// 0..255 per sample: how wet the ground is by the stream.
+    #[wasm_bindgen(js_name = takeWet)]
+    pub fn take_wet(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.0.wet)
     }
 }
 
@@ -683,8 +866,8 @@ impl TerrainGenerator {
             return Ok(None);
         };
         let settings = terrain::PourSettings::of(&self.heights, chunk_size as usize, step as usize);
-        let (footprint, read) = terrain::pour::pour_lake(&self.heights, &settings, &lake, known);
-        Ok(Some(PourBuild { footprint, read, body_id: lake.body_id }))
+        let (footprint, stream, read) = terrain::pour::pour_lake(&self.heights, &settings, &lake, known);
+        Ok(Some(PourBuild::new(footprint, stream, read, lake.body_id, &settings)))
     }
 
     /// Pours placed pin `id` at world (`x`, `z`) with `flow` cubic metres a
@@ -705,8 +888,8 @@ impl TerrainGenerator {
         let known = known_chunk_heights(chunk_size, &known_chunks, &known_heights)?;
         let settings = terrain::PourSettings::of(&self.heights, chunk_size as usize, step as usize);
         let pin = terrain::WaterPin { x, z, flow };
-        let (footprint, read) = terrain::pour::pour_pin(&self.heights, &settings, &pin, known);
-        Ok(PourBuild { footprint, read, body_id: terrain::pour::pin_body_id(id) })
+        let (footprint, stream, read) = terrain::pour::pour_pin(&self.heights, &settings, &pin, known);
+        Ok(PourBuild::new(footprint, stream, read, terrain::pour::pin_body_id(id), &settings))
     }
 
     /// The sea's pour into chunk (`cx`, `cy`), owned by the ocean. Chunks as
@@ -726,7 +909,8 @@ impl TerrainGenerator {
         let settings = terrain::PourSettings::of(&self.heights, chunk_size as usize, step as usize);
         let (footprint, read) = terrain::pour::pour_sea_chunk(&self.heights, &settings, cx, cy, known);
         let read: Vec<i32> = read.iter().flat_map(|&(cx, cy)| [cx, cy]).collect();
-        let pour = footprint.map(|footprint| PourBuild { footprint, read: Vec::new(), body_id: terrain::lakes::OCEAN_BODY_ID });
+        let pour = footprint
+            .map(|footprint| PourBuild::new(footprint, None, Vec::new(), terrain::lakes::OCEAN_BODY_ID, &settings));
         Ok(SeaPourBuild { pour, read })
     }
 
@@ -791,6 +975,27 @@ impl TerrainGenerator {
             neighbours,
         )
         .map(WaterMapBuild))
+    }
+
+    /// The stream map of a `chunkSize` chunk at chunk offset (`offsetX`,
+    /// `offsetY`) with LOD-0 `heights`, from the streams in `water`, or
+    /// undefined where none reaches it. See `terrain::stream::chunk_stream_map`.
+    #[wasm_bindgen(js_name = streamMap)]
+    pub fn stream_map(
+        &self,
+        chunk_size: u32,
+        offset_x: f64,
+        offset_y: f64,
+        heights: &[f32],
+        water: Option<ChunkWaterData>,
+    ) -> Result<Option<StreamMapBuild>, JsError> {
+        let size = chunk_size as usize;
+        if heights.len() != size * size {
+            return Err(JsError::new("Stream map heights do not match the chunk size."));
+        }
+        let lines = water.map(|w| w.0.streams).unwrap_or_default();
+        let mps = self.heights.meters_per_sample();
+        Ok(terrain::stream::chunk_stream_map(mps, size, offset_x, offset_y, heights, &lines).map(StreamMapBuild))
     }
 
     /// Every scatter instance a `chunkSize` chunk at chunk offset (`offsetX`,

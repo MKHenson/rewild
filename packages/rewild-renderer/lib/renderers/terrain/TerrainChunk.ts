@@ -23,6 +23,7 @@ import {
 import { ScatterKillSet, ScatterKillSetProvider } from './ScatterKillSet';
 import { TextureProperties } from '../../textures/Texture';
 import type { WaterMap } from './WaterMap';
+import type { StreamMap } from './StreamMap';
 import { WATER_MAP_STEP } from './WaterMap';
 import type { PouredLake } from './WaterPours';
 import { ChunkWater, WaterMapTextures } from '../water/ChunkWater';
@@ -148,6 +149,11 @@ export class TerrainChunk implements IComponent {
   // close enough below it to wet it. Chunk-wide like the splat, and rebuilt
   // with it after every edit.
   water: WaterMap | null = null;
+  // The streams across the chunk, built with the water map. Null where none
+  // reaches it.
+  stream: StreamMap | null = null;
+  // `stream`'s coverage and wet banks on the GPU, for the terrain's wet band.
+  private streamTexture: GPUTexture | null = null;
   private waterVersion = -1;
   // The pours covering the chunk or its neighbours. Null until a build asks
   // for them.
@@ -545,6 +551,7 @@ export class TerrainChunk implements IComponent {
   populateWater(
     renderer: Renderer,
     water: WaterMap | null,
+    stream: StreamMap | null,
     version: number,
     inputVersion: number
   ): boolean {
@@ -552,6 +559,8 @@ export class TerrainChunk implements IComponent {
     this.waterVersion = version + inputVersion;
     this.waterInputBuilt = inputVersion;
     this.water = water;
+    this.stream = stream;
+    this.uploadStream(renderer.device, stream);
     const wet = water
       ? water.wet
       : new Uint8Array(paintMaskSize(this.chunkSize, WATER_MAP_STEP) ** 2);
@@ -592,8 +601,41 @@ export class TerrainChunk implements IComponent {
     return changed && (this.heightsAreEdited || this.poursVersion > 0);
   }
 
-  /** Gives a terrain pass the chunk's water map, for its wet band. */
+  // Uploads the stream map's (coverage, wet) as rg8unorm, keeping the texture
+  // while its size holds.
+  private uploadStream(device: GPUDevice, stream: StreamMap | null) {
+    if (!stream) {
+      this.streamTexture?.destroy();
+      this.streamTexture = null;
+      return;
+    }
+    const size = stream.size;
+    if (!this.streamTexture || this.streamTexture.width !== size) {
+      this.streamTexture?.destroy();
+      this.streamTexture = device.createTexture({
+        label: `terrain_stream_${this.id}`,
+        size: [size, size],
+        format: 'rg8unorm',
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+      });
+    }
+    const packed = new Uint8Array(size * size * 2);
+    for (let t = 0; t < size * size; t++) {
+      packed[t * 2] = stream.coverage[t];
+      packed[t * 2 + 1] = stream.wet[t];
+    }
+    device.queue.writeTexture(
+      { texture: this.streamTexture },
+      packed as BufferSource,
+      { bytesPerRow: size * 2 },
+      { width: size, height: size }
+    );
+  }
+
+  /** Gives a terrain pass the chunk's water map and stream map, for its wet
+   *  band. */
   bindWater(uniforms: TerrainUniforms) {
+    uniforms.stream = this.streamTexture;
     const water = this.water;
     const textures = this.waterTextures;
     uniforms.water =
@@ -882,6 +924,9 @@ export class TerrainChunk implements IComponent {
     this.waterTextures?.dispose();
     this.waterTextures = null;
     this.water = null;
+    this.streamTexture?.destroy();
+    this.streamTexture = null;
+    this.stream = null;
     this.wetMask = null;
     this.waterVersion = -1;
     this.scatter?.dispose();
