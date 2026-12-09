@@ -25,13 +25,13 @@ export interface StreamRibbon {
   indices: Uint32Array;
 }
 
-// Most metres between the ribbon's rows along a run, so its width swells and
-// pinches smoothly in the stream shader, and between its columns across (one
-// column: the surface is flat across), and the most columns. The columns span
+// Most metres between the ribbon's rows along a run and between its columns
+// across, so its width swells and pinches smoothly and its bumps rise and
+// fall between vertices (BUMP_SPACING in stream.wgsl), and the most columns. The columns span
 // the widest the shader swells it to (SWELL_MOST in stream.wgsl), at least
 // MIN_DRAWN_WIDTH across.
-const ALONG_STEP = 1;
-const ACROSS_STEP = Infinity;
+const ALONG_STEP = 0.5;
+const ACROSS_STEP = 0.5;
 const MAX_COLUMNS = 24;
 const WIDEST_SWELL = 1.3;
 const MIN_DRAWN_WIDTH = 2;
