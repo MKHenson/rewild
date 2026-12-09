@@ -1,10 +1,17 @@
 import { MAX_WATER_TYPES } from '../terrain/Water';
 import { WaterMap } from '../terrain/WaterMap';
+import {
+  STREAM_SURFACE_SINK,
+  StreamMap,
+  StreamSample,
+  sampleStreamMap,
+} from '../terrain/StreamMap';
 import { fromFloat16 } from '../../utils/float16';
 
 // The water at a point for gameplay: the water map read as the water shader
-// reads it, and the height of the drawn waves from the GPU probe (WaterProbe).
-// The map part is exact and immediate. The waves arrive a few frames late.
+// reads it, then the stream map where the water map is dry, and the height of
+// the drawn waves from the GPU probe (WaterProbe). The maps are exact and
+// immediate. The waves arrive a few frames late. Streams have no waves.
 
 /** Points the probe follows at once. */
 export const PROBE_POINTS = 32;
@@ -15,6 +22,8 @@ export const PROBE_RESULT_FLOATS = 4;
 
 /** Body id where there is no water map. */
 export const NO_BODY = -1;
+/** Body id where a stream owns the point. */
+export const STREAM_BODY = -2;
 
 export interface WaterQuerySample {
   /** Whether water stands here: covered, over ground below the level. */
@@ -176,6 +185,11 @@ export interface WaterQuerySource {
   sampleHeight(x: number, z: number): number | null;
   /** The water map of chunk (cx, cy); null where it has none. */
   waterMapAt(cx: number, cy: number): WaterMap | null;
+  /** The stream map of chunk (cx, cy); null where it has none. Left out,
+   *  there are no streams. */
+  streamMapAt?(cx: number, cy: number): StreamMap | null;
+  /** The water palette entry streams are, or -1 for none. */
+  readonly streamType?: number;
 }
 
 export class WaterQuery {
@@ -192,6 +206,7 @@ export class WaterQuery {
   private depth = new Float64Array(PROBE_POINTS);
   private level = new Float64Array(PROBE_POINTS);
   private weights = new Float64Array(PROBE_POINTS * MAX_WATER_TYPES);
+  private stream: StreamSample = { coverage: 0, surface: 0, flowX: 0, flowZ: 0 };
 
   constructor(private source: WaterQuerySource) {}
 
@@ -235,26 +250,21 @@ export class WaterQuery {
     }
     const cx = Math.round(x / span);
     const cy = Math.round(z / span);
+    const u = (x - cx * span) / span + 0.5;
+    const v = (cy * span - z) / span + 0.5;
     const water = this.source.waterMapAt(cx, cy);
-    if (!water) {
-      setDry(out, ground);
-      return true;
-    }
-
-    const texels = water.size - 1;
-    sampleWaterMap(
-      water,
-      ((x - cx * span) / span + 0.5) * texels,
-      ((cy * span - z) / span + 0.5) * texels,
-      out
-    );
-    out.ground = ground;
-    out.depth = Math.max(out.level - ground, 0);
-    out.wet = out.coverage > 0 && out.depth > 0;
-    out.waveHeight = 0;
+    if (water) {
+      const texels = water.size - 1;
+      sampleWaterMap(water, u * texels, v * texels, out);
+      out.ground = ground;
+      out.depth = Math.max(out.level - ground, 0);
+      out.wet = out.coverage > 0 && out.depth > 0;
+      out.waveHeight = 0;
+    } else setDry(out, ground);
+    const inStream = !out.wet && this.sampleStream(cx, cy, u, v, ground, out);
 
     if (probe >= 0 && probe < PROBE_POINTS && this.generation[probe] !== 0) {
-      if (out.coverage > 0) {
+      if (water && !inStream && out.coverage > 0) {
         this.requested[probe] = 1;
         this.worldX[probe] = x;
         this.worldZ[probe] = z;
@@ -269,6 +279,39 @@ export class WaterQuery {
       }
     }
     out.surface = out.level + out.waveHeight;
+    return true;
+  }
+
+  // Fills `out` from the stream over chunk (cx, cy) at (u, v) across it,
+  // where one covers the point above `ground`.
+  private sampleStream(
+    cx: number,
+    cy: number,
+    u: number,
+    v: number,
+    ground: number,
+    out: WaterQuerySample
+  ): boolean {
+    const map = this.source.streamMapAt?.(cx, cy);
+    if (!map) return false;
+    const texels = map.size - 1;
+    const stream = this.stream;
+    if (!sampleStreamMap(map, u * texels, v * texels, stream)) return false;
+    const level = stream.surface - STREAM_SURFACE_SINK;
+    if (level <= ground) return false;
+    out.wet = true;
+    out.level = level;
+    out.ground = ground;
+    out.depth = level - ground;
+    out.mapDepth = out.depth;
+    out.coverage = stream.coverage;
+    out.typeWeights.fill(0);
+    out.typeWeights[Math.max(this.source.streamType ?? 0, 0)] = 1;
+    out.bodyId = STREAM_BODY;
+    out.flowX = stream.flowX;
+    out.flowZ = stream.flowZ;
+    out.shore = 0;
+    out.waveHeight = 0;
     return true;
   }
 

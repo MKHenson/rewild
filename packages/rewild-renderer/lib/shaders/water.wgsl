@@ -131,6 +131,11 @@ const TROUGH_SKY: f32 = 0.84;
 const TROUGH_SCATTER: f32 = 0.84;
 const TROUGH_DEPTH: f32 = 3.5;
 
+// Metres of depth by which the finest cascade's ripples show in full. The
+// depth limits how far the waves move the surface, not the wind's ripples on
+// it, so shallow water keeps its texture.
+const RIPPLE_DEPTH: f32 = 0.05;
+
 // Breaker foam (shoreWave) breaks up into grain over the lace and
 // SHORE_FOAM_CELL metre noise (SHORE_FOAM_CELLS to a repeat), with an edge
 // SHORE_FOAM_SOFTNESS wide.
@@ -349,6 +354,13 @@ fn sheetThickness(input: VertexOutput, mapDepth: f32) -> f32 {
   return thicknessAt(input, mapDepth, vec2i(input.Position.xy));
 }
 
+// The water map's depth at the pixel, raised to the capture's from above:
+// the map holds one ground height per texel, which over a slope can stand
+// above the level where water still shows between texels.
+fn pixelDepth(input: VertexOutput, mapDepth: f32, front: bool) -> f32 {
+  return select(mapDepth, max(mapDepth, sheetThickness(input, mapDepth)), front);
+}
+
 // As sheetThickness, to the capture's texel at `pixel`.
 fn thicknessAt(input: VertexOutput, mapDepth: f32, pixel: vec2i) -> f32 {
   let behind = textureLoad(refraction, pixel, 0).a;
@@ -455,7 +467,9 @@ fn foamTexture(rest: vec2f, footprint: Footprint) -> f32 {
 // pixel's footprint, give the normal and the foam coverage.
 fn oceanPixel(input: VertexOutput, water: WaterSample, footprint: Footprint) -> OceanPixel {
   let shore = shoreWave(input.rest, water.depth, footprint.size);
-  let scales = cascadeScales(water.weights, water.depth, shore.variance);
+  var scales = cascadeScales(water.weights, water.depth, shore.variance);
+  let finest = dot(waves.cascadeTypes[CASCADES - 1], water.weights);
+  scales[CASCADES - 1] = max(scales[CASCADES - 1], finest * smoothstep(0.0, RIPPLE_DEPTH, water.depth));
   // Depth-limited waves are breaking waves, so the crest foam stays with them
   // until the waterline.
   let foamCalm = smoothstep(0.0, SHORE_FOAM_DEPTH, water.depth);
@@ -907,10 +921,11 @@ fn refractionDebug(input: VertexOutput, water: WaterSample, NoV: f32, view: f32)
 @fragment
 fn fs_absorb(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let footprint = pixelFootprint(input.rest);
-  let water = sampleWater(input.uv);
+  var water = sampleWater(input.uv);
   if (water.coverage <= 0.0 || !facesCamera(front, input.viewPosition)) {
     discard;
   }
+  water.depth = pixelDepth(input, water.depth, front);
 
   let ocean = oceanPixel(input, water, footprint);
   let N = ocean.normal;
@@ -942,7 +957,8 @@ fn fs_absorb(input: VertexOutput, @builtin(front_facing) front: bool) -> @locati
 @fragment
 fn fs_light(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let footprint = pixelFootprint(input.rest);
-  let water = sampleWater(input.uv);
+  var water = sampleWater(input.uv);
+  water.depth = pixelDepth(input, water.depth, front);
 
   let viewPosition = input.viewPosition;
   let ocean = oceanPixel(input, water, footprint);

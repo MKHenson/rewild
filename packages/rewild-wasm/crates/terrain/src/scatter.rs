@@ -471,7 +471,7 @@ impl ScatterGenerator {
             origin,
             span_start: (offset_x, offset_y),
             grid: self.field.grid(climate, &self.simplex, origin.0, origin.1, size, size),
-            water: WaterSampler::new(ground, size, offset_x, offset_y, request.water),
+            water: WaterSampler::new(ground, size, offset_x, offset_y, request.water).on_ground(heights),
             coast: climate.continent.as_ref().and(climate.coast.as_ref()),
             biome_mask: request.biome_mask.as_ref(),
             density_mask,
@@ -592,7 +592,7 @@ impl ScatterGenerator {
                         // Sampled once per candidate, and only once a rule
                         // wants to grow here.
                         let (point, beach) = *water.get_or_insert_with(|| {
-                            let point = chunk.water.sample(sx, sy);
+                            let point = chunk.water.sample_with_streams(sx, sy);
                             let beach = beach_share(chunk.coast, height - self.sea_level, slope, point.ocean);
                             (point, beach)
                         });
@@ -607,7 +607,7 @@ impl ScatterGenerator {
                     }
 
                     if let (true, Some(resolver), Some(sea)) = (rules.sea_any, sea.as_mut(), &climate.sea) {
-                        let point = water.map_or_else(|| chunk.water.sample(sx, sy), |(point, _)| point);
+                        let point = water.map_or_else(|| chunk.water.sample_with_streams(sx, sy), |(point, _)| point);
                         let depth = point.level - height;
                         let shore = chunk.shore.map_or(0.0, |mask| mask.sample_channel(0, sx, sy) * 255.0);
                         let at = SeaWater { depth, coverage: point.coverage, shore, types: &point.types };

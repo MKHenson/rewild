@@ -39,6 +39,8 @@ export interface IMaterialPass {
    * reason the pipeline does
    */
   doubleSided?: boolean;
+  /** Reads Renderer.refraction, so the frame takes the capture. */
+  refracts?: boolean;
   /** Which bucket this pass counts towards. Unset means 'opaque'. */
   profileCategory?: SceneCategory;
   perMeshTracker?: IMeshTracker;

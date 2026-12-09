@@ -14,6 +14,7 @@ pub mod pour;
 pub mod scatter;
 pub mod sea;
 pub mod splat;
+pub mod stream;
 pub mod water;
 
 pub use config::ClimateConfig;
@@ -24,6 +25,7 @@ pub use paint::PaintMask;
 pub use pour::{Footprint, PourSettings, PourSource, WaterPin};
 pub use scatter::{ScatterGenerator, ScatterLayer, ScatterRequest};
 pub use splat::{Region, SplatGenerator, SplatSpec};
+pub use stream::{Stream, StreamLine, StreamMap};
 pub use water::{ChunkWater, NeighbourWet, PouredWater, WaterMap, WaterPoint, WaterSampler};
 
 #[cfg(test)]

@@ -1479,14 +1479,16 @@ export class Renderer {
         drawRank(renderList[opaqueEnd]) === 0
       )
         opaqueEnd++;
-      const hasWater =
+      let captures =
         opaqueEnd < renderList.length && drawRank(renderList[opaqueEnd]) === 1;
       let compositeEnd = opaqueEnd;
       while (
         compositeEnd < renderList.length &&
         drawRank(renderList[compositeEnd]) < 3
-      )
+      ) {
+        if (renderList[compositeEnd].pass.refracts) captures = true;
         compositeEnd++;
+      }
 
       this.renderGroupings(renderList, pass, camera.camera, 0, opaqueEnd);
       pass.end();
@@ -1521,7 +1523,7 @@ export class Renderer {
         );
       }
 
-      if (hasWater) {
+      if (captures) {
         this.refraction.capture(
           device,
           encoder,

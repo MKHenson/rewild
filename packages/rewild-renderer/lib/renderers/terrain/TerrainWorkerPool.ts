@@ -2,6 +2,7 @@ import type { PaintMask } from './PaintMask';
 import type { ScatterKillSet } from './ScatterKillSet';
 import type { ScatterInstances } from './Scatter';
 import type { NeighbourWet, WaterMap } from './WaterMap';
+import type { StreamMap } from './StreamMap';
 import type {
   KnownHeights,
   PourOrigin,
@@ -56,6 +57,8 @@ interface TerrainWorkerRequest {
   skipMesh?: boolean;
   // The chunk's resident shore distance, for scatter when skipWater.
   shore?: Uint8Array;
+  // The chunk's stream coverage, for carving the mesh when skipWater.
+  streamCoverage?: Uint8Array;
 }
 
 export interface TerrainWorkerResponse {
@@ -73,6 +76,9 @@ export interface TerrainWorkerResponse {
   // Chunk-wide water map (see BuildChunkMeshResult). Null means dry. Absent
   // with skipWater.
   water?: WaterMap | null;
+  // The streams across the chunk. Null where none reaches it; absent with
+  // skipWater.
+  stream?: StreamMap | null;
   // The generator's apron ring, when this build generated the heights.
   ring?: Float32Array;
 }

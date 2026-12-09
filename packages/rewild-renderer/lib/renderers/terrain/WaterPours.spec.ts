@@ -2,10 +2,12 @@ import { DEFAULT_CLIMATE } from './Biomes';
 import {
   KnownHeights,
   PourOrigin,
+  PouredStream,
   PourResult,
   PouredLake,
   WaterPourHost,
   WaterPours,
+  pourCovers,
   pourKey,
   pourReaches,
   pourTouches,
@@ -27,6 +29,22 @@ function lake(origin: PourOrigin, chunks: number[]): PouredLake {
     step: 4,
     chunks: new Int32Array(chunks),
     coverage: new Uint8Array((chunks.length / 2) * 9),
+    stream: null,
+    ponds: [],
+  };
+}
+
+// A stream along world z = 0 from x = 0 to x = `to`, reaching `chunks`.
+function stream(to: number, chunks: number[]): PouredStream {
+  return {
+    width: 2,
+    depth: 0.2,
+    flow: 1,
+    points: new Float32Array([0, 0, 10, to / 2, 0, 9, to, 0, 8]),
+    shares: new Float32Array([1, 1, 1]),
+    runs: new Uint32Array([0, 3]),
+    chunks: new Int32Array(chunks),
+    end: 'sea',
   };
 }
 
@@ -117,6 +135,17 @@ describe('WaterPours', () => {
     expect(keys.sort()).toEqual(['pin:1', 'sea:1,0']);
   });
 
+  it('covers the texel nearest a sample in the chunk that holds it', () => {
+    const poured = lake(cell(0), [0, 0, 1, -1]);
+    poured.coverage[4] = 255;
+    poured.coverage[9 + 4] = 255;
+    expect(pourCovers(poured, 0, 0)).toBe(true);
+    expect(pourCovers(poured, 1, -1)).toBe(true);
+    expect(pourCovers(poured, 4, 0)).toBe(false);
+    expect(pourCovers(poured, 8, 8)).toBe(true);
+    expect(pourCovers(poured, 30, 30)).toBe(false);
+  });
+
   it('reaches the chunks it covers and their neighbours', () => {
     const poured = lake(cell(0), [2, -1]);
     expect(pourReaches(poured, 2, -1)).toBe(true);
@@ -135,5 +164,51 @@ describe('WaterPours', () => {
     expect(pourTouches(poured, 25, 15, 30, 15, 4)).toBe(true);
     expect(pourTouches(poured, -10, -10, -1, -1, 0)).toBe(false);
     expect(pourTouches(poured, -10, -10, 0, 0, 0)).toBe(true);
+  });
+
+  it('reaches the chunks its stream and ponds reach', () => {
+    const pond = lake(cell(0), [9, 9]);
+    const poured: PouredLake = {
+      ...lake(cell(0), [0, 0]),
+      stream: stream(100, [0, 0, 5, 0]),
+      ponds: [pond],
+    };
+    expect(pourReaches(poured, 6, 0)).toBe(true);
+    expect(pourReaches(poured, 10, 9)).toBe(true);
+    expect(pourReaches(poured, 3, 3)).toBe(false);
+  });
+
+  it('is touched by ground along its stream or under a pond', () => {
+    const poured: PouredLake = {
+      ...lake(cell(0), []),
+      pinI: -100,
+      pinJ: -100,
+      stream: stream(200, []),
+      ponds: [{ ...lake(cell(0), []), pinI: 500, pinJ: 500 }],
+    };
+    // The stream's points lie on j = 0 at i = 0, 50 and 100 (2 m samples).
+    expect(pourTouches(poured, 45, -2, 55, 2, 0)).toBe(true);
+    expect(pourTouches(poured, 45, 10, 55, 12, 0)).toBe(false);
+    expect(pourTouches(poured, 45, 10, 55, 12, 10)).toBe(true);
+    expect(pourTouches(poured, 499, 499, 501, 501, 0)).toBe(true);
+  });
+
+  it('hands a chunk the settled pours whose streams reach it', async () => {
+    const settled: string[] = [];
+    const base = host([]);
+    const pours = new WaterPours({
+      ...base,
+      pour: async (origin) => ({
+        lake: { ...lake(origin, [0, 0]), stream: stream(10, [0, 0, 8, 0]) },
+        read: new Int32Array(0),
+      }),
+      settled: (_lake, key) => settled.push(key),
+    });
+    const version = pours.version;
+    await pours.pour(cell(3));
+    expect(settled).toEqual(['lake:3,0']);
+    expect(pours.version).toBeGreaterThan(version);
+    const around = await pours.around(8, 0);
+    expect(around.map((l) => l.key)).toContain('lake:3,0');
   });
 });

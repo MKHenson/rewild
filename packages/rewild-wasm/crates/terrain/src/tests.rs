@@ -911,7 +911,7 @@ mod water {
         let g = ground(lake_climate());
         let lake = Lakes::of(&g).unwrap().find(-AREA, -AREA, AREA, AREA).into_iter().find(pick).unwrap();
         let settings = PourSettings { chunk_size: CHUNK, step: STEP, meters_per_sample: 2.0, evaporation: 1.0, cap: POUR_CAP };
-        let (footprint, _) = pour_lake(&g, &settings, &lake, Default::default());
+        let (footprint, _, _) = pour_lake(&g, &settings, &lake, Default::default());
         let poured = footprint.water(lake.body_id, &settings);
         let (ox, oy) = (lake.u.round(), -lake.v.round());
         (g, lake, ox, oy, poured, footprint.limit)
@@ -924,7 +924,7 @@ mod water {
         assert!(poured.level >= lake.spill_height - 1e-3, "level {} below the rim {}", poured.level, lake.spill_height);
         assert!(poured.sea.is_none());
         let level = poured.level;
-        let water = resolve(&g, CHUNK, STEP, ox, oy, ChunkWater { pours: vec![poured] });
+        let water = resolve(&g, CHUNK, STEP, ox, oy, ChunkWater { pours: vec![poured], ..Default::default() });
         let t = (TEXELS - 1) / 2;
         let texel = t + t * TEXELS;
         assert_eq!(water.coverage[texel], 255);
@@ -943,6 +943,59 @@ mod water {
         assert!(pi - i0 <= reach && i1 - pi <= reach && pj - j0 <= reach && j1 - pj <= reach);
     }
 
+    // A pour over chunk (0, 0)'s texel columns `columns`, every row.
+    fn columns_pour(body_id: u32, level: f64, columns: std::ops::RangeInclusive<usize>) -> PouredWater {
+        let mut coverage = vec![0u8; TEXELS * TEXELS];
+        for my in 0..TEXELS {
+            for mx in columns.clone() {
+                coverage[mx + my * TEXELS] = 255;
+            }
+        }
+        let chunks = [crate::pour::ChunkCoverage { cx: 0, cy: 0, coverage }];
+        PouredWater::new(body_id, level, None, (0, 0), CHUNK, STEP, &chunks)
+    }
+
+    #[test]
+    fn gives_water_beside_a_higher_lake_to_the_lower_one_it_spills_into() {
+        let g = with_coast(-1.0);
+        let pours = vec![columns_pour(1, 10.0, 0..=7), columns_pour(2, 5.0, 8..=16)];
+        let water = resolve(&g, CHUNK, STEP, 0.0, 0.0, ChunkWater { pours, ..Default::default() });
+        let row = TEXELS / 2 * TEXELS;
+        assert_eq!((water.body_ids[row + 4], water.levels[row + 4]), (1, 10.0));
+        for mx in 8..TEXELS {
+            assert_eq!((water.body_ids[row + mx], water.levels[row + mx], water.coverage[row + mx]), (2, 5.0, 255), "texel {mx}");
+        }
+    }
+
+    #[test]
+    fn lends_a_texel_between_two_lakes_the_lower_level() {
+        let g = with_coast(-1.0);
+        let pours = vec![columns_pour(1, 10.0, 0..=6), columns_pour(2, 5.0, 8..=16)];
+        let water = resolve(&g, CHUNK, STEP, 0.0, 0.0, ChunkWater { pours, ..Default::default() });
+        let row = TEXELS / 2 * TEXELS;
+        assert_eq!((water.coverage[row + 7], water.levels[row + 7]), (0, 5.0));
+    }
+
+    #[test]
+    fn gives_a_pond_under_a_higher_lake_to_the_lake() {
+        let g = with_coast(-1.0);
+        let pours = vec![columns_pour(2, 5.0, 6..=9), columns_pour(1, 10.0, 0..=16)];
+        let water = resolve(&g, CHUNK, STEP, 0.0, 0.0, ChunkWater { pours, ..Default::default() });
+        let row = TEXELS / 2 * TEXELS;
+        for mx in 0..TEXELS {
+            assert_eq!((water.body_ids[row + mx], water.levels[row + mx]), (1, 10.0), "texel {mx}");
+        }
+    }
+
+    #[test]
+    fn keeps_a_pond_a_higher_lake_only_reaches_the_edge_of() {
+        let g = with_coast(-1.0);
+        let pours = vec![columns_pour(2, 5.0, 6..=12), columns_pour(1, 10.0, 0..=7)];
+        let water = resolve(&g, CHUNK, STEP, 0.0, 0.0, ChunkWater { pours, ..Default::default() });
+        let row = TEXELS / 2 * TEXELS;
+        assert_eq!((water.body_ids[row + 10], water.levels[row + 10]), (2, 5.0));
+    }
+
     #[test]
     fn leaves_no_lake_water_unpoured() {
         let (g, _, ox, oy, _, _) = lake_chunk(|l| !l.tarn && !l.lagoon);
@@ -957,7 +1010,7 @@ mod water {
         assert_eq!(limit, Limit::Outlet);
         assert_eq!(poured.level, 0.0);
         let (pin, sea) = (poured.pin, poured.sea.expect("a lagoon meets the sea"));
-        let water = resolve(&g, BIG, STEP, ox, oy, ChunkWater { pours: vec![poured] });
+        let water = resolve(&g, BIG, STEP, ox, oy, ChunkWater { pours: vec![poured], ..Default::default() });
         let size = (BIG - 1) / STEP + 1;
         let (u0, v0) = crate::lakes::field_origin(BIG, BIG, ox, oy);
         let texel = |(i, j): (i32, i32)| {
@@ -1926,6 +1979,7 @@ mod sea {
 
 mod pour {
     use crate::pour::*;
+    use crate::stream::*;
 
     const CHUNK: usize = 17;
     const STEP: usize = 4;
@@ -2202,4 +2256,369 @@ mod pour {
         assert_eq!(print.level, 25.0);
         assert!(print.outlet.is_some_and(|o| o.water && !o.sea && o.height == 3.0));
     }
+
+    /// The notched bowl spilling into a valley that falls toward +i and
+    /// meets the sea past i = 112, with a dip 3 deep at (60, 0) when `dip`.
+    fn valley(dip: bool) -> Field<impl Fn(i32, i32) -> (f32, f32)> {
+        Field(move |i: i32, j: i32| {
+            if radius(i, j) <= 24.0 {
+                return (notched_bowl(i, j), f32::NAN);
+            }
+            if i <= 0 {
+                return (40.0, f32::NAN);
+            }
+            let mut h = 22.0 - 0.25 * (i - 24) as f32 + 0.5 * j.abs() as f32;
+            if h < 0.0 {
+                return (-5.0, 0.0);
+            }
+            let d = (((i - 60) * (i - 60) + j * j) as f32).sqrt();
+            if dip && d < 3.0 {
+                h -= 3.0 * (1.0 - d / 3.0);
+            }
+            (h, f32::NAN)
+        })
+    }
+
+    fn falls(run: &[StreamPoint]) -> bool {
+        run.windows(2).all(|p| p[1].surface <= p[0].surface)
+    }
+
+    #[test]
+    fn a_stream_runs_from_the_outlet_down_to_the_sea() {
+        let (print, stream) = pour_running(&mut valley(false), &settings(POUR_CAP), &pin(0, 0, 1e9));
+        assert_eq!(print.level, 25.0);
+        let stream = stream.expect("a stream");
+        assert_eq!(stream.end, StreamEnd::Sea);
+        assert_eq!(stream.runs.len(), 1);
+        assert!(stream.ponds.is_empty());
+        let run = &stream.runs[0];
+        assert_eq!(run[0].surface, 25.0, "it leaves the lake at its level");
+        assert!(falls(run));
+        assert!(run.iter().all(|p| p.share == 1.0), "nothing cut it short");
+        let last = run.last().unwrap();
+        assert!(last.x as f64 >= 112.0 * METERS && last.z.abs() < 2.0 * METERS as f32, "{last:?}");
+    }
+
+    #[test]
+    fn a_stream_bends_on_gentle_ground_and_keeps_its_ends() {
+        let plain = Field(|i: i32, j: i32| {
+            if radius(i, j) <= 24.0 {
+                return (notched_bowl(i, j), f32::NAN);
+            }
+            if i <= 0 {
+                return (40.0, f32::NAN);
+            }
+            let h = 22.0 - 0.1 * (i - 24) as f32;
+            if h < 0.0 { (-5.0, 0.0) } else { (h, f32::NAN) }
+        });
+        let (_, stream) = pour_running(&mut { plain }, &settings(POUR_CAP), &pin(0, 0, 1e9));
+        let stream = stream.expect("a stream");
+        assert_eq!(stream.end, StreamEnd::Sea);
+        let run = &stream.runs[0];
+        assert_eq!(run[0].surface, 25.0);
+        assert!(falls(run));
+        let (first, last) = (run[0], *run.last().unwrap());
+        let (dx, dz) = (last.x - first.x, last.z - first.z);
+        let length = dx.hypot(dz);
+        let off = |p: &StreamPoint| ((p.x - first.x) * dz - (p.z - first.z) * dx).abs() / length;
+        let widest = run.iter().map(off).fold(0.0f32, f32::max);
+        assert!(widest > 2.0, "it bends: {widest} m off the straight line at most");
+        assert!(last.x as f64 >= 244.0 * METERS, "it still reaches the sea: {last:?}");
+    }
+
+    #[test]
+    fn a_stream_cut_short_by_its_pond_limit_tapers_to_nothing() {
+        let pitted = Field(move |i: i32, j: i32| {
+            let (h, w) = (valley(false).0)(i, j);
+            let pit = i > 26 && i % 2 == 0 && j == 0 && w.is_nan();
+            (if pit { h - 1.0 } else { h }, w)
+        });
+        let (_, stream) = pour_at_running(&mut { pitted }, &settings(POUR_CAP), (0, 0), 1e9);
+        let stream = stream.expect("a stream");
+        assert_eq!(stream.end, StreamEnd::Ponds);
+        let shares: Vec<f32> = stream.runs.iter().flatten().map(|p| p.share).collect();
+        assert_eq!(shares[0], 1.0);
+        assert_eq!(*shares.last().unwrap(), 0.0);
+        assert!(shares.windows(2).all(|s| s[1] <= s[0]), "{shares:?}");
+    }
+
+    #[test]
+    fn a_dip_on_the_way_becomes_a_pond() {
+        // A pin's own pour fills the dips just below it as one lake, so this
+        // pours from the bowl's floor alone, as a generated lake does.
+        let (_, stream) = pour_at_running(&mut valley(true), &settings(POUR_CAP), (0, 0), 1e9);
+        let stream = stream.expect("a stream");
+        assert_eq!(stream.end, StreamEnd::Sea);
+        assert_eq!(stream.ponds.len(), 1);
+        assert_eq!(stream.runs.len(), 2);
+        let pond = &stream.ponds[0];
+        assert_eq!(pond.limit, Limit::Outlet);
+        let b = pond.bounds.expect("the pond holds water");
+        assert!(b.i0 >= 56 && b.i1 <= 64, "{b:?}");
+        assert!(stream.runs.iter().all(|r| falls(r)));
+        assert_eq!(stream.runs[1][0].surface as f64, pond.level, "it leaves the pond at its level");
+    }
+
+    #[test]
+    fn a_lake_with_no_outlet_has_no_stream() {
+        let (print, stream) = pour_running(&mut valley(false), &settings(POUR_CAP), &pin(0, 0, 50.0));
+        assert_eq!(print.limit, Limit::Flow);
+        assert!(stream.is_none());
+    }
+
+    #[test]
+    fn water_poured_above_its_lake_runs_down_into_it() {
+        let (print, stream) = pour_running(&mut valley(false), &settings(POUR_CAP), &pin(0, 15, 50.0));
+        assert_eq!(print.limit, Limit::Flow);
+        let stream = stream.expect("a stream into the lake");
+        assert_eq!(stream.end, StreamEnd::Held);
+        assert_eq!(stream.runs.len(), 1);
+        let run = &stream.runs[0];
+        assert_eq!((run[0].x, run[0].z), (0.0, -15.0 * METERS as f32), "it starts at the pin");
+        assert!(falls(run));
+        assert!(run.last().unwrap().surface as f64 <= print.level, "it runs into the lake");
+    }
+
+    #[test]
+    fn a_hollow_between_the_pin_and_its_lake_fills_as_a_pond() {
+        // The bowl, with a hollow 6 deep on its slope at (0, 12).
+        let mut field = Field(|i: i32, j: i32| {
+            let d = ((i * i + (j - 12) * (j - 12)) as f32).sqrt();
+            let hollow = if d < 3.0 { 6.0 * (1.0 - d / 3.0) } else { 0.0 };
+            (notched_bowl(i, j) - hollow, f32::NAN)
+        });
+        let (print, stream) = pour_running(&mut field, &settings(POUR_CAP), &pin(0, 12, 50.0));
+        assert_eq!(print.limit, Limit::Flow);
+        assert!(print.level < 8.0, "the lake fills the bowl's floor: {}", print.level);
+        let stream = stream.expect("a stream into the lake");
+        assert_eq!(stream.end, StreamEnd::Held);
+        assert_eq!(stream.ponds.len(), 1, "the hollow holds a pond");
+        let b = stream.ponds[0].bounds.expect("the pond holds water");
+        assert!(b.j0 >= 9 && b.j1 <= 15, "{b:?}");
+        assert_eq!(stream.runs.len(), 1);
+        let run = &stream.runs[0];
+        assert_eq!(run[0].surface as f64, stream.ponds[0].level, "it leaves the pond at its level");
+        assert!(falls(run));
+    }
+
+    /// The notched bowl, then past its notch a dip walled in to 27 that
+    /// drains only back over the notch at 25, then the valley to the sea.
+    fn walled_dip() -> Field<impl Fn(i32, i32) -> (f32, f32)> {
+        Field(|i: i32, j: i32| {
+            if radius(i, j) <= 24.0 {
+                return (notched_bowl(i, j), f32::NAN);
+            }
+            if i <= 27 {
+                return (if i >= 25 && j.abs() <= 1 { 20.0 } else { 40.0 }, f32::NAN);
+            }
+            if i == 28 {
+                return (if j.abs() <= 1 { 27.0 } else { 40.0 }, f32::NAN);
+            }
+            let h = 22.0 - 0.25 * (i - 24) as f32 + 0.5 * j.abs() as f32;
+            if h < 0.0 { (-5.0, 0.0) } else { (h, f32::NAN) }
+        })
+    }
+
+    #[test]
+    fn a_pin_lake_takes_in_a_dip_that_fills_back_into_it() {
+        let (print, stream) = pour_running(&mut walled_dip(), &settings(POUR_CAP), &pin(0, 0, 1e9));
+        assert_eq!(print.level, 27.0, "the lake rises over the dip to its far rim");
+        let stream = stream.expect("a stream");
+        assert_eq!(stream.end, StreamEnd::Sea);
+        assert!(stream.ponds.is_empty());
+        let run = &stream.runs[0];
+        assert_eq!(run[0].surface, 27.0);
+        assert!(run.last().unwrap().x as f64 >= 112.0 * METERS);
+    }
+
+    #[test]
+    fn a_generated_lake_keeps_its_level_and_has_no_way_out_into_such_a_dip() {
+        let (print, stream) = pour_at_running(&mut walled_dip(), &settings(POUR_CAP), (0, 0), 1e9);
+        assert_eq!(print.level, 25.0);
+        assert!(stream.is_none());
+    }
+
+    /// The notched bowl's floor rising to the notch at 25, whose channel
+    /// drops 3 a sample past it.
+    fn notch_over_a_drop(i: i32, j: i32) -> f32 {
+        let r = radius(i, j);
+        if r < 20.0 {
+            r * 1.2
+        } else if i > 0 && j.abs() <= 2 {
+            if r <= 21.0 { 25.0 } else { (25.0 - 3.0 * (i - 21) as f32).max(1.0) }
+        } else {
+            30.0
+        }
+    }
+
+    #[test]
+    fn a_lake_shows_no_water_over_the_drop_past_its_outlet() {
+        let s = settings(POUR_CAP);
+        let print = pour_at(&mut ground(notch_over_a_drop), &s, (0, 0), 1e9);
+        assert_eq!(print.level, 25.0);
+        let poured = print.water(1, &s);
+        let mut c = super::lakes::lake_climate();
+        c.continent.as_mut().unwrap().coast = -1.0;
+        c.lakes = None;
+        let g = super::lakes::ground(c);
+        let (span, size) = (CHUNK as i32 - 1, (CHUNK - 1) / STEP + 1);
+        let mut shown = 0;
+        for cy in -2..=2 {
+            for cx in -2..=2 {
+                let at = |x: usize, y: usize| (cx * span - span / 2 + x as i32, -cy * span - span / 2 + y as i32);
+                let heights: Vec<f32> = (0..CHUNK * CHUNK).map(|n| {
+                    let (i, j) = at(n % CHUNK, n / CHUNK);
+                    notch_over_a_drop(i, j)
+                }).collect();
+                let pours = vec![poured.clone()];
+                let water = crate::water::ChunkWater { pours, ..Default::default() };
+                let offset = ((cx * span) as f64, (cy * span) as f64);
+                let Some(map) = crate::water::build_map(&g, CHUNK, STEP, offset.0, offset.1, &heights, water, Default::default()) else {
+                    continue;
+                };
+                let w = &map.water;
+                for y in 0..CHUNK {
+                    for x in 0..CHUNK {
+                        let (i, j) = at(x, y);
+                        let (fx, fy) = (x as f64 / STEP as f64, y as f64 / STEP as f64);
+                        let (x0, y0) = ((fx.floor() as usize).min(size - 2), (fy.floor() as usize).min(size - 2));
+                        let (tx, ty) = (fx - x0 as f64, fy - y0 as f64);
+                        let blend = |v: &dyn Fn(usize) -> f64| {
+                            let row = |r: usize| v(x0 + r * size) * (1.0 - tx) + v(x0 + 1 + r * size) * tx;
+                            row(y0) * (1.0 - ty) + row(y0 + 1) * ty
+                        };
+                        let coverage = blend(&|t| w.coverage[t] as f64);
+                        let level = blend(&|t| w.levels[t]);
+                        let ground = notch_over_a_drop(i, j) as f64;
+                        if radius(i, j) > 21.0 && coverage > 0.0 && ground < level {
+                            shown += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(shown, 0, "samples past the outlet under water");
+    }
+
+    /// A slope falling toward +i to the sea, with a hollow 8 deep at i = 30
+    /// and another at i = 70.
+    fn two_hollows() -> Field<impl Fn(i32, i32) -> (f32, f32)> {
+        let hollow = |i: i32, j: i32, ci: i32| {
+            let d = (((i - ci) * (i - ci) + j * j) as f32).sqrt();
+            if d < 5.0 { 8.0 * (1.0 - d / 5.0) } else { 0.0 }
+        };
+        Field(move |i: i32, j: i32| {
+            let h = 60.0 - 0.5 * i as f32 + 0.6 * j.abs() as f32 - hollow(i, j, 30) - hollow(i, j, 70);
+            if h < 0.0 { (-5.0, 0.0) } else { (h, f32::NAN) }
+        })
+    }
+
+    #[test]
+    fn a_flow_too_small_to_fill_the_upper_hollow_never_reaches_the_lower() {
+        let (print, stream) = pour_running(&mut two_hollows(), &settings(POUR_CAP), &pin(10, 0, 20.0));
+        assert_eq!(print.limit, Limit::Flow);
+        let b = print.bounds.expect("the upper hollow holds water");
+        assert!(b.i0 >= 25 && b.i1 <= 35, "{b:?}");
+        assert_eq!(stream.expect("the run from the pin").end, StreamEnd::Held);
+    }
+
+    #[test]
+    fn water_fills_each_hollow_to_its_rim_on_the_way_down() {
+        let (print, stream) = pour_running(&mut two_hollows(), &settings(POUR_CAP), &pin(10, 0, 1e9));
+        let b = print.bounds.expect("the lower hollow holds the lake");
+        assert!(b.i0 >= 65 && b.i1 <= 75, "{b:?}");
+        let stream = stream.expect("a stream");
+        assert_eq!(stream.end, StreamEnd::Sea);
+        assert_eq!(stream.ponds.len(), 1, "the upper hollow is a pond");
+        let pond = &stream.ponds[0];
+        assert_eq!(pond.limit, Limit::Outlet);
+        assert!(pond.level > print.level + 10.0, "{} over {}", pond.level, print.level);
+        assert_eq!(stream.runs.len(), 3, "pin to pond, pond to lake, lake to sea");
+    }
+
+    #[test]
+    fn ponds_own_bodies_apart_from_the_sea_lakes_and_pins() {
+        for parent in [0, 7, pin_body_id(3), crate::lakes::lake_body_id(-4, 9)] {
+            for n in 0..40 {
+                let id = pond_body_id(parent, n);
+                assert_ne!(id, crate::lakes::OCEAN_BODY_ID);
+                assert_eq!(id & 0xc000_0000, 0, "{id:#x}");
+            }
+            assert_ne!(pond_body_id(parent, 0), pond_body_id(parent, 1));
+        }
+    }
+
+    #[test]
+    fn a_stream_is_as_wide_as_its_flow_gives() {
+        assert!(stream_width(0.0) > 0.0);
+        let pin_flows = [0.0005, 0.005, 0.05, 0.5, 5.0];
+        assert!(pin_flows.windows(2).all(|f| stream_width(f[1]) > stream_width(f[0])), "every pin flow gives its own width");
+        assert!(stream_width(100.0) > stream_width(1.0));
+        assert!(stream_depth(100.0) > stream_depth(1.0));
+    }
+
+    #[test]
+    fn the_stream_map_draws_a_stream_and_its_wet_banks() {
+        let point = |x: f32, surface: f32| StreamPoint { x, z: 0.0, surface, share: 1.0 };
+        let line = StreamLine { width: 6.0, points: vec![point(0.0, 10.0), point(40.0, 9.0)], runs: vec![0, 2] };
+        let size = 41;
+        let heights = vec![9.5f32; size * size];
+        // Texel (x, y) is world (2(x − 10), 2(20 − y)).
+        let map = StreamMap::build(&[line.clone()], size, (-10.0, -20.0), METERS, Some(&heights));
+        assert!(map.any);
+        let at = |x: usize, y: usize| x + y * size;
+        assert_eq!(map.coverage[at(20, 20)], 255);
+        assert!((map.surface[at(20, 20)] - 9.5).abs() < 1e-4);
+        assert_eq!((map.flow[at(20, 20) * 2], map.flow[at(20, 20) * 2 + 1]), (127, 0));
+        assert_eq!(map.coverage[at(20, 15)], 0);
+        assert_eq!(map.coverage[at(5, 20)], 0, "nothing upstream of its start");
+        assert_eq!(map.wet[at(20, 18)], 255, "wet through to twice the stream's width");
+        assert_eq!(map.wet[at(20, 10)], 0);
+        assert_eq!(map.wet[at(20, 16)], 0, "wet to twice the stream's width, then dry within a metre");
+        let (coverage, surface) = map.at(20.0, 20.0);
+        assert!(coverage > 0.99 && (surface - 9.5).abs() < 1e-4);
+
+        let dry = StreamMap::build(&[line], size, (-10.0, -20.0), METERS, Some(&vec![20.0; size * size]));
+        assert_eq!(dry.wet[at(20, 18)], 0, "banks well above the water stay dry");
+    }
+
+    #[test]
+    fn the_stream_map_narrows_with_the_share_of_flow() {
+        let point = |x: f32, share: f32| StreamPoint { x, z: 0.0, surface: 10.0, share };
+        let line = StreamLine { width: 8.0, points: vec![point(0.0, 1.0), point(40.0, 0.0)], runs: vec![0, 2] };
+        let size = 41;
+        // Texel (x, y) is world (2(x − 10), 2(20 − y)).
+        let map = StreamMap::build(&[line], size, (-10.0, -20.0), METERS, None);
+        let at = |x: usize, y: usize| map.coverage[x + y * size];
+        assert_eq!(at(12, 19), 255, "2 m off the line near its full-width start");
+        assert_eq!(at(30, 19), 0, "2 m off the line at its end");
+        assert!(at(28, 20) > 0);
+    }
+
+    #[test]
+    fn a_thin_stream_is_drawn_at_the_least_width_and_still_dies_out() {
+        let point = |x: f32, share: f32| StreamPoint { x, z: 0.0, surface: 10.0, share };
+        let line = StreamLine { width: 0.1, points: vec![point(0.0, 1.0), point(40.0, 0.0)], runs: vec![0, 2] };
+        assert_eq!(line.width_at(1.0), MIN_DRAWN_WIDTH);
+        assert_eq!(line.width_at(0.0), 0.0);
+        let size = 41;
+        // Texel (x, y) is world (2(x − 10), 2(20 − y)).
+        let map = StreamMap::build(&[line], size, (-10.0, -20.0), METERS, None);
+        assert!(map.coverage[10 + 20 * size] > 0, "on the line at its start");
+        assert!(map.coverage[11 + 20 * size] > 0, "2 m along, a metre wide either side");
+    }
+
+    #[test]
+    fn a_stream_lists_the_chunks_it_reaches() {
+        let point = |x: f32| StreamPoint { x, z: 0.0, surface: 0.0, share: 1.0 };
+        let line = StreamLine { width: 2.0, points: vec![point(0.0), point(100.0)], runs: vec![0, 2] };
+        let span = (CHUNK - 1) as f64 * METERS;
+        let chunks = line.chunks(CHUNK, METERS);
+        let last = (100.0 / span).round() as i32;
+        for cx in 0..=last {
+            assert!(chunks.contains(&(cx, 0)), "chunk ({cx}, 0) of {chunks:?}");
+        }
+        assert!(!chunks.iter().any(|&(_, cy)| cy.abs() > 1));
+    }
 }
+

@@ -7,6 +7,7 @@ import {
   worldToLakeSpace,
 } from 'rewild-renderer/lib/renderers/terrain/Lakes';
 import { PouredLake } from 'rewild-renderer/lib/renderers/terrain/WaterPours';
+import { WaterTexelView } from './WaterTexelView';
 
 function pourSource(lake: PouredLake): string {
   const { origin } = lake;
@@ -97,16 +98,50 @@ function pourRow(renderer: Renderer, lake: PouredLake): Record<string, unknown> 
     outletZ: outlet ? Math.round(oz) : '',
     outletHeight: outlet ? outlet.height.toFixed(2) : '',
     into: outlet ? (outlet.sea ? 'sea' : outlet.water ? 'lake' : 'ground') : '',
+    stream: streamSummary(lake),
   };
 }
 
+// The stream's width, length, ponds and what it ran into; empty with none.
+function streamSummary(lake: PouredLake): string {
+  const stream = lake.stream;
+  if (!stream) return '';
+  const { points, runs } = stream;
+  let length = 0;
+  for (let r = 0; r + 1 < runs.length; r++)
+    for (let k = runs[r] + 1; k < runs[r + 1]; k++)
+      length += Math.hypot(points[k * 3] - points[(k - 1) * 3], points[k * 3 + 1] - points[(k - 1) * 3 + 1]);
+  const end = stream.end === 'held' ? 'held, no outlet' : `into ${stream.end}`;
+  return `${stream.width.toFixed(1)} m wide, ${Math.round(length)} m, ${lake.ponds.length} ponds, ${end}`;
+}
+
+let texelView: WaterTexelView | null = null;
+
 export function registerLakeDebugCommands(renderer: Renderer) {
+  texelView?.hide();
+  texelView = new WaterTexelView(renderer);
+
+  (window as any).showWaterTexels = (radius = 12, onTop = true) => {
+    texelView!.show(radius, onTop);
+    console.log(
+      `showWaterTexels(${radius}, ${onTop}) — the water map's texels within ${radius} of the camera target: ` +
+        `a cube on the ground at each, a plate at the level of each covered one. Wet texels take their ` +
+        `body's colour; orange is covered with the level under the ground; pink is stream only; grey dry. ` +
+        `Small cubes are the stream's points at its surface: pink above the ground, yellow buried under it. ` +
+        `Click a cube or a plate to see what it is and which pour owns it; hideWaterTexels() stops. ` +
+        `onTop false lets the ground hide them.`
+    );
+  };
+
+  (window as any).hideWaterTexels = () => texelView!.hide();
+
   (window as any).showPours = () => {
     const lakes = pouredNearest(renderer);
     console.log(
       `showPours() — ${lakes.length} pours, nearest first. ` +
         `'limit' is what stopped the water: an outlet, the lake's flow or the sample cap. ` +
-        `'into' is where the outlet leads. repour(i) pours the i-th again.`
+        `'into' is where the outlet leads; 'stream' is the water that runs on from it. ` +
+        `repour(i) pours the i-th again.`
     );
     console.table(lakes.map((lake) => pourRow(renderer, lake)));
   };

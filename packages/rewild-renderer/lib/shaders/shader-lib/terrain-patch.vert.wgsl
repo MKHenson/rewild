@@ -3,7 +3,8 @@
 // one instance per row, over the chunk's own bindings.
 //
 // Requires from terrain.wgsl: TerrainParams and getLayer, the splat, noise,
-// height and albedo bindings, VertexOutput and the blend constants.
+// height and albedo bindings, sampleStreamDamp, VertexOutput and the blend
+// constants.
 
 // The chunk's LOD-0 surface, one (height, normal) per sample, row-major from
 // the chunk's +z edge as MeshGenerator lays its vertices out.
@@ -47,6 +48,9 @@ fn patchBaseSurface(x: f32, z: f32) -> PatchBase {
 // rises from the base and relief below sinks, so objects placed on the base
 // mesh sit on the average surface rather than on its peaks.
 const RELIEF_REST_HEIGHT: f32 = 0.5;
+
+// Stream coverage at which the patch relief is gone.
+const STREAM_RELIEF_COVER: f32 = 0.3;
 
 // The surface along the base normal in .x (metres, + up), and its depth below
 // the relief volume's top in .y: each layer's height through the same no-tile
@@ -154,7 +158,10 @@ fn vsPatch(
   let ground = patchBaseSurface(x, z);
 
   let patchView = terrainParams.patchView;
-  let fade = 1.0 - smoothstep(patchView.z, patchView.w, distance(vec2f(x, z), patchView.xy));
+  let stream = sampleStream(ground.uv);
+  // Relief would rise through a stream's surface, so the channel stays smooth.
+  let fade = (1.0 - smoothstep(patchView.z, patchView.w, distance(vec2f(x, z), patchView.xy)))
+    * (1.0 - smoothstep(0.0, STREAM_RELIEF_COVER, stream.r));
   var relief = vec2f(0.0);
   if (fade > 0.0) {
     relief = patchRelief(ground.uv, ground.normal) * fade;
@@ -177,5 +184,6 @@ fn vsPatch(
   output.objectNormal = ground.normal;
   output.objectHeight = position.y;
   output.reliefDepth = max(relief.y, 0.0);
+  output.streamDamp = stream.g;
   return output;
 }

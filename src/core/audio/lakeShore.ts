@@ -1,4 +1,5 @@
 import type { WaterQuerySample } from 'rewild-renderer/lib/renderers/water/WaterQuery';
+import { STREAM_BODY } from 'rewild-renderer/lib/renderers/water/WaterQuery';
 import { LAP_FADE_TO } from './surfMapping';
 
 /** Bearings searched for the shoreline around the listener. */
@@ -35,12 +36,18 @@ export interface LapPoint {
   lapping: number;
 }
 
+/** Whether `sample` is standing water: a stream runs, so it neither laps nor
+ *  makes a shoreline. */
+function standing(sample: WaterQuerySample): boolean {
+  return sample.wet && sample.bodyId !== STREAM_BODY;
+}
+
 /** How strongly the water in `sample` laps: its type weights over each type's `lapping`. */
 export function lappingOf(
   sample: WaterQuerySample,
   lapping: ArrayLike<number>
 ): number {
-  if (!sample.wet) return 0;
+  if (!standing(sample)) return 0;
   let total = 0;
   for (let c = 0; c < lapping.length; c++)
     total += sample.typeWeights[c] * lapping[c];
@@ -62,7 +69,7 @@ export function findLapping(
   out: LapPoint
 ): boolean {
   if (!sample(x, z, scratch)) return false;
-  const originWet = scratch.wet;
+  const originWet = standing(scratch);
   const originLapping = lappingOf(scratch, lapping);
   const originLevel = scratch.level;
   let found = false;
@@ -75,21 +82,21 @@ export function findLapping(
     for (let r = STEP; r <= LAP_FADE_TO + STEP; r += STEP) {
       if (r - STEP >= out.distance) break;
       if (!sample(x + COS[b] * r, z + SIN[b] * r, scratch)) break;
-      if (scratch.wet === wasWet) {
+      if (standing(scratch) === wasWet) {
         wasLapping = lappingOf(scratch, lapping);
         wasLevel = scratch.level;
         continue;
       }
       let near = r - STEP;
       let far = r;
-      let wetLapping = scratch.wet ? lappingOf(scratch, lapping) : wasLapping;
-      let wetLevel = scratch.wet ? scratch.level : wasLevel;
+      let wetLapping = standing(scratch) ? lappingOf(scratch, lapping) : wasLapping;
+      let wetLevel = standing(scratch) ? scratch.level : wasLevel;
       for (let i = 0; i < BISECTIONS; i++) {
         const mid = (near + far) / 2;
         if (!sample(x + COS[b] * mid, z + SIN[b] * mid, scratch)) break;
-        if (scratch.wet === wasWet) near = mid;
+        if (standing(scratch) === wasWet) near = mid;
         else far = mid;
-        if (scratch.wet) {
+        if (standing(scratch)) {
           wetLapping = lappingOf(scratch, lapping);
           wetLevel = scratch.level;
         }
