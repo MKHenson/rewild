@@ -412,8 +412,8 @@ export class Geometry {
         usage: GPUBufferUsage.VERTEX,
         mappedAtCreation: true,
       });
-      new Float32Array(this.uvBuffer.getMappedRange()).set(this.uvs1);
-      this.uvBuffer.unmap();
+      new Float32Array(this.uv1Buffer.getMappedRange()).set(this.uvs1);
+      this.uv1Buffer.unmap();
     }
 
     if (this.colors) {

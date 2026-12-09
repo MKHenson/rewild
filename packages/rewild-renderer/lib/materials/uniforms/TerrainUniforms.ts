@@ -49,6 +49,29 @@ const PATCH_OFFSET_FLOATS =
 const PATCH_FLOATS = 12;
 const PARAMS_SIZE = (PATCH_OFFSET_FLOATS + PATCH_FLOATS) * 4;
 
+// A chunk with no stream map binds this: no stream, no wet banks.
+const noStream = new WeakMap<GPUDevice, GPUTexture>();
+
+function noStreamTexture(device: GPUDevice): GPUTexture {
+  let texture = noStream.get(device);
+  if (!texture) {
+    texture = device.createTexture({
+      label: 'terrain_no_stream',
+      size: [1, 1],
+      format: 'rg8unorm',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    device.queue.writeTexture(
+      { texture },
+      new Uint8Array(2),
+      { bytesPerRow: 2 },
+      { width: 1, height: 1 }
+    );
+    noStream.set(device, texture);
+  }
+  return texture;
+}
+
 /** A chunk's water map as its terrain reads it. */
 export interface TerrainWater {
   surface: GPUTexture;
@@ -166,6 +189,7 @@ export class TerrainUniforms implements ISharedUniformBuffer {
   private _paramsBuffer: GPUBuffer;
   private _paramsData: Float32Array = new Float32Array(PARAMS_SIZE / 4);
   private _water: TerrainWater | null = null;
+  private _stream: GPUTexture | null = null;
   private _patchSurface: GPUBuffer | null = null;
 
   constructor(group: number) {
@@ -251,6 +275,10 @@ export class TerrainUniforms implements ISharedUniformBuffer {
           },
         },
         { binding: 13, resource: shoreField.swashTexture.createView() },
+        {
+          binding: 15,
+          resource: (this._stream ?? noStreamTexture(device)).createView(),
+        },
         ...(this._patchSurface
           ? [{ binding: 14, resource: { buffer: this._patchSurface } }]
           : []),
@@ -402,6 +430,7 @@ export class TerrainUniforms implements ISharedUniformBuffer {
     this._splatSampler = source._splatSampler;
     this._seamlessSampler = source._seamlessSampler;
     this._water = source._water;
+    this._stream = source._stream;
     this.requiresBuild = true;
   }
 
@@ -417,6 +446,14 @@ export class TerrainUniforms implements ISharedUniformBuffer {
   /** The chunk's water map, or null for a chunk with none. */
   set water(water: TerrainWater | null) {
     this._water = water;
+    this.requiresBuild = true;
+  }
+
+  /** The chunk's stream map as rg8unorm (coverage, wet) per LOD-0 sample, or
+   *  null for a chunk with none. */
+  set stream(texture: GPUTexture | null) {
+    if (texture === this._stream) return;
+    this._stream = texture;
     this.requiresBuild = true;
   }
 

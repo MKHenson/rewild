@@ -2,9 +2,10 @@ import './SetupWorkerUtils';
 import wasmUrl from '../../../../../rewild-wasm/pkg/rewild_wasm_bg.wasm';
 import { buildChunkMesh } from './buildChunkMesh';
 import { waterMapTransferables } from '../WaterMap';
+import { streamMapTransferables } from '../StreamMap';
 import { loadRewildWasm } from '../../../wasm/RewildWasm';
 import { resolveClimatePreset } from '../Biomes';
-import { pourWater } from '../WaterPours';
+import { pourTransferables, pourWater } from '../WaterPours';
 
 const wasmReady = loadRewildWasm(wasmUrl);
 
@@ -22,11 +23,7 @@ self.onmessage = async (event: MessageEvent) => {
       origin,
       known
     );
-    self.postMessage(result, {
-      transfer: result.lake
-        ? [result.lake.chunks.buffer, result.lake.coverage.buffer]
-        : [],
-    });
+    self.postMessage(result, { transfer: pourTransferables(result.lake) });
     return;
   }
   const {
@@ -38,13 +35,26 @@ self.onmessage = async (event: MessageEvent) => {
     heights,
     scatter,
     water,
+    stream,
     ring,
   } = buildChunkMesh(event.data);
 
-  // splat, water and ring are absent when the build skipped them. An absent
-  // field must stay absent rather than become null: a null water map means dry.
+  // splat, water, stream and ring are absent when the build skipped them. An
+  // absent field must stay absent rather than become null: a null water map
+  // means dry.
   self.postMessage(
-    { splat, vertices, uvs, normals, indices, heights, scatter, water, ring },
+    {
+      splat,
+      vertices,
+      uvs,
+      normals,
+      indices,
+      heights,
+      scatter,
+      water,
+      stream,
+      ring,
+    },
     {
       transfer: [
         ...(splat ? [splat.buffer] : []),
@@ -56,6 +66,7 @@ self.onmessage = async (event: MessageEvent) => {
         ...(ring ? [ring.buffer] : []),
         ...scatter.map((layer) => layer.data.buffer),
         ...waterMapTransferables(water ?? null),
+        ...streamMapTransferables(stream ?? null),
       ],
     }
   );

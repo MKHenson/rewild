@@ -1,16 +1,23 @@
 import {
   createWaterQuerySample,
+  STREAM_BODY,
   WaterQuerySample,
 } from 'rewild-renderer/lib/renderers/water/WaterQuery';
 import { findLapping, LapPoint, WaterSampler } from './lakeShore';
 
 const LAPPING = [0, 1];
 
-/** Water west of x = 0, of type weights `weights`, at level 5. */
-function westWater(weights: number[], loadedTo = Infinity): WaterSampler {
+/** Water west of x = 0, of type weights `weights`, at level 5, owned by
+ *  `bodyId`. */
+function westWater(
+  weights: number[],
+  loadedTo = Infinity,
+  bodyId = 1
+): WaterSampler {
   return (x, z, out) => {
     if (Math.abs(x) > loadedTo) return false;
     out.wet = x < 0;
+    out.bodyId = bodyId;
     out.level = out.wet ? 5 : -Infinity;
     out.typeWeights.fill(0);
     if (out.wet) weights.forEach((w, i) => (out.typeWeights[i] = w));
@@ -56,6 +63,19 @@ describe('findLapping', () => {
   it('laps a lagoon by its share of lake', () => {
     findLapping(westWater([0.6, 0.4]), 10, 0, LAPPING, scratch, out);
     expect(out.lapping).toBeCloseTo(0.4, 6);
+  });
+
+  it('takes no shoreline from a stream, though its water is lake water', () => {
+    expect(
+      findLapping(
+        westWater([0, 1], Infinity, STREAM_BODY),
+        10,
+        0,
+        LAPPING,
+        scratch,
+        out
+      )
+    ).toBe(false);
   });
 
   it('finds nothing out of reach', () => {
