@@ -2300,6 +2300,25 @@ mod pour {
     }
 
     #[test]
+    fn a_stream_on_a_slope_runs_near_its_fall_line() {
+        // A plane that falls 15° off the +i axis, with the sea below 0.
+        let fall = 15f32.to_radians();
+        let (ci, cj) = (fall.cos(), fall.sin());
+        let mut slope = Field(move |i: i32, j: i32| {
+            let h = 60.0 - 0.2 * (i as f32 * ci + j as f32 * cj);
+            if h < 0.0 { (-5.0, 0.0) } else { (h, f32::NAN) }
+        });
+        let (_, stream) = pour_running(&mut slope, &settings(POUR_CAP), &pin(0, 0, 1e9));
+        let stream = stream.expect("a stream");
+        let (first, last) = (stream.runs[0][0], *stream.runs.last().unwrap().last().unwrap());
+        let reach = (last.x - first.x).hypot(last.z - first.z) as f64;
+        assert!(reach >= 290.0 * METERS, "it runs down to the sea: {reach} m");
+        let heading = (first.z - last.z).atan2(last.x - first.x).to_degrees();
+        // Eight directions only, so the closest it can run is within 22.5°.
+        assert!((heading - 15.0).abs() < 22.5, "it runs at {heading}°, not near 15°");
+    }
+
+    #[test]
     fn a_stream_bends_on_gentle_ground_and_keeps_its_ends() {
         let plain = Field(|i: i32, j: i32| {
             if radius(i, j) <= 24.0 {

@@ -328,11 +328,16 @@ impl Way {
         loop {
             let &(i, j, _) = path.last().expect("a run has a head");
             let here = tiles.ground(i, j);
+            // Step to the neighbour down the steepest slope. Compare the drop
+            // per unit of distance: a diagonal neighbour is √2 away.
             let mut next = None;
             let mut low = here;
+            let mut steepest = 0.0f32;
             for (di, dj) in NEIGHBOURS {
                 let g = tiles.ground(i + di, j + dj);
-                if g < low {
+                let slope = if di != 0 && dj != 0 { (here - g) * std::f32::consts::FRAC_1_SQRT_2 } else { here - g };
+                if slope > steepest {
+                    steepest = slope;
                     low = g;
                     next = Some((i + di, j + dj));
                 }
