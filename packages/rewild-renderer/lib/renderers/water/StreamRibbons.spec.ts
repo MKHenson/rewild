@@ -32,9 +32,10 @@ describe('buildStreamRibbon', () => {
   const coarse = (s: PouredStream) => buildStreamRibbon(s, Infinity, Infinity);
 
   it('grids the ribbon into rows and columns', () => {
-    const ribbon = buildStreamRibbon(straight, 0.5, 0.4)!;
-    // 4 m across in 0.4 m columns; 20 m in 0.5 m rows.
-    const across = Math.ceil(4 / 0.4) + 1;
+    const ribbon = buildStreamRibbon(straight, 0.5, 0.5)!;
+    // 4 m across and 3.5 m drawn past each bank, in 0.5 m columns; 20 m in
+    // 0.5 m rows.
+    const across = Math.ceil((4 + 7) / 0.5) + 1;
     const rows = 20 / 0.5 + 1;
     expect(ribbon.vertices.length).toBe(rows * across * 3);
     expect(ribbon.indices.length).toBe((rows - 1) * (across - 1) * 6);
@@ -43,6 +44,29 @@ describe('buildStreamRibbon', () => {
     expect(ribbon.vertices[(rows - 1) * across * 3]).toBeCloseTo(20);
     expect(ribbon.vertices[(rows - 1) * across * 3 + 1]).toBeCloseTo(8);
     expect(ribbon.uvs[(rows - 1) * across * 2 + 1]).toBeCloseTo(20);
+  });
+
+  it('turns its rows gently through a sharp corner, so they do not cross', () => {
+    const points: number[] = [];
+    for (let i = 0; i <= 10; i++) points.push(i * 2, 0, 10);
+    for (let i = 1; i <= 10; i++) points.push(20, i * 2, 10);
+    const ribbon = coarse(stream(points, [0, points.length / 3]))!;
+    const rows = ribbon.normals.length / 6;
+    for (let r = 1; r < rows; r++) {
+      const a = Math.atan2(ribbon.normals[r * 6 + 2], ribbon.normals[r * 6]);
+      const b = Math.atan2(
+        ribbon.normals[(r - 1) * 6 + 2],
+        ribbon.normals[(r - 1) * 6]
+      );
+      expect(Math.abs(a - b)).toBeLessThan(Math.PI / 4);
+    }
+  });
+
+  it('draws no margin past its banks at the ends of a run', () => {
+    const ribbon = coarse(straight)!;
+    expect(ribbon.shares[1]).toBe(0);
+    expect(ribbon.shares[2 * 2 + 1]).toBe(1);
+    expect(ribbon.shares[4 * 2 + 1]).toBe(0);
   });
 
   it('lays two vertices across each point at its surface', () => {
@@ -66,7 +90,9 @@ describe('buildStreamRibbon', () => {
     const steep = [0, 0, 10, 10, 0, 9, 20, 0, 8];
     const full = coarse(stream(steep, [0, 3]))!;
     const ebbing = coarse(stream(steep, [0, 3], 0.5, [1, 0.5, 0]))!;
-    expect(Array.from(ebbing.shares)).toEqual([1, 0, 1, 0, 0.5, 0, 0.5, 0, 0, 0, 0, 0]);
+    expect(Array.from(ebbing.shares).filter((_, i) => i % 2 === 0)).toEqual([
+      1, 1, 0.5, 0.5, 0, 0,
+    ]);
     expect(ebbing.uvs[5]).toBeGreaterThan(full.uvs[5]);
     expect(ebbing.uvs[9] - ebbing.uvs[5]).toBeGreaterThan(ebbing.uvs[5]);
   });

@@ -30,11 +30,15 @@ const manifest = {
   })),
 };
 
-/** A curtain whose foot is at (x, 2, 0), falling `drop` metres. */
-function fall(x: number, drop: number, flow = 1): PouredFall {
+/** A curtain whose foot is at (x, 2, 0), falling `drop` metres from a lip
+ *  `run` metres back along x. */
+function fall(x: number, drop: number, flow = 1, run = 0): PouredFall {
   const source = {
     flow,
     drop,
+    x: x - run,
+    y: 2 + drop,
+    z: 0,
     footX: x,
     footY: 2,
     footZ: 0,
@@ -85,7 +89,7 @@ afterEach(() => {
 });
 
 describe('StreamFallSound', () => {
-  it('plays at the foot of the loudest waterfall', () => {
+  it('plays at the foot of the loudest waterfall below the listener', () => {
     stand(0);
     step(water(fall(80, 10), fall(20, 10)));
     expect(sources()).toHaveLength(1);
@@ -93,6 +97,15 @@ describe('StreamFallSound', () => {
       .outputs[0] as FakePannerNode;
     expect(panner.positionX.value).toBeCloseTo(20, 6);
     expect(panner.positionY.value).toBeCloseTo(3, 6);
+  });
+
+  it('plays from the point of the sheet nearest the listener', () => {
+    stand(-500);
+    step(water(fall(0, 10, 1, 500)));
+    expect(sources()).toHaveLength(1);
+    const panner = sources()[0].outputs[0].outputs[0]
+      .outputs[0] as FakePannerNode;
+    expect(panner.positionX.value).toBeLessThan(-400);
   });
 
   it('is silent for a short drop, out of reach, or with no water', () => {

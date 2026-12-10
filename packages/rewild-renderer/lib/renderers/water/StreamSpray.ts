@@ -25,6 +25,8 @@ const FLOW_FULL = 5;
 const DROP_LOW = 0.5;
 const DROP_HIGH = 8;
 const DROP_LEAST = 0.3;
+/** Least share of a curtain's spray, however little flows over it. */
+const FALL_FLOW_LEAST = 0.8;
 /** Drop per metre over which steep water throws from none to its most
  *  (WHITE_DROP_START and WHITE_DROP_FULL in stream.wgsl). */
 const RAPIDS_START = 0.08;
@@ -110,8 +112,8 @@ function emitter(
 }
 
 /**
- * The emitters of `streams`: across the lip and the foot of each fall, more
- * with more flow, a taller drop and a wider sheet, and along each run where its water is steep,
+ * The emitters of `streams`: across the lip and the foot of each fall, at
+ * any flow, more with more flow, a taller drop and a wider sheet, and along each run where its water is steep,
  * closer together and stronger with more flow. None lie under a fall.
  */
 export function streamEmitters(
@@ -135,10 +137,10 @@ export function streamEmitters(
       const runFalls = falls.filter((f) => f.start === start);
 
       for (const fall of runFalls) {
-        const flow = sprayFlowGain(fall.flow);
+        const flow =
+          FALL_FLOW_LEAST + (1 - FALL_FLOW_LEAST) * sprayFlowGain(fall.flow);
         const drop = smoothstep(fall.drop, DROP_LOW, DROP_HIGH);
         const strength = flow * (DROP_LEAST + (1 - DROP_LEAST) * drop);
-        if (strength < LEAST_STRENGTH) continue;
         const [lx, lz] = direction(nearest(points, start, end, fall.x, fall.z));
         const [fx, fz] = direction(
           nearest(points, start, end, fall.footX, fall.footZ)
