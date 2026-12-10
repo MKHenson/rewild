@@ -25,49 +25,18 @@ export const DEFAULT_CONTINENT: ContinentConfig = {
   coastalMoistureReach: 0.08,
 };
 
-// Small lakes on gentle ground, a couple of kilometres apart.
+// A pin about every couple of kilometres.
 export const DEFAULT_LAKES: LakeConfig = {
   cellSize: 1600 / TERRAIN_METERS_PER_SAMPLE,
   seedSalt: 70001,
   chance: 1.0,
-  radius: {
-    from: 50 / TERRAIN_METERS_PER_SAMPLE,
-    to: 130 / TERRAIN_METERS_PER_SAMPLE,
-  },
-  irregularity: 0.25,
-  bank: 1.8,
-  depth: { from: 3, to: 8 },
-  margin: 1,
-  maxRimSlope: 8,
-  moraine: 1,
-  maxLagoonSlope: 25,
-  lagoonChance: 0.8,
-  lagoonRadius: {
-    from: 120 / TERRAIN_METERS_PER_SAMPLE,
-    to: 220 / TERRAIN_METERS_PER_SAMPLE,
-  },
   spacing: 40 / TERRAIN_METERS_PER_SAMPLE,
-  tarns: {
-    radius: {
-      from: 25 / TERRAIN_METERS_PER_SAMPLE,
-      to: 50 / TERRAIN_METERS_PER_SAMPLE,
-    },
-    maxRimSlope: 50,
-    lipShare: 0.2,
-  },
 };
 
-// Small oases, mostly ponds among the dunes, whose ground is rarely gentle
-// enough for a lake.
+// Fewer pins in a dry land.
 export const ARID_LAKES: LakeConfig = {
   ...DEFAULT_LAKES,
   chance: 0.3,
-  maxRimSlope: 12,
-  radius: {
-    from: 30 / TERRAIN_METERS_PER_SAMPLE,
-    to: 70 / TERRAIN_METERS_PER_SAMPLE,
-  },
-  depth: { from: 2, to: 4 },
 };
 
 // One sand for the beach and the sea bed; the waterline's wet look comes from

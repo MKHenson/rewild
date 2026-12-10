@@ -1,7 +1,7 @@
 import { OrbitController, Renderer, resolveClimatePreset } from 'rewild-renderer';
 import {
-  Lake,
   LakeCellReport,
+  SeededPin,
   inspectLakeCells,
   lakeSpaceToWorld,
   worldToLakeSpace,
@@ -16,12 +16,11 @@ function pourSource(lake: PouredLake): string {
   return `sea ${origin.cx},${origin.cy}`;
 }
 
-// Lake inspection. A lake cell can roll nothing, lose to a neighbour, sit in
-// the ocean's reach or fail its slope test, and all of those look the same from
-// the camera: no water. These print which one it was, and fly to the lakes that
-// did settle. A settled lake is a pin; the pour decides where its water stands,
-// and showPours prints what each pour found: generated lakes, placed pins and
-// the sea's pours into sculpted chunks.
+// Seeded pin inspection. A pin cell can roll nothing, lose to a neighbour or
+// fall in the sea, and all of those look the same from the camera: no water.
+// These print which one it was, with each pin's flow, and fly to the pins. The
+// pour decides what a pin becomes, and showPours prints what each pour found:
+// seeded pins, placed pins and the sea's pours into sculpted chunks.
 
 function activeOrbitController(): OrbitController | null {
   const detail: { renderer: Renderer | null; orbitController: OrbitController | null } = {
@@ -50,16 +49,16 @@ function reportsAround(renderer: Renderer, radiusMetres: number): LakeCellReport
   );
 }
 
-function settledNearest(renderer: Renderer, radiusMetres: number): Lake[] {
+function pinsNearest(renderer: Renderer, radiusMetres: number): SeededPin[] {
   const camera = renderer.camera.camera.transform.position;
   const world = new Float64Array(2);
-  const distance = (lake: Lake) => {
-    lakeSpaceToWorld(lake.u, lake.v, world);
+  const distance = (pin: SeededPin) => {
+    lakeSpaceToWorld(pin.u, pin.v, world);
     return Math.hypot(world[0] - camera.x, world[1] - camera.z);
   };
   return reportsAround(renderer, radiusMetres)
-    .map((report) => report.lake)
-    .filter((lake): lake is Lake => lake !== null)
+    .map((report) => report.pin)
+    .filter((pin): pin is SeededPin => pin !== null)
     .sort((a, b) => distance(a) - distance(b));
 }
 
@@ -115,6 +114,10 @@ function streamSummary(lake: PouredLake): string {
   return `${stream.width.toFixed(1)} m wide, ${Math.round(length)} m, ${lake.ponds.length} ponds, ${end}`;
 }
 
+// Metres up and back from a pin goToLake puts the camera.
+const GO_TO_HEIGHT = 120;
+const GO_TO_BACK = 160;
+
 let texelView: WaterTexelView | null = null;
 
 export function registerLakeDebugCommands(renderer: Renderer) {
@@ -168,7 +171,7 @@ export function registerLakeDebugCommands(renderer: Renderer) {
     const terrain = renderer.terrainRenderer;
     const climate = resolveClimatePreset(terrain.climatePreset);
     if (!climate.lakes) {
-      console.log(`showLakes() — climate '${terrain.climatePreset}' has no lakes.`);
+      console.log(`showLakes() — climate '${terrain.climatePreset}' has no seeded pins.`);
       return;
     }
 
@@ -181,41 +184,34 @@ export function registerLakeDebugCommands(renderer: Renderer) {
       counts.set(report.outcome, (counts.get(report.outcome) ?? 0) + 1);
       if (report.outcome === 'no roll') continue;
       lakeSpaceToWorld(report.u, report.v, world);
-      const lake = report.lake;
+      const pin = report.pin;
       rows.push({
         cell: `${report.cellX},${report.cellY}`,
         outcome: report.outcome,
         x: Math.round(world[0]),
         z: Math.round(world[1]),
         distance: Math.round(Math.hypot(world[0] - camera.x, world[1] - camera.z)),
-        rimSlope: Number.isNaN(report.rimSlope) ? '' : report.rimSlope.toFixed(1),
-        tarnSlope: Number.isNaN(report.tarnSlope) ? '' : report.tarnSlope.toFixed(1),
-        level: lake ? lake.level.toFixed(1) : '',
-        radius: lake ? Math.round(lake.radius * terrain.metersPerSample) : '',
+        flow: pin ? pin.flow.toPrecision(2) : '',
       });
     }
 
     const lakes = climate.lakes;
     console.log(
-      `showLakes(${radiusKm}) — ${reports.length} lake cells within ${radiusKm} km ` +
+      `showLakes(${radiusKm}) — ${reports.length} pin cells within ${radiusKm} km ` +
         `of (${Math.round(camera.x)}, ${Math.round(camera.z)}), ` +
         `${lakes.cellSize * terrain.metersPerSample} m each. ` +
         Array.from(counts, ([outcome, n]) => `${outcome}: ${n}`).join(', ') +
-        `.\nA lake needs a rim slope under ${lakes.maxRimSlope}°` +
-        (lakes.tarns
-          ? `; failing that, a tarn needs one under ${lakes.tarns.maxRimSlope}°.`
-          : '; this climate has no tarns.') +
-        ` 'crowded' lost to a neighbour's roll; 'ocean' is out at sea, or a tarn ` +
-        `with its rim in the sea's reach. goToLake(i) flies to the i-th nearest settled lake.`
+        `.\n'crowded' lost to a neighbour's roll; 'ocean' fell in the sea. 'flow' is in ` +
+        `cubic metres a second. goToLake(i) flies to the i-th nearest pin.`
     );
     console.table(rows.sort((a, b) => (a.distance as number) - (b.distance as number)));
   };
 
   (window as any).goToLake = (index = 0, radiusKm = 10) => {
-    const lakes = settledNearest(renderer, radiusKm * 1000);
-    const lake = lakes[index];
-    if (!lake) {
-      console.warn(`goToLake(${index}) — only ${lakes.length} lakes within ${radiusKm} km.`);
+    const pins = pinsNearest(renderer, radiusKm * 1000);
+    const pin = pins[index];
+    if (!pin) {
+      console.warn(`goToLake(${index}) — only ${pins.length} pins within ${radiusKm} km.`);
       return;
     }
     const orbit = activeOrbitController();
@@ -225,18 +221,18 @@ export function registerLakeDebugCommands(renderer: Renderer) {
     }
 
     const world = new Float64Array(2);
-    lakeSpaceToWorld(lake.u, lake.v, world);
-    const span = lake.reach * renderer.terrainRenderer.metersPerSample;
-    orbit.target.set(world[0], lake.level, world[1]);
+    lakeSpaceToWorld(pin.u, pin.v, world);
+    const ground = renderer.terrainRenderer.sampleHeight(world[0], world[1]) ?? 0;
+    orbit.target.set(world[0], ground, world[1]);
     renderer.camera.camera.transform.position.set(
       world[0],
-      lake.level + span * 1.5,
-      world[1] + span * 2
+      ground + GO_TO_HEIGHT,
+      world[1] + GO_TO_BACK
     );
     orbit.update();
     console.log(
-      `goToLake(${index}) — ${lake.lagoon ? 'lagoon' : lake.tarn ? 'tarn' : 'lake'} ` +
-        `at (${Math.round(world[0])}, ${Math.round(world[1])}), level ${lake.level.toFixed(1)} m.`
+      `goToLake(${index}) — seeded pin at (${Math.round(world[0])}, ${Math.round(world[1])}), ` +
+        `${pin.flow.toPrecision(2)} m³/s.`
     );
   };
 }

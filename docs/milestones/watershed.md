@@ -41,9 +41,10 @@ What stays: the water map and everything that reads it (shading, waves, shore di
 | Level           | Never set by hand. The outlet's height, or lower where the lake runs short of water. Lower the rim to lower a lake             |
 | Lake size       | A lake grows no larger than its flow divided by the climate's evaporation. See Lake size                                       |
 | Overflow        | Water that runs out of a lake becomes a stream down the slope. Lakes never drain away. See Streams                             |
-| Waterfalls      | A stream segment steeper than a set slope is drawn as a waterfall. See Waterfalls                                              |
+| Falls           | Water that leaves the ground or runs down steep ground is drawn as a curtain, from lip to foot. See Falls                      |
+| White water     | Splash and mist at each curtain and along steep water. Flow sets how much. See Falls                                           |
 | Rivers          | A river is a stream. The player cuts its course with the terrain tools; the stream follows the lowest ground                   |
-| Generated lakes | Seeded pins. The height generator still carves their bowl; the pour decides the water                                          |
+| Generated lakes | Seeded pins, one per cell, anywhere but the sea, with a random flow. The ground is not shaped for them. See Generated lakes    |
 | Ocean           | Sea level over the continent's ocean, as now. The sea pours into ground sculpted below sea level. See The ocean                |
 | Lagoons         | A lake that meets the sea joins it. Its water type blends from lake water at the pin to ocean water at the sea                 |
 | Finding streams | A stream map per chunk at LOD-0 samples, beside the water map. See Finding streams                                             |
@@ -153,7 +154,7 @@ Water that leaves through an outlet runs downhill as a stream.
 
 **Dips.** A dip becomes a pond: a pin with the stream's flow, which fills to its own outlet. The stream carries on from there. A chain of ponds has a length limit.
 
-**Mesh.** A stream is a ribbon mesh along its path, as wide as its flow gives, and drawn at least 2 m wide. On gentle ground its path swings in bends about twelve widths long, or shorter on a short run. They swing about a third as far on steep ground, and are pulled back wherever the ground beside the path rises more than 0.3 m above it, which would bury the water, or falls more than 0.15 m below it, which would strand it. Its drawn width swells and pinches along it, and its banks fray. The ground under and beside it is wet to twice the width drawn. The displaced terrain patch around the camera keeps no texture relief under it, and the terrain mesh sinks up to 0.4 m under it in a channel, deepest in the middle and rounding into the banks, and its surface is drawn 0.15 m below the ground along its path, whatever the stream's depth; the ground heights a chunk keeps and saves are left uncarved, and its height lookups sink by the same channel. A stream cut short by a limit narrows, shallows and slows toward its end as its share of the flow falls to none. Its surface slopes with the ground along its path. It shows the ground through it from the refraction capture, bent by its ripples but untinted, and mirrors the scene on screen as lakes do, the sky where that misses. Its surface rises and falls up to 0.15 m over bumps from the water normal map's height, more on steep water, on a mesh with vertices every 0.5 m, so where the water is shallow the bed shows through the troughs. Its bumps and ripples move downstream. The ripples' height moves the waterline by a few centimetres more, so where the bed comes near the surface it breaks up and the ground shows through. Foam lies in thin streaks drawn out along the flow, with the water's foam texture as bubbles in them, shaded and partly see-through. The streaks hold still while clumps of foam run along them with the water. Ground that stands near or out of the water trails a wake of thin foam lines a few metres downstream, fainter on slow water. On fast water, more streaks show on bump crests. Steep water shows them at any speed. A gentle stream stays clear but for its wakes. Foam parts where the bed comes within a few centimetres of the surface.
+**Mesh.** A stream is a ribbon mesh along its path, as wide as its flow gives, and drawn at least 2 m wide. On gentle ground its path swings in bends about twelve widths long, or shorter on a short run. They swing about a third as far on steep ground, and are pulled back wherever the ground beside the path rises more than 0.3 m above it, which would bury the water, or falls more than 0.15 m below it, which would strand it. Its drawn width pinches along it, never wider than the flow gives, and its banks fray. The ground under and beside it is wet to twice the width drawn. The displaced terrain patch around the camera keeps no texture relief under it, and the terrain mesh sinks up to 0.4 m under it in a channel, deepest in the middle and rounding into the banks. Across its whole width the mesh is also cut to 0.1 m below the water, and the samples beside that cut come down to the water, by at most 1 m, so a bank on a slope does not stand through it; a higher bank meets the water as a shore; and its surface is drawn 0.05 m below the ground along its path, whatever the stream's depth; the ground heights a chunk keeps and saves are left uncarved, and its height lookups sink by the same channel. A stream cut short by a limit narrows, shallows and slows toward its end as its share of the flow falls to none. Its surface slopes with the ground along its path. It shows the ground through it from the refraction capture, bent by its ripples and tinted by the climate's lake water over the depth it looks through, and mirrors the scene on screen as lakes do, the sky where that misses. Its surface rises and falls up to 0.15 m over bumps from the water normal map's height, more on steep water, on a mesh with vertices every 0.5 m, so where the water is shallow the bed shows through the troughs. Its bumps and ripples move downstream. The ripples' height moves the waterline by a few centimetres more, so where the bed comes near the surface it breaks up and the ground shows through. Foam lies in thin streaks drawn out along the flow, with the water's foam texture as bubbles in them, shaded and partly see-through. The streaks hold still while clumps of foam run along them with the water. Ground that stands near or out of the water trails a wake of thin foam lines a few metres downstream, fainter on slow water. On fast water, more streaks show on bump crests. Steep water shows them at any speed. A gentle stream stays clear but for its wakes. Foam parts where the bed comes within a few centimetres of the surface.
 
 **Cutting a river.** The stream follows the lowest ground, so a channel cut with the terrain tools is where the river goes. The stream does not carve.
 
@@ -177,21 +178,41 @@ The ribbon mesh draws the stream. The stream map is how everything else finds it
 
 ---
 
-## Waterfalls
+## Falls
 
-A stream step that drops more than a set height over a short run is a waterfall.
+There is no separate waterfall. Wherever a stream's water leaves the ground or runs down steep ground, a curtain draws it. The flow and the ground decide what it looks like.
 
-- **Mesh.** A sheet hanging from the lip to the pool below, scrolling down.
-- **Base.** Mist and splash from the particle system, and foam on the water below.
-- **Sound.** A loop at the base, louder with flow.
+**Curtain.** A sheet of water from a lip to a foot. A run can have any number of them.
+
+- A lip is any place where the ground ahead falls 0.85 m or more per metre (about 40°), and the water falls 0.5 m or more before it settles.
+- The water leaves the lip at the speed its depth gives, √(g × depth), or the stream's speed if that is faster.
+- Where the ground falls away faster than the water falls, it flies under gravity.
+- Where it lands on ground steeper than 0.6 m per metre, it slides down the ground and speeds up. Drag stops it at a few tens of metres a second.
+- The foot is the start of 1.5 m of gentler ground. The water crosses a shorter ledge and keeps falling. Past the run's end, it falls straight down.
+- Between the lip and the foot, the ribbon does not draw. The ribbon runs 0.5 m under each end of the sheet.
+- The sheet is as wide as the stream drawn, and widens a quarter toward its foot. Its streaks move down at the speed of the water. Its top edge and its sides fray. It turns white as it falls, and fades into the splash over its last 2.5 m.
+
+**White water.** Particles show where the water is rough.
+
+- At the lip and the foot of each curtain: drops at the lip, and splash, froth and mist at the foot. Each is spread across the sheet's width. More flow, a taller drop and a wider sheet throw more.
+- Along the stream: small splash emitters where the water is steep but not steep enough for a curtain. With more flow, the emitters are closer together and each throws more.
+- Only emitters near the camera throw particles. A cap per frame keeps the shared particle pool from running out.
+
+**Sound.** A loop plays at the foot of a curtain whose drop is 3 m or more. It is louder with more flow and a taller drop. It can be heard much further away than a stream.
 
 ---
 
 ## Generated lakes
 
-The seeded lake roll in `lakes.rs` stays: the cell grid, spacing, tarns and lagoons, and the bowl carved into the heights. Its output changes from a coverage shape to a pin at the lake's centre, with a flow from the seed. The pour then decides where the water stands. If the terrain in its reach has been sculpted, the pour reads the sculpted heights.
+Generated water comes from seeded pins, made in `lakes.rs`. They are not lakes until the pour makes them so.
 
-**Lagoons.** A lagoon's pour meets the sea, so it joins the ocean body. Its water type blends from lake water near the pin to ocean water where it meets the sea.
+- **Place.** At most one pin per cell of a coarse grid (1.6 km by default), at a place picked from the seed. A cell rolls a pin by the climate's chance (30% in arid climates). Of two pins closer than the spacing, one is dropped.
+- **Where.** Anywhere but the sea. No basin, rim or slope test decides it. The pour decides what a pin becomes: a lake in a hollow, a spring and a stream on a slope, a lagoon where its water reaches the sea.
+- **Pour.** A seeded pin pours as a placed pin does: its water runs down from the pin as a stream, fills the first hollow it settles in, and rises into the dips past its outlet.
+- **Flow.** Each pin picks a flow from the seed, evenly on a log scale over the whole pin range, 0.0005 to 5 m³/s. So springs, brooks and rivers are equally common.
+- **Ground.** The height generator does not shape the ground for a pin. Unsculpted terrain is the noise alone.
+
+**Lagoons.** A pour that meets the sea joins the ocean body. Its water type blends from lake water near the pin to ocean water where it meets the sea. Without carved bowls, lagoons come only from real hollows beside the sea, so they are rare.
 
 ---
 
@@ -256,9 +277,11 @@ Its outputs do not change: level, ground height, coverage, water type, body, flo
 - **Huge basins.** A lake grows no larger than its flow over the climate's evaporation. A sample cap bounds the cost.
 - **Finding streams.** A stream map per chunk at 2 m, read by everything that reads the water map.
 - **Lagoons.** They join the ocean and blend from lake to ocean water.
+- **Generated lakes.** Seeded pins anywhere but the sea, with a random flow over the whole pin range. No carved bowls.
 - **Sea channels.** The sea pours into sculpted chunks on its own.
 - **When pins are poured.** Placed pins on level load. Generated pins as they come in range. Nothing saved.
 - **Where pours run.** Rust in the terrain worker. Measure, then pour coarser if needed.
+- **Waterfalls.** Not a separate feature. Every steep stretch of a stream is a curtain, which flies and slides as the ground lets it.
 
 ---
 
@@ -286,7 +309,7 @@ Each TODO is one GitHub ticket in the Shoal milestone. The order follows the dep
   - Scope: the stream path from an outlet, ponds in dips, the ribbon mesh with flow. The stream map, read by water queries, habitats, scatter, spawning and the wet band.
   - Expect: cut a channel from a lake to the sea and a stream runs down it. A dip on the way becomes a pond. The player wades in the stream and hears it, and its banks are wet.
 
-- [ ] **5. Waterfalls**
+- [ ] **5. Falls**
 
-  - Scope: steep stream steps as waterfall sheets, mist and splash at the base, the waterfall sound.
-  - Expect: a stream off a cliff falls as a sheet into a misty pool, and can be heard from a distance.
+  - Scope: a curtain over every steep stretch of a stream, flying and sliding as the ground lets it. Splash and mist at each curtain's foot and along steep water, scaled by flow. A sound at the foot of a tall curtain. The stream takes the colour of the climate's lake water. Wider ripples on the stream.
+  - Expect: a pin on a cliff pours out as a sheet into a misty splash, and can be heard from a distance. A stream that leaves a lake over a steep edge falls from the lake as a sheet. Water down a steep face slides to its foot as a sheet. A flat outlet shows no sheet and no spray. Steep water throws small splashes, more with more flow.

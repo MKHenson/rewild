@@ -18,6 +18,7 @@ import { OpenSeaSound, SeaWater } from './OpenSeaSound';
 import { RainSound } from './RainSound';
 import { Soundscape, SoundscapeWeather, landShare } from './Soundscape';
 import { createWaterQuerySample } from 'rewild-renderer/lib/renderers/water/WaterQuery';
+import { StreamFallSound } from './StreamFallSound';
 import { StreamSound } from './StreamSound';
 import { SurfSound, SurfWater } from './SurfSound';
 import { ThunderSound } from './ThunderSound';
@@ -73,6 +74,7 @@ export class WorldSound {
   private readonly _surf: SurfSound;
   private readonly _openSea: OpenSeaSound;
   private readonly _stream: StreamSound;
+  private readonly _fall: StreamFallSound;
   private readonly _aloft: AloftSound;
   private readonly _water = new TerrainWater();
   private readonly _biomes = new BiomeProbe();
@@ -109,6 +111,7 @@ export class WorldSound {
     this._surf = new SurfSound(engine, scope);
     this._openSea = new OpenSeaSound(engine, scope);
     this._stream = new StreamSound(engine, scope);
+    this._fall = new StreamFallSound(engine, scope);
     this._aloft = new AloftSound(engine, scope);
   }
 
@@ -144,6 +147,7 @@ export class WorldSound {
       this._surf.update(this._water, sky.wind.vec[2], seconds);
       this._openSea.update(this._water, sky.wind.vec[2], seconds);
       this._stream.update(renderer.terrainRenderer, seconds);
+      this._fall.update(renderer.terrainRenderer, seconds);
       this._biomeWait -= seconds;
       if (this._biomeWait <= 0) {
         this._biomeWait = BIOME_PROBE_SECONDS;

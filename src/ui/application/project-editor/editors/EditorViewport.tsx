@@ -19,7 +19,10 @@ import {
   loadActivity,
 } from 'rewild-renderer';
 import { TerrainEvent } from 'rewild-renderer/lib/renderers/terrain/TerrainRenderer';
-import { splashSeaImpact } from '../../../../core/effects/ParticleEffects';
+import {
+  STREAM_EFFECTS,
+  splashSeaImpact,
+} from '../../../../core/effects/ParticleEffects';
 import { OrbitController } from 'rewild-renderer/lib/input/OrbitController';
 import { InteractionLayer } from 'src/core/InteractionLayer';
 import { Gizmo } from 'rewild-renderer/lib/helpers/Gizmo';
@@ -242,6 +245,7 @@ export class EditorViewport extends Component<Props> {
     };
 
     this.on(this.renderer.terrainRenderer.dispatcher, onTerrainEvent);
+    this.renderer.terrainRenderer.streamSpray.effects = STREAM_EFFECTS;
 
     // Sculpt mode toggling (ribbon button / Esc). Turning it off mid-stroke
     // ends the stroke cleanly (saving touched chunks) and restores the orbit

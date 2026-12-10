@@ -1243,7 +1243,10 @@ export class Renderer {
     this.delta = deltaTime;
     this.totalDeltaTime += deltaTime;
     this.lastTime = currentTime;
-    this.particles.update(deltaTime / 1000);
+    this.particles.update(
+      deltaTime / 1000,
+      this.camera.camera.transform.position
+    );
 
     const metrics = this.metrics;
     metrics.beginFrame();

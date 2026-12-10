@@ -1,6 +1,6 @@
 import { Vector2 } from 'rewild-common';
 import { ClimateConfig } from './Biomes';
-import { Lake, OCEAN_BODY_ID, WaterBody, oceanBody, pouredBody } from './Lakes';
+import { OCEAN_BODY_ID, WaterBody, oceanBody, pouredBody } from './Lakes';
 import { BIOME_MASK_STEP, paintMaskSize } from './PaintMask';
 import { terrainGenerator } from './TerrainGenerator';
 import { PouredLake, chunkWaterData, pouredWaters } from './WaterPours';
@@ -81,8 +81,6 @@ export interface ResolvedWater {
   /** RGBA8 palette weights, written where coverage > 0. */
   typeWeights: Uint8Array;
   bodyIds: Uint32Array;
-  /** The generated lakes that shape the chunk's ground. */
-  lakes: Lake[];
   covered: boolean;
 }
 
@@ -114,7 +112,6 @@ export function resolveWater(
     levels: built.takeLevels(),
     typeWeights: built.takeTypeWeights(),
     bodyIds: built.takeBodyIds(),
-    lakes: built.lakes(),
     covered: built.covered,
   };
   built.free();

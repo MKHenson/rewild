@@ -3,12 +3,16 @@ import { ClimateConfig, DEFAULT_CLIMATE, DEFAULT_CONTINENT } from './Biomes';
 import { TERRAIN_METERS_PER_SAMPLE } from './MeshGenerator';
 import { generateBiomeBlendedHeightMap } from './Noise';
 import {
+  STREAM_BANK_CLEAR,
   STREAM_CARVE,
+  STREAM_CUT_MOST,
+  STREAM_SURFACE_SINK,
   StreamMap,
   StreamSample,
   buildStreamMap,
   carveStreams,
   sampleStreamMap,
+  streamCarve,
   streamCarveAt,
 } from './StreamMap';
 import { WATER_MAP_STEP } from './WaterMap';
@@ -69,7 +73,14 @@ describe('streams', () => {
     const cx = Math.round(x / SPAN);
     const cy = Math.round(z / SPAN);
     const offset = new Vector2(cx * (SIZE - 1), cy * (SIZE - 1));
-    const heights = generateBiomeBlendedHeightMap(SIZE, SIZE, SEED, offset, INLAND, 0);
+    const heights = generateBiomeBlendedHeightMap(
+      SIZE,
+      SIZE,
+      SEED,
+      offset,
+      INLAND,
+      0
+    );
     const map = buildStreamMap(SIZE, SEED, offset, INLAND, 0, heights, [lake]);
     expect(map).not.toBeNull();
 
@@ -79,7 +90,9 @@ describe('streams', () => {
     let best = 0;
     for (let dy = -1; dy <= 1; dy++)
       for (let dx = -1; dx <= 1; dx++) {
-        if (!sampleStreamMap(map!, Math.round(fx) + dx, Math.round(fy) + dy, out))
+        if (
+          !sampleStreamMap(map!, Math.round(fx) + dx, Math.round(fy) + dy, out)
+        )
           continue;
         if (out.coverage <= best) continue;
         best = out.coverage;
@@ -91,34 +104,77 @@ describe('streams', () => {
 
   it('leave chunks they do not reach without a stream map', () => {
     const far = new Vector2(1000 * (SIZE - 1), 0);
-    const heights = generateBiomeBlendedHeightMap(SIZE, SIZE, SEED, far, INLAND, 0);
-    expect(buildStreamMap(SIZE, SEED, far, INLAND, 0, heights, [lake])).toBeNull();
+    const heights = generateBiomeBlendedHeightMap(
+      SIZE,
+      SIZE,
+      SEED,
+      far,
+      INLAND,
+      0
+    );
+    expect(
+      buildStreamMap(SIZE, SEED, far, INLAND, 0, heights, [lake])
+    ).toBeNull();
   });
 });
 
 describe('the stream channel', () => {
-  // A 3² chunk with a stream down its middle column.
+  // A 3² chunk with a stream down its middle column, its water above the
+  // ground at 10, so only the channel sinks it.
   const coverage = new Uint8Array([0, 255, 0, 0, 255, 0, 0, 255, 0]);
+  const surface = new Float32Array(9).fill(10.5);
   const map: StreamMap = {
     size: 3,
     coverage,
-    surface: new Float32Array(9),
+    surface,
     flow: new Int8Array(18),
     wet: new Uint8Array(9),
   };
+  const level = new Float32Array(9).fill(10);
 
   it('sinks a copy of the mesh heights under the stream, inside the apron', () => {
     const heights = new Float32Array(25).fill(10);
-    const carved = carveStreams(heights, 5, 1, 3, coverage);
+    const carved = carveStreams(heights, 5, 1, 3, coverage, surface);
     expect(carved[2 + 1 * 5]).toBeCloseTo(10 - STREAM_CARVE);
     expect(carved[1 + 1 * 5]).toBe(10);
     expect(carved[2 + 0 * 5]).toBe(10);
     expect(heights.every((h) => h === 10)).toBe(true);
   });
 
+  it('cuts a bank standing above the water below it, out to past the edge', () => {
+    const below = 10 - STREAM_SURFACE_SINK - STREAM_BANK_CLEAR;
+    // Coverage 0.5 is the drawn edge; 0.35 lies a little past it.
+    for (const c of [128, 90])
+      expect(10.6 - streamCarve(c, 10.6, 10)).toBeCloseTo(below, 5);
+    expect(streamCarve(4, 10.6, 10)).toBeLessThan(0.001);
+    expect(streamCarve(0, 10.6, 10)).toBe(0);
+    // Ground already below the water sinks by the channel alone.
+    expect(streamCarve(128, 9, 10)).toBeCloseTo(STREAM_CARVE / 2);
+  });
+
+  it('cuts a high bank by no more than its most, leaving a shore', () => {
+    expect(streamCarve(255, 15, 10)).toBeCloseTo(STREAM_CUT_MOST);
+    const heights = new Float32Array(25).fill(15);
+    const water = new Float32Array(9).fill(10);
+    const carved = carveStreams(heights, 5, 1, 3, coverage, water);
+    expect(carved[2 + 1 * 5]).toBeCloseTo(15 - STREAM_CUT_MOST);
+    expect(carved[1 + 1 * 5]).toBeCloseTo(15 - STREAM_CUT_MOST);
+  });
+
+  it('brings a bank beside the cut down to the water', () => {
+    const heights = new Float32Array(25).fill(10.6);
+    const water = new Float32Array(9).fill(10);
+    const carved = carveStreams(heights, 5, 1, 3, coverage, water);
+    expect(carved[2 + 1 * 5]).toBeCloseTo(
+      10 - STREAM_SURFACE_SINK - STREAM_BANK_CLEAR
+    );
+    expect(carved[1 + 1 * 5]).toBeCloseTo(10 - STREAM_SURFACE_SINK);
+    expect(carved[0 + 0 * 5]).toBeCloseTo(10.6);
+  });
+
   it('sinks the ground between samples as the mesh lies', () => {
-    expect(streamCarveAt(map, 1, 1)).toBeCloseTo(STREAM_CARVE);
-    expect(streamCarveAt(map, 0.5, 1)).toBeCloseTo(STREAM_CARVE / 2);
-    expect(streamCarveAt(map, 0, 2)).toBe(0);
+    expect(streamCarveAt(map, level, 1, 1)).toBeCloseTo(STREAM_CARVE);
+    expect(streamCarveAt(map, level, 0.5, 1)).toBeCloseTo(STREAM_CARVE / 2);
+    expect(streamCarveAt(map, level, 0, 2)).toBe(0);
   });
 });
