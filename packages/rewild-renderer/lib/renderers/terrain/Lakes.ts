@@ -9,8 +9,10 @@ import {
 } from './Water';
 import type { PouredLake } from './WaterPours';
 
-// Seeded lakes, generated in Rust (crates/terrain/src/lakes.rs): at most one
-// per cell of a coarse grid, rebuilt by any chunk they reach from the seed.
+// Seeded pins, generated in Rust (crates/terrain/src/lakes.rs): at most one
+// per cell of a coarse grid, each with a flow, found by any chunk from the
+// seed. The pour decides what each becomes; the ground is never shaped for
+// one.
 //
 // Positions are in lake space: the world's sample coordinates as the height
 // noise reads them. A field of width W and height H at chunk offset o puts its
@@ -18,37 +20,16 @@ import type { PouredLake } from './WaterPours';
 
 export const OCEAN_BODY_ID = 0;
 
-export interface Lake {
+export interface SeededPin {
   cellX: number;
   cellY: number;
-  /** Has the top bit set, so it is never the ocean's or a pin's. */
+  /** Has the top bit set, so it is never the ocean's or a placed pin's. */
   bodyId: number;
-  /** Centre, in lake space. */
+  /** Lake space. */
   u: number;
   v: number;
-  /** A small lake settled in a cirque, where a lake was too steep. */
-  tarn: boolean;
-  /** A lake open to the sea: at sea level, with no lip on its seaward side. */
-  lagoon: boolean;
-  /** Bearing of a lagoon's mouth in lake space, in radians; NaN for a lake. */
-  mouth: number;
-  /** Mean shore radius, in samples. */
-  radius: number;
-  /** Bank reach as a multiple of the shore radius. */
-  bank: number;
-  /** Where the lip eases back to the ground, as a multiple of the shore radius. */
-  outer: number;
-  /** Furthest the lake shapes the ground from its centre, in samples. */
-  reach: number;
-  /** Metres from the level to the bed at the centre. */
-  depth: number;
-  /** World height of the surface. */
-  level: number;
-  /** The least height the bank's top is raised to, so the water stays in. */
-  lip: number;
-  /** The lowest point of the rim: the highest the level can rise. */
-  spillHeight: number;
-  irregularity: number;
+  /** Cubic metres a second. */
+  flow: number;
 }
 
 /** One body of water a chunk's water map holds. */
@@ -93,10 +74,8 @@ export function pouredBody(lake: PouredLake, climate: ClimateConfig): WaterBody 
   };
 }
 
-/**
- * Every lake whose bank reaches the lake-space box [u0, u1] × [v0, v1].
- */
-export function findLakes(
+/** Every seeded pin in the lake-space box [u0, u1] × [v0, v1]. */
+export function findSeededPins(
   seed: number,
   climate: ClimateConfig,
   seaLevel: number,
@@ -104,38 +83,25 @@ export function findLakes(
   v0: number,
   u1: number,
   v1: number
-): Lake[] {
+): SeededPin[] {
   if (!climate.lakes) return [];
-  return terrainGenerator(seed, climate, seaLevel).lakes(u0, v0, u1, v1);
+  return terrainGenerator(seed, climate, seaLevel).seededPins(u0, v0, u1, v1);
 }
 
-/** What became of one lake cell's roll, for debugging. */
+/** What became of one pin cell's roll, for debugging. */
 export interface LakeCellReport {
   cellX: number;
   cellY: number;
-  outcome:
-    | 'no roll'
-    | 'crowded'
-    | 'ocean'
-    | 'too steep'
-    | 'too steep for a tarn'
-    | 'too steep for a lagoon'
-    | 'missed the sea'
-    | 'lake'
-    | 'tarn'
-    | 'lagoon';
-  /** The candidate's centre in lake space; NaN with no roll. */
+  outcome: 'no roll' | 'crowded' | 'ocean' | 'pin';
+  /** The candidate's place in lake space; NaN with no roll. */
   u: number;
   v: number;
-  /** Degrees, at lake and then tarn size; NaN where not sampled. */
-  rimSlope: number;
-  tarnSlope: number;
-  lake: Lake | null;
+  pin: SeededPin | null;
 }
 
 /**
- * What every lake cell overlapping the lake-space box did: rolled nothing,
- * lost to a neighbour, or settled or failed and why. Slow; for debugging.
+ * What every pin cell overlapping the lake-space box did: rolled nothing,
+ * lost to a neighbour, fell in the sea, or holds a pin. For debugging.
  */
 export function inspectLakeCells(
   seed: number,

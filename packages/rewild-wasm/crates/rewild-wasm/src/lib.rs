@@ -677,11 +677,6 @@ impl ResolvedWaterBuild {
     pub fn take_body_ids(&mut self) -> Vec<u32> {
         std::mem::take(&mut self.0.body_ids)
     }
-
-    /// The generated lakes that shape the chunk, as `Lake` records.
-    pub fn lakes(&self) -> Result<JsValue, JsError> {
-        to_js(&self.0.lakes)
-    }
 }
 
 /// A chunk's water map. Take each array once, then call `free()`.
@@ -755,11 +750,6 @@ impl WaterMapBuild {
     pub fn body_levels(&self) -> Vec<f64> {
         self.0.body_texels.iter().map(|&t| self.0.water.levels[t as usize]).collect()
     }
-
-    /// The generated lakes that shape the chunk, as `Lake` records.
-    pub fn lakes(&self) -> Result<JsValue, JsError> {
-        to_js(&self.0.water.lakes)
-    }
 }
 
 #[wasm_bindgen]
@@ -789,17 +779,12 @@ impl TerrainGenerator {
     }
 
     /// A `width` × `height` height field at chunk offset (`offsetX`,
-    /// `offsetY`), with lakes carved. See `terrain::HeightGenerator`.
+    /// `offsetY`). See `terrain::HeightGenerator`.
     pub fn heights(&self, width: u32, height: u32, offset_x: f64, offset_y: f64) -> Vec<f32> {
-        let (width, height) = (width as usize, height as usize);
-        let mut heights = self.heights.generate(width, height, offset_x, offset_y);
-        if let Some(lakes) = terrain::Lakes::of(&self.heights) {
-            lakes.carve(&mut heights, width, height, offset_x, offset_y);
-        }
-        heights
+        self.heights.generate(width as usize, height as usize, offset_x, offset_y)
     }
 
-    /// The un-eroded, uncarved ground at lake-space (u, v).
+    /// The un-eroded ground at lake-space (u, v).
     pub fn ground(&self, u: f64, v: f64) -> f64 {
         self.heights.sample(u, v).height
     }
@@ -839,20 +824,21 @@ impl TerrainGenerator {
         active.count
     }
 
-    /// Every lake whose bank reaches the lake-space box [u0, u1] × [v0, v1],
-    /// as `Lake` records.
-    pub fn lakes(&self, u0: f64, v0: f64, u1: f64, v1: f64) -> Result<JsValue, JsError> {
-        let lakes = terrain::Lakes::of(&self.heights).map_or_else(Vec::new, |l| l.find(u0, v0, u1, v1));
-        to_js(&lakes)
+    /// Every seeded pin in the lake-space box [u0, u1] × [v0, v1], as
+    /// `SeededPin` records.
+    #[wasm_bindgen(js_name = seededPins)]
+    pub fn seeded_pins(&self, u0: f64, v0: f64, u1: f64, v1: f64) -> Result<JsValue, JsError> {
+        let pins = terrain::Lakes::of(&self.heights).map_or_else(Vec::new, |l| l.find(u0, v0, u1, v1));
+        to_js(&pins)
     }
 
-    /// Pours the generated lake of cell (`cellX`, `cellY`) over chunks of
+    /// Pours the seeded pin of cell (`cellX`, `cellY`) over chunks of
     /// `chunkSize` samples, with texels every `step`. `knownChunks` holds
     /// (cx, cy) pairs of sculpted chunks and `knownHeights` their LOD-0
     /// heights in the same order; every other chunk is generated. Undefined
-    /// where the cell holds no lake.
-    #[wasm_bindgen(js_name = pourLake)]
-    pub fn pour_lake(
+    /// where the cell holds no pin.
+    #[wasm_bindgen(js_name = pourSeededPin)]
+    pub fn pour_seeded_pin(
         &self,
         chunk_size: u32,
         step: u32,
@@ -862,16 +848,16 @@ impl TerrainGenerator {
         known_heights: Vec<f32>,
     ) -> Result<Option<PourBuild>, JsError> {
         let known = known_chunk_heights(chunk_size, &known_chunks, &known_heights)?;
-        let Some(lake) = terrain::Lakes::of(&self.heights).and_then(|l| l.at_cell(cell_x, cell_y)) else {
+        let Some(pin) = terrain::Lakes::of(&self.heights).and_then(|l| l.at_cell(cell_x, cell_y)) else {
             return Ok(None);
         };
         let settings = terrain::PourSettings::of(&self.heights, chunk_size as usize, step as usize);
-        let (footprint, stream, read) = terrain::pour::pour_lake(&self.heights, &settings, &lake, known);
-        Ok(Some(PourBuild::new(footprint, stream, read, lake.body_id, &settings)))
+        let (footprint, stream, read) = terrain::pour::pour_seeded(&self.heights, &settings, &pin, known);
+        Ok(Some(PourBuild::new(footprint, stream, read, pin.body_id, &settings)))
     }
 
     /// Pours placed pin `id` at world (`x`, `z`) with `flow` cubic metres a
-    /// second. Chunks as for `pourLake`.
+    /// second. Chunks as for `pourSeededPin`.
     #[wasm_bindgen(js_name = pourPin)]
     #[allow(clippy::too_many_arguments)]
     pub fn pour_pin(
@@ -893,7 +879,7 @@ impl TerrainGenerator {
     }
 
     /// The sea's pour into chunk (`cx`, `cy`), owned by the ocean. Chunks as
-    /// for `pourLake`; the second element of the result lists every chunk
+    /// for `pourSeededPin`; the second element of the result lists every chunk
     /// read. The build is undefined where nothing joins the sea.
     #[wasm_bindgen(js_name = pourSea)]
     pub fn pour_sea(
@@ -914,8 +900,8 @@ impl TerrainGenerator {
         Ok(SeaPourBuild { pour, read })
     }
 
-    /// What every lake cell overlapping the lake-space box did, as
-    /// `LakeCellReport` records. Slow; for debugging.
+    /// What every pin cell overlapping the lake-space box did, as
+    /// `LakeCellReport` records. For debugging.
     #[wasm_bindgen(js_name = inspectLakes)]
     pub fn inspect_lakes(&self, u0: f64, v0: f64, u1: f64, v1: f64) -> Result<JsValue, JsError> {
         let reports = terrain::Lakes::of(&self.heights).map_or_else(Vec::new, |l| l.inspect(u0, v0, u1, v1));

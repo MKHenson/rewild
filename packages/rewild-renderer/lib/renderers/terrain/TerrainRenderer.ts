@@ -25,10 +25,13 @@ import { WaterPin, WaterPinProvider } from './WaterPins';
 import type { StreamMap } from './StreamMap';
 import { streamCarveAt } from './StreamMap';
 import {
+  PouredFall,
+  StreamWithFalls,
   StreamPoint,
   StreamRibbons,
   nearestStreamPoint,
 } from '../water/StreamRibbons';
+import { StreamSpray } from '../water/StreamSpray';
 import {
   KnownHeights,
   PourOrigin,
@@ -82,7 +85,12 @@ import { shoreWaveHeight } from '../water/ShoreWaves';
 import { SHORE_FIELD_SPAN, ShoreField } from '../water/ShoreField';
 import { SurfaceFoam } from '../water/SurfaceFoam';
 import { WaterLevelField } from '../water/WaterLevelField';
-import { LAKE_WATER, MAX_WATER_TYPES, OCEAN_WATER } from './Water';
+import {
+  LAKE_WATER,
+  MAX_WATER_TYPES,
+  OCEAN_WATER,
+  type WaterType,
+} from './Water';
 import { MAX_WATER_GRID_BANDS, waterGridBands } from '../water/WaterGrid';
 
 export class LODInfo {
@@ -355,6 +363,11 @@ export class TerrainRenderer implements WaterQuerySource {
   private oceanType = -1;
   /** The water palette entry streams are, or -1 for none. */
   streamType = -1;
+  /** The climate's water that streams are, or null for none. */
+  streamWater: WaterType | null = null;
+  /** White water off the streams: their emitters in the particle system.
+   *  Throws nothing until the host sets its effects. */
+  readonly streamSpray = new StreamSpray();
   // The ribbons that draw the poured streams. Made in init.
   private streamRibbons: StreamRibbons | null = null;
   private oceanChunk: TerrainChunk | null = null;
@@ -870,6 +883,7 @@ export class TerrainRenderer implements WaterQuerySource {
       height -
       streamCarveAt(
         stream,
+        heights,
         (x - cx * span + span / 2) / mps,
         (cy * span + span / 2 - z) / mps
       )
@@ -936,6 +950,21 @@ export class TerrainRenderer implements WaterQuerySource {
    *  loaded. */
   waterMapAt(cx: number, cy: number): WaterMap | null {
     return this.terrainChunks.get(`${cx},${cy}`)?.water ?? null;
+  }
+
+  /** Every fall of every poured stream. */
+  get streamFalls(): readonly PouredFall[] {
+    return this.streamRibbons?.falls ?? [];
+  }
+
+  /** Every poured stream drawn, with its falls. */
+  get streamsWithFalls(): readonly StreamWithFalls[] {
+    return this.streamRibbons?.streams ?? [];
+  }
+
+  /** Counts the times streamFalls and streamsWithFalls changed. */
+  get streamFallsVersion(): number {
+    return this.streamRibbons?.fallsVersion ?? 0;
   }
 
   /** The stream map of chunk (cx, cy); null where no stream reaches it or it
@@ -1396,6 +1425,11 @@ export class TerrainRenderer implements WaterQuerySource {
     this.updateHorizonOcean(renderer);
     this.updateWaterWaves(renderer, camera);
     this.streamRibbons?.sync(this.waterPours.lakes, this.waterPours.version);
+    this.streamSpray.sync(
+      renderer.particles,
+      this.streamsWithFalls,
+      this.streamFallsVersion
+    );
   }
 
   /**
@@ -1459,6 +1493,7 @@ export class TerrainRenderer implements WaterQuerySource {
       if (palette[i].name === OCEAN_WATER) this.oceanType = i;
       if (palette[i].name === LAKE_WATER) this.streamType = i;
     }
+    this.streamWater = this.streamType >= 0 ? palette[this.streamType] : null;
     this.resetOceanCache();
     this.shoreField.update(
       renderer.device,
@@ -2135,6 +2170,7 @@ export class TerrainRenderer implements WaterQuerySource {
 
   dispose() {
     this.clearChunks();
+    if (this.renderer) this.streamSpray.clear(this.renderer.particles);
     this.streamRibbons?.dispose();
     this.streamRibbons = null;
     this.horizonOcean?.dispose();

@@ -33,8 +33,8 @@ describe('buildStreamRibbon', () => {
 
   it('grids the ribbon into rows and columns', () => {
     const ribbon = buildStreamRibbon(straight, 0.5, 0.4)!;
-    // 4 m drawn 1.3 times as wide, 0.4 m columns; 20 m in 0.5 m rows.
-    const across = Math.ceil((4 * 1.3) / 0.4) + 1;
+    // 4 m across in 0.4 m columns; 20 m in 0.5 m rows.
+    const across = Math.ceil(4 / 0.4) + 1;
     const rows = 20 / 0.5 + 1;
     expect(ribbon.vertices.length).toBe(rows * across * 3);
     expect(ribbon.indices.length).toBe((rows - 1) * (across - 1) * 6);

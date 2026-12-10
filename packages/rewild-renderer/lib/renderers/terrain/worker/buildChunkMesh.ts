@@ -65,9 +65,10 @@ export interface BuildChunkMeshRequest {
   // The chunk's resident shore distance, for the splat and scatter when
   // skipWater leaves the water map out.
   shore?: Uint8Array;
-  // The chunk's stream coverage, for carving the mesh when skipWater leaves
-  // the stream map out.
+  // The chunk's stream coverage and surface, for carving the mesh when
+  // skipWater leaves the stream map out.
   streamCoverage?: Uint8Array;
+  streamSurface?: Float32Array;
 }
 
 // Fresh per build: the worker transfers the result's buffers, which detaches
@@ -268,13 +269,16 @@ export function buildChunkMesh(
   // The mesh sinks under streams for their channels; `heights` stays as is.
   const coverage =
     stream !== undefined ? stream?.coverage : request.streamCoverage;
-  if (coverage && !request.skipMesh) {
+  const surface =
+    stream !== undefined ? stream?.surface : request.streamSurface;
+  if (coverage && surface && !request.skipMesh) {
     meshHeights = carveStreams(
       meshHeights,
       chunkSize + 2 * meshApron,
       meshApron,
       chunkSize,
-      coverage
+      coverage,
+      surface
     );
   }
 

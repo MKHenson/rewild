@@ -16,6 +16,7 @@ import {
   pinLargestArea,
 } from 'rewild-renderer/lib/renderers/terrain/WaterPins';
 import { waterPinStore } from 'src/ui/stores/WaterPinStore';
+import { formatFlow } from 'src/ui/utils/formatFlow';
 
 interface Props {}
 
@@ -24,12 +25,6 @@ interface Props {}
 const FLOW_SPAN = Math.log(PIN_FLOW_MAX / PIN_FLOW_MIN);
 const toSlider = (flow: number) => Math.log(flow / PIN_FLOW_MIN) / FLOW_SPAN;
 const fromSlider = (t: number) => PIN_FLOW_MIN * Math.exp(t * FLOW_SPAN);
-
-function formatFlow(flow: number): string {
-  if (flow >= 1) return `${flow.toFixed(1)} m³/s`;
-  if (flow >= 0.01) return `${(flow * 1000).toFixed(0)} L/s`;
-  return `${(flow * 1000).toFixed(1)} L/s`;
-}
 
 function formatArea(squareMetres: number): string {
   if (squareMetres >= 1e6) return `${(squareMetres / 1e6).toFixed(1)} km²`;

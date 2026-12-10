@@ -1,6 +1,7 @@
 import { MIST_GRID, MIST_TEXTURE } from 'rewild-renderer';
 import type { ParticleEffect, Renderer } from 'rewild-renderer';
 import type { SprayImpact } from 'rewild-renderer/lib/renderers/water/SeaSpray';
+import type { StreamSprayEffects } from 'rewild-renderer/lib/renderers/water/StreamSpray';
 
 /** Metres a second² water falls at. */
 const GRAVITY = -9.8;
@@ -179,6 +180,77 @@ export const SURF_LAYERS: ParticleEffect[] = Object.values(SURF_EFFECTS);
 /** Surf size where a shore wave breaks, at strength 0 and 1. Strength comes
  *  from the wave's height and how hard it breaks. */
 export const SURF_SPLASH = [0.6, 1.2] as const;
+
+/**
+ * White water thrown up where a stream falls or runs steep (StreamSpray), at
+ * 1 for a large flow falling far. Each layer fires on its own, many times a
+ * second, so each burst is small.
+ */
+export const STREAM_EFFECTS = {
+  /** Drops thrown up where a curtain lands. */
+  footDroplets: {
+    ...SPLASH_EFFECTS.droplets,
+    count: [4, 7],
+    lifetime: [0.6, 1.1],
+    size: [0.6, 0.4],
+    spread: 1.2,
+    speed: [2.5, 5],
+    cone: 0.8,
+  },
+  /** Froth heaped where a curtain lands. */
+  footWhiteWater: {
+    ...SPLASH_EFFECTS.whiteWater,
+    count: [1, 2],
+    lifetime: [0.7, 1.2],
+    size: [1.2, 2.2],
+    spread: 1,
+    speed: [0.8, 2],
+  },
+  /** Haze rolling off where a curtain lands, carried downwind. */
+  footMist: {
+    ...SPLASH_EFFECTS.mist,
+    count: [1, 2],
+    lifetime: [3, 5],
+    size: [2.5, 8],
+    spread: 1.5,
+    speed: [0.6, 1.8],
+    lift: 0.3,
+    opacity: 0.12,
+    wind: 0.6,
+  },
+  /** Drops spat off a curtain's lip. */
+  lipDroplets: {
+    ...SPLASH_EFFECTS.droplets,
+    count: [1, 3],
+    lifetime: [0.5, 0.9],
+    size: [0.35, 0.25],
+    spread: 0.6,
+    speed: [1, 2.5],
+    cone: 1.1,
+  },
+  /** Fine mist off a curtain's lip. */
+  lipMist: {
+    ...SPLASH_EFFECTS.mist,
+    count: [1, 1],
+    lifetime: [1.5, 2.5],
+    size: [1, 3],
+    spread: 0.6,
+    speed: [0.3, 0.8],
+    lift: 0.2,
+    opacity: 0.08,
+    wind: 0.6,
+  },
+  /** A few drops kicked up from steep water. */
+  rapids: {
+    ...SPLASH_EFFECTS.droplets,
+    count: [1, 3],
+    lifetime: [0.4, 0.8],
+    size: [0.3, 0.2],
+    spread: 0.8,
+    speed: [1, 2.2],
+    cone: 0.6,
+  },
+} satisfies StreamSprayEffects;
 
 /** Throws every layer of surf from (x, y, z) at `size`, carried at
  *  (carryX, carryZ) m/s. The shore waves draw their own foam. */

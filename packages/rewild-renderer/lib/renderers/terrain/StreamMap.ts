@@ -58,43 +58,117 @@ export const STREAM_CARVE = 0.4;
 
 /** Metres a stream's water lies below its map surface, the ground along its
  *  path. SURFACE_SINK in stream.wgsl. */
-export const STREAM_SURFACE_SINK = 0.15;
+export const STREAM_SURFACE_SINK = 0.05;
 
-/** Metres the ground sinks under stream `coverage`, 0..255: eased, so the
- *  channel's sides round into the banks. */
-export function streamCarve(coverage: number): number {
+/** Least metres the ground lies below a stream's water across its width. */
+export const STREAM_BANK_CLEAR = 0.1;
+
+/** Most metres the ground is cut to bring a bank below a stream's water.
+ *  A bank standing higher meets the water as a shore. */
+export const STREAM_CUT_MOST = 1;
+
+// Coverage, 0..1, from which the ground is cut fully below the water, and up
+// to which it is not cut. The drawn edge has 0.5, so the full cut reaches a
+// little past it.
+const CUT_FULL = 0.35;
+const CUT_NONE = 0.05;
+
+/**
+ * Metres the ground at `height` sinks under stream `coverage`, 0..255, whose
+ * surface is `surface`. The middle sinks STREAM_CARVE, eased so the channel's
+ * sides round into the banks. Across the whole width the ground is also cut
+ * to STREAM_BANK_CLEAR below the water, by at most STREAM_CUT_MOST, so a bank
+ * on a slope does not stand through it, easing out past the edge.
+ */
+export function streamCarve(
+  coverage: number,
+  height: number,
+  surface: number
+): number {
   const c = coverage / 255;
-  return STREAM_CARVE * c * c * (3 - 2 * c);
+  if (c <= 0) return 0;
+  const dip = STREAM_CARVE * c * c * (3 - 2 * c);
+  const bed = surface - STREAM_SURFACE_SINK - STREAM_BANK_CLEAR;
+  const t = Math.min(Math.max((c - CUT_NONE) / (CUT_FULL - CUT_NONE), 0), 1);
+  const cut =
+    Math.min(Math.max(height - bed, 0), STREAM_CUT_MOST) * t * t * (3 - 2 * t);
+  return Math.max(dip, cut);
+}
+
+/**
+ * Metres the ground sinks at sample (`x`, `y`) of a `size`² stream map's
+ * `coverage` and `surface`, its height read by `height`. As streamCarve, and
+ * a sample beside one cut fully sinks to that stream's water, by at most
+ * STREAM_CUT_MOST: the mesh lies
+ * in triangles between samples, so the ground rising from the cut sample to
+ * it stays below the water's edge between them.
+ */
+export function streamCarveSample(
+  size: number,
+  coverage: Uint8Array,
+  surface: Float32Array,
+  height: (x: number, y: number) => number,
+  x: number,
+  y: number
+): number {
+  const i = x + y * size;
+  const h = height(x, y);
+  let carve = streamCarve(coverage[i], h, surface[i]);
+  const full = CUT_FULL * 255;
+  if (coverage[i] >= full) return carve;
+  for (let dy = -1; dy <= 1; dy++)
+    for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+      const n = nx + ny * size;
+      if (coverage[n] < full) continue;
+      carve = Math.max(
+        carve,
+        Math.min(h - (surface[n] - STREAM_SURFACE_SINK), STREAM_CUT_MOST)
+      );
+    }
+  return carve;
 }
 
 /**
  * A copy of `heights`, a `side`² field holding the chunk's `size`² samples
- * `inset` samples in from its edge, sunk under the stream `coverage` of
- * the chunk's stream map. Only the mesh is carved: the chunk's own heights
- * stay as generated or edited.
+ * `inset` samples in from its edge, sunk under the streams of the chunk's
+ * stream map (its `coverage` and `surface`). Only the mesh is carved: the
+ * chunk's own heights stay as generated or edited.
  */
 export function carveStreams(
   heights: Float32Array,
   side: number,
   inset: number,
   size: number,
-  coverage: Uint8Array
+  coverage: Uint8Array,
+  surface: Float32Array
 ): Float32Array {
   const carved = heights.slice();
+  const height = (x: number, y: number) =>
+    heights[x + inset + (y + inset) * side];
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
-      const c = coverage[x + y * size];
-      if (c > 0) carved[x + inset + (y + inset) * side] -= streamCarve(c);
+      const carve = streamCarveSample(size, coverage, surface, height, x, y);
+      if (carve > 0) carved[x + inset + (y + inset) * side] -= carve;
     }
   return carved;
 }
 
 /**
  * Metres the ground sinks under `map` at texel (`fx`, `fy`), bilinear over
- * the samples, as the carved mesh lies between them.
+ * the samples, as the carved mesh lies between them. `heights` are the
+ * chunk's `map.size`² samples.
  */
-export function streamCarveAt(map: StreamMap, fx: number, fy: number): number {
-  const last = map.size - 1;
+export function streamCarveAt(
+  map: StreamMap,
+  heights: Float32Array,
+  fx: number,
+  fy: number
+): number {
+  const size = map.size;
+  const last = size - 1;
   const x = Math.min(last, Math.max(0, fx));
   const y = Math.min(last, Math.max(0, fy));
   const x0 = Math.min(Math.floor(x), Math.max(last - 1, 0));
@@ -103,12 +177,13 @@ export function streamCarveAt(map: StreamMap, fx: number, fy: number): number {
   const y1 = Math.min(y0 + 1, last);
   const tx = x - x0;
   const ty = y - y0;
-  const size = map.size;
-  const c = map.coverage;
-  const a = streamCarve(c[x0 + y0 * size]);
-  const b = streamCarve(c[x1 + y0 * size]);
-  const d = streamCarve(c[x0 + y1 * size]);
-  const e = streamCarve(c[x1 + y1 * size]);
+  const height = (sx: number, sy: number) => heights[sx + sy * size];
+  const at = (sx: number, sy: number) =>
+    streamCarveSample(size, map.coverage, map.surface, height, sx, sy);
+  const a = at(x0, y0);
+  const b = at(x1, y0);
+  const d = at(x0, y1);
+  const e = at(x1, y1);
   const top = a + (b - a) * tx;
   const bottom = d + (e - d) * tx;
   return top + (bottom - top) * ty;

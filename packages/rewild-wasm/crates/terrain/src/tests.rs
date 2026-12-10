@@ -419,30 +419,15 @@ mod splat {
 
 mod lakes {
     use super::*;
-    use crate::{Lake, Lakes};
+    use crate::lakes::{pin_flow, Outcome, PIN_FLOW_MAX, PIN_FLOW_MIN};
+    use crate::{Lakes, SeededPin};
 
     pub fn lake_config() -> LakeConfig {
-        LakeConfig {
-            cell_size: 400.0,
-            seed_salt: 70001.0,
-            chance: 1.0,
-            radius: Band { from: 15.0, to: 30.0 },
-            irregularity: 0.25,
-            bank: 1.8,
-            depth: Band { from: 3.0, to: 8.0 },
-            margin: 1.0,
-            max_rim_slope: 8.0,
-            max_lagoon_slope: 25.0,
-            lagoon_chance: 0.8,
-            lagoon_radius: Band { from: 30.0, to: 50.0 },
-            moraine: 1.0,
-            spacing: 10.0,
-            tarns: Some(TarnConfig { radius: Band { from: 6.0, to: 12.0 }, max_rim_slope: 50.0, lip_share: 0.2 }),
-        }
+        LakeConfig { cell_size: 400.0, seed_salt: 70001.0, chance: 1.0, spacing: 10.0 }
     }
 
-    /// Gentle plains for lakes, steep mountains for tarns, and a coast for
-    /// lagoons, at scales a few lake cells cross.
+    /// Gentle plains, steep mountains and a coast, at scales a few pin cells
+    /// cross.
     pub fn lake_climate() -> ClimateConfig {
         let plain = biome("plain", vec![Deformation::Fbm(stack(12.0, 400.0, 0.0))], None);
         let mountain =
@@ -465,256 +450,117 @@ mod lakes {
 
     pub const AREA: f64 = 400.0 * 6.0;
 
-    fn lakes_in(g: &HeightGenerator) -> Vec<Lake> {
+    pub fn pins_in(g: &HeightGenerator) -> Vec<SeededPin> {
         Lakes::of(g).map_or_else(Vec::new, |l| l.find(-AREA, -AREA, AREA, AREA))
     }
 
-    fn with_lakes(edit: impl FnOnce(&mut LakeConfig)) -> HeightGenerator {
-        let mut c = lake_climate();
-        edit(c.lakes.as_mut().unwrap());
-        ground(c)
-    }
-
-    fn rim_ground(g: &HeightGenerator, lake: &Lake, angle: f64, d: f64) -> (f64, f64, f64) {
-        let (u, v) = along(lake, angle, d);
-        (u, v, g.sample(u, v).height)
-    }
-
-    /// The point `d` shore radii from the centre toward `angle`.
-    pub fn along(lake: &Lake, angle: f64, d: f64) -> (f64, f64) {
-        let unit = lake.distance(lake.u + angle.cos(), lake.v + angle.sin());
-        (lake.u + angle.cos() * d / unit, lake.v + angle.sin() * d / unit)
-    }
-
-    fn angles(n: usize) -> impl Iterator<Item = f64> {
-        (0..n).map(move |k| k as f64 / n as f64 * std::f64::consts::TAU)
+    fn in_sea(g: &HeightGenerator, u: f64, v: f64) -> bool {
+        let s = g.sample(u, v);
+        let continent = g.climate().continent.clone().unwrap();
+        s.height < g.sea_level() && crate::climate::ocean_coverage(&continent, s.continent) > 0.0
     }
 
     #[test]
-    fn finds_the_same_lakes_from_any_box_they_reach() {
+    fn finds_the_same_pins_from_any_box_they_lie_in() {
         let g = ground(lake_climate());
-        let lakes = lakes_in(&g);
-        assert!(lakes.len() > 10);
-        // Debug, as a lake's mouth is NaN.
-        assert_eq!(format!("{:?}", lakes_in(&g)), format!("{lakes:?}"));
+        let pins = pins_in(&g);
+        assert!(pins.len() > 10);
+        assert_eq!(pins_in(&g), pins);
         let finder = Lakes::of(&g).unwrap();
-        for lake in lakes.iter().take(5) {
-            let found = finder.find(lake.u, lake.v, lake.u + 1.0, lake.v + 1.0);
-            assert_eq!(found.iter().map(|l| l.body_id).collect::<Vec<_>>(), vec![lake.body_id]);
+        for pin in pins.iter().take(5) {
+            let found = finder.find(pin.u - 1.0, pin.v - 1.0, pin.u + 1.0, pin.v + 1.0);
+            assert_eq!(found, vec![pin.clone()]);
         }
     }
 
     #[test]
-    fn keeps_neighbouring_lakes_a_shore_apart() {
-        let lakes = lakes_in(&ground(lake_climate()));
-        for (i, a) in lakes.iter().enumerate() {
-            for b in &lakes[i + 1..] {
-                let gap = (a.u - b.u).hypot(a.v - b.v) - a.reach - b.reach;
-                assert!(gap >= lake_config().spacing, "{gap}");
+    fn keeps_pins_their_spacing_apart() {
+        let pins = pins_in(&ground(lake_climate()));
+        for (i, a) in pins.iter().enumerate() {
+            for b in &pins[i + 1..] {
+                assert!((a.u - b.u).hypot(a.v - b.v) >= lake_config().spacing);
             }
         }
     }
 
     #[test]
-    fn levels_each_lake_below_every_rim_sample() {
+    fn picks_flows_evenly_on_a_log_scale_over_the_whole_pin_range() {
+        assert!((pin_flow(0.0) - PIN_FLOW_MIN).abs() < 1e-12);
+        assert!((pin_flow(1.0) - PIN_FLOW_MAX).abs() < 1e-9);
+        assert!((pin_flow(0.5) - (PIN_FLOW_MIN * PIN_FLOW_MAX).sqrt()).abs() < 1e-9);
+        let mut flows: Vec<f64> = pins_in(&ground(lake_climate())).iter().map(|p| p.flow).collect();
+        flows.sort_by(f64::total_cmp);
+        assert!(flows.iter().all(|&f| (PIN_FLOW_MIN..=PIN_FLOW_MAX).contains(&f)));
+        assert!(flows[0] < 0.005 && flows[flows.len() - 1] > 0.5, "{flows:?}");
+        let median = flows[flows.len() / 2];
+        let middle = (PIN_FLOW_MIN * PIN_FLOW_MAX).sqrt();
+        assert!(median > middle / 10.0 && median < middle * 10.0, "{median}");
+    }
+
+    #[test]
+    fn places_pins_on_steep_ground_as_well_as_gentle() {
         let g = ground(lake_climate());
-        for lake in lakes_in(&g).iter().filter(|l| !l.tarn && !l.lagoon) {
-            for angle in angles(24) {
-                let (_, _, h) = rim_ground(&g, lake, angle, lake.bank);
-                assert!(h >= lake.level + lake_config().margin - 1e-6);
-            }
-        }
+        let slope = |p: &SeededPin| {
+            let h = |du: f64, dv: f64| g.sample(p.u + du, p.v + dv).height;
+            let (dx, dy) = (h(2.0, 0.0) - h(-2.0, 0.0), h(0.0, 2.0) - h(0.0, -2.0));
+            (dx.hypot(dy) / (4.0 * g.meters_per_sample())).atan().to_degrees()
+        };
+        let pins = pins_in(&g);
+        assert!(pins.iter().any(|p| slope(p) > 15.0));
+        assert!(pins.iter().any(|p| slope(p) < 5.0));
     }
 
     #[test]
-    fn holds_every_lake_in_behind_its_bank() {
+    fn makes_no_pins_in_the_sea_or_without_a_lake_config() {
         let g = ground(lake_climate());
-        for lake in lakes_in(&g).iter().filter(|l| !l.lagoon) {
-            for angle in angles(48) {
-                for d in [1.2, 1.5, lake.bank] {
-                    let (u, v, h) = rim_ground(&g, lake, angle, d);
-                    assert!(lake.carve(u, v, h) >= lake.level - 1e-3);
-                }
-                let (u, v, h) = rim_ground(&g, lake, angle, lake.bank);
-                assert!(lake.carve(u, v, h) >= lake.lip - 1e-3);
-            }
-        }
-    }
-
-    #[test]
-    fn settles_tarns_part_way_up_a_steep_rim() {
-        let g = ground(lake_climate());
-        let lakes = lakes_in(&g);
-        let tarns: Vec<_> = lakes.iter().filter(|l| l.tarn).collect();
-        assert!(!tarns.is_empty());
-        for tarn in tarns {
-            let lowest = angles(24).map(|a| rim_ground(&g, tarn, a, tarn.bank).2).fold(f64::INFINITY, f64::min);
-            assert!(tarn.level >= lowest - 1e-6);
-            assert!(tarn.radius < lake_config().radius.from);
-        }
-    }
-
-    #[test]
-    fn gives_every_lake_its_own_body() {
-        let lakes = lakes_in(&ground(lake_climate()));
-        let mut ids: Vec<_> = lakes.iter().map(|l| l.body_id).collect();
-        ids.sort();
-        ids.dedup();
-        assert_eq!(ids.len(), lakes.len());
-        assert!(!ids.contains(&crate::lakes::OCEAN_BODY_ID));
-    }
-
-    #[test]
-    fn makes_no_lakes_under_the_ocean_or_without_a_lake_config() {
+        let pins = pins_in(&g);
+        assert!(pins.iter().all(|p| !in_sea(&g, p.u, p.v)));
+        let reports = Lakes::of(&g).unwrap().inspect(-AREA, -AREA, AREA, AREA);
+        assert!(reports.iter().any(|r| r.outcome == Outcome::Ocean));
         let mut ocean = lake_climate();
         ocean.continent.as_mut().unwrap().coast = 2.0;
-        assert!(lakes_in(&ground(ocean)).is_empty());
+        assert!(pins_in(&ground(ocean)).is_empty());
         let mut none = lake_climate();
         none.lakes = None;
         assert!(Lakes::of(&ground(none)).is_none());
     }
 
     #[test]
-    fn rejects_every_dry_site_when_no_rim_may_vary() {
-        let g = with_lakes(|l| {
-            l.max_rim_slope = 0.0;
-            l.tarns = None;
-        });
-        assert!(lakes_in(&g).iter().all(|l| l.lagoon));
+    fn gives_every_pin_its_own_body() {
+        let pins = pins_in(&ground(lake_climate()));
+        let mut ids: Vec<_> = pins.iter().map(|p| p.body_id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), pins.len());
+        assert!(!ids.contains(&crate::lakes::OCEAN_BODY_ID));
     }
 
     #[test]
-    fn tries_a_tarn_only_where_a_lake_is_too_steep() {
-        let g = with_lakes(|l| {
-            l.max_rim_slope = 0.0;
-            l.lagoon_chance = 0.0;
-        });
-        let lakes = lakes_in(&g);
-        assert!(!lakes.is_empty());
-        assert!(lakes.iter().all(|l| l.tarn || l.lagoon));
-        assert!(lakes.iter().any(|l| l.tarn));
-    }
-
-    #[test]
-    fn digs_the_bed_to_its_depth_and_meets_the_level_at_the_shore() {
-        let lakes = lakes_in(&ground(lake_climate()));
-        let lake = lakes.iter().find(|l| !l.tarn && !l.lagoon).unwrap();
-        assert!((lake.carve(lake.u, lake.v, 500.0) - (lake.level - lake.depth)).abs() < 1e-6);
-        assert_eq!(lake.carve(lake.u + lake.reach + 1.0, lake.v, 500.0), 500.0);
-        let (u, v) = along(lake, 0.3, 1.0);
-        assert!((lake.carve(u, v, 500.0) - lake.level).abs() < 1e-3);
-    }
-
-    #[test]
-    fn reports_every_cell_and_settles_the_lakes_find_finds() {
+    fn reports_every_cell_and_the_pins_find_finds() {
         let g = ground(lake_climate());
         let lakes = Lakes::of(&g).unwrap();
         let size = lake_config().cell_size;
         let reports = lakes.inspect(0.0, 0.0, size * 3.0 - 1.0, size * 3.0 - 1.0);
         assert_eq!(reports.len(), 9);
-        let mut settled: Vec<_> = reports.iter().filter_map(|r| r.lake.as_ref().map(|l| l.body_id)).collect();
-        let mut found: Vec<_> = lakes
-            .find(0.0, 0.0, size * 3.0 - 1.0, size * 3.0 - 1.0)
-            .iter()
-            .filter(|l| (0..3).contains(&l.cell_x) && (0..3).contains(&l.cell_y))
-            .map(|l| l.body_id)
-            .collect();
-        settled.sort();
+        let mut reported: Vec<_> = reports.iter().filter_map(|r| r.pin.as_ref().map(|p| p.body_id)).collect();
+        let mut found: Vec<_> = lakes.find(0.0, 0.0, size * 3.0 - 1.0, size * 3.0 - 1.0).iter().map(|p| p.body_id).collect();
+        reported.sort();
         found.sort();
-        assert_eq!(settled, found);
+        assert_eq!(reported, found);
         for r in &reports {
-            use crate::lakes::Outcome;
-            let settles = matches!(r.outcome, Outcome::Lake | Outcome::Tarn | Outcome::Lagoon);
-            assert_eq!(settles, r.lake.is_some());
-        }
-    }
-
-    #[test]
-    fn carves_chunks_that_meet_exactly() {
-        let g = ground(lake_climate());
-        let lakes = lakes_in(&g);
-        let lake = lakes.iter().find(|l| !l.tarn && !l.lagoon).unwrap();
-        let (ox, oy) = (lake.u.round(), -lake.v.round());
-        let carved = |ox: f64, oy: f64| {
-            let mut h = g.generate(SIZE, SIZE, ox, oy);
-            Lakes::of(&g).unwrap().carve(&mut h, SIZE, SIZE, ox, oy);
-            h
-        };
-        let centre = carved(ox, oy);
-        let mid = (SIZE - 1) / 2;
-        assert!((centre[mid + mid * SIZE] as f64) < lake.level);
-        let step = (SIZE - 1) as f64;
-        let right = carved(ox + step, oy);
-        let below = carved(ox, oy - step);
-        for i in 0..SIZE {
-            assert_eq!(right[i * SIZE], centre[SIZE - 1 + i * SIZE]);
-            assert_eq!(below[i], centre[i + (SIZE - 1) * SIZE]);
-        }
-    }
-
-    mod lagoons {
-        use super::*;
-
-        #[test]
-        fn open_to_the_sea_at_sea_level() {
-            let g = ground(lake_climate());
-            let lakes = lakes_in(&g);
-            let lagoons: Vec<_> = lakes.iter().filter(|l| l.lagoon).collect();
-            assert!(!lagoons.is_empty());
-            for l in lagoons {
-                assert_eq!((l.level, l.spill_height, l.tarn), (0.0, 0.0, false));
-                assert_eq!(l.carve(l.u + l.reach * 0.99, l.v, -3.0), -3.0);
-                assert!(!l.mouth.is_nan());
-            }
-        }
-
-        #[test]
-        fn open_only_where_the_sea_stands_on_the_rim() {
-            let g = ground(lake_climate());
-            let continent = g.climate().continent.clone().unwrap();
-            for lake in lakes_in(&g) {
-                let sea = angles(24).any(|a| {
-                    let (u, v) = along(&lake, a, lake.bank);
-                    let s = g.sample(u, v);
-                    s.height < 0.0 && crate::climate::ocean_coverage(&continent, s.continent) > 0.0
-                });
-                assert_eq!(lake.lagoon, sea);
-            }
-        }
-
-        #[test]
-        fn cut_a_mouth_below_sea_level_from_the_shore_to_the_sea() {
-            let g = ground(lake_climate());
-            for l in lakes_in(&g).iter().filter(|l| l.lagoon) {
-                let mut d = 1.0;
-                while d <= l.bank {
-                    let (u, v, h) = rim_ground(&g, l, l.mouth, d);
-                    assert!(l.carve(u, v, h) < 0.0);
-                    d += 0.05;
-                }
-            }
-        }
-
-        #[test]
-        fn settle_no_lake_out_at_sea() {
-            let g = ground(lake_climate());
-            for lake in lakes_in(&g) {
-                if g.sample(lake.u, lake.v).height < 0.0 {
-                    assert!(lake.lagoon);
-                }
-            }
+            assert_eq!(r.outcome == Outcome::Pin, r.pin.is_some());
         }
     }
 }
 
 mod water {
-    use super::lakes::{ground, lake_climate, AREA};
+    use super::lakes::{ground, lake_climate, pins_in};
     use super::*;
     use crate::water::{
         build_map, resolve, to_f16, SHORE_CAP, SWASH_REACH, WET_BAND_REACH,
     };
-    use crate::pour::{pour_lake, Limit, PourSettings, POUR_CAP};
-    use crate::{Lake, Lakes, NeighbourWet, PouredWater};
+    use crate::pour::{pour_seeded, Footprint, Limit, PourSettings, POUR_CAP};
+    use crate::{NeighbourWet, PouredWater, SeededPin};
 
     const CHUNK: usize = 65;
     const STEP: usize = 4;
@@ -905,42 +751,40 @@ mod water {
         assert!(wet > 0 && dry > 0);
     }
 
-    // A chunk offset whose centre sample sits on the first lake `pick` takes,
-    // and the lake poured.
-    fn lake_chunk(pick: impl Fn(&Lake) -> bool) -> (HeightGenerator, Lake, f64, f64, PouredWater, Limit) {
+    // The first seeded pin whose pour `pick` takes, the pour, and a chunk
+    // offset whose centre sample sits on the sample it filled from.
+    fn lake_chunk(pick: impl Fn(&Footprint, &PouredWater) -> bool) -> (HeightGenerator, SeededPin, f64, f64, PouredWater) {
         let g = ground(lake_climate());
-        let lake = Lakes::of(&g).unwrap().find(-AREA, -AREA, AREA, AREA).into_iter().find(pick).unwrap();
         let settings = PourSettings { chunk_size: CHUNK, step: STEP, meters_per_sample: 2.0, evaporation: 1.0, cap: POUR_CAP };
-        let (footprint, _, _) = pour_lake(&g, &settings, &lake, Default::default());
-        let poured = footprint.water(lake.body_id, &settings);
-        let (ox, oy) = (lake.u.round(), -lake.v.round());
-        (g, lake, ox, oy, poured, footprint.limit)
+        for pin in pins_in(&g) {
+            let (footprint, _, _) = pour_seeded(&g, &settings, &pin, Default::default());
+            let poured = footprint.water(pin.body_id, &settings);
+            if !pick(&footprint, &poured) {
+                continue;
+            }
+            let (i, j) = poured.pin;
+            let (ox, oy) = ((i as f64 - 0.5).round(), -(j as f64 - 0.5).round());
+            return (g, pin, ox, oy, poured);
+        }
+        panic!("no seeded pin pours as asked");
+    }
+
+    // A lake that fills to an outlet on dry ground, a few texels across.
+    fn a_lake(footprint: &Footprint, poured: &PouredWater) -> bool {
+        footprint.limit == Limit::Outlet && poured.sea.is_none() && footprint.samples > 400
     }
 
     #[test]
-    fn fills_a_lake_with_lake_water_to_its_rim() {
-        let (g, lake, ox, oy, poured, limit) = lake_chunk(|l| !l.tarn && !l.lagoon);
-        assert_eq!(limit, Limit::Outlet);
-        assert!(poured.level >= lake.spill_height - 1e-3, "level {} below the rim {}", poured.level, lake.spill_height);
-        assert!(poured.sea.is_none());
+    fn fills_a_lake_with_lake_water_from_its_pin() {
+        let (g, pin, ox, oy, poured) = lake_chunk(a_lake);
         let level = poured.level;
         let water = resolve(&g, CHUNK, STEP, ox, oy, ChunkWater { pours: vec![poured], ..Default::default() });
         let t = (TEXELS - 1) / 2;
         let texel = t + t * TEXELS;
         assert_eq!(water.coverage[texel], 255);
-        assert_eq!(water.body_ids[texel], lake.body_id);
+        assert_eq!(water.body_ids[texel], pin.body_id);
         assert_eq!(water.levels[texel], level);
         assert_eq!(water.type_weights[texel * 4 + 1], 255);
-        assert!(water.lakes.iter().any(|l| l.body_id == lake.body_id));
-    }
-
-    #[test]
-    fn stays_inside_the_ground_its_lake_shapes() {
-        let (_, lake, _, _, poured, _) = lake_chunk(|l| !l.tarn && !l.lagoon);
-        let (pi, pj) = (poured.pin.0 / STEP as i32, poured.pin.1 / STEP as i32);
-        let reach = (lake.reach / STEP as f64).ceil() as i32 + 2;
-        let (i0, j0, i1, j1) = poured.covered_texels().expect("a lake");
-        assert!(pi - i0 <= reach && i1 - pi <= reach && pj - j0 <= reach && j1 - pj <= reach);
     }
 
     // A pour over chunk (0, 0)'s texel columns `columns`, every row.
@@ -997,32 +841,44 @@ mod water {
     }
 
     #[test]
+    fn runs_a_stream_from_a_seeded_pin_on_steep_ground() {
+        let g = ground(lake_climate());
+        let settings = PourSettings { chunk_size: CHUNK, step: STEP, meters_per_sample: 2.0, evaporation: 1.0, cap: POUR_CAP };
+        let steep = |p: &SeededPin| {
+            let h = |du: f64, dv: f64| g.sample(p.u + du, p.v + dv).height;
+            (h(2.0, 0.0) - h(-2.0, 0.0)).hypot(h(0.0, 2.0) - h(0.0, -2.0)) / 8.0 > 0.5
+        };
+        let pins: Vec<_> = pins_in(&g).into_iter().filter(steep).take(5).collect();
+        assert!(!pins.is_empty());
+        for pin in pins {
+            let (_, stream, _) = pour_seeded(&g, &settings, &pin, Default::default());
+            let stream = stream.expect("water on steep ground runs as a stream");
+            let first = stream.runs[0][0];
+            let (x, z) = crate::lakes::lake_to_world(pin.u, pin.v, 2.0);
+            assert!(((first.x as f64) - x).hypot((first.z as f64) - z) < 6.0, "starts at the pin");
+        }
+    }
+
+    #[test]
     fn leaves_no_lake_water_unpoured() {
-        let (g, _, ox, oy, _, _) = lake_chunk(|l| !l.tarn && !l.lagoon);
+        let (g, _, ox, oy, _) = lake_chunk(a_lake);
         let water = resolve(&g, CHUNK, STEP, ox, oy, ChunkWater::default());
         assert!(water.type_weights.chunks(4).all(|w| w[1] == 0));
     }
 
     #[test]
     fn blends_a_lagoon_from_lake_water_at_the_pin_to_sea_water_at_the_sea() {
-        const BIG: usize = 257;
-        let (g, lagoon, ox, oy, poured, limit) = lake_chunk(|l| l.lagoon);
-        assert_eq!(limit, Limit::Outlet);
-        assert_eq!(poured.level, 0.0);
-        let (pin, sea) = (poured.pin, poured.sea.expect("a lagoon meets the sea"));
-        let water = resolve(&g, BIG, STEP, ox, oy, ChunkWater { pours: vec![poured], ..Default::default() });
-        let size = (BIG - 1) / STEP + 1;
-        let (u0, v0) = crate::lakes::field_origin(BIG, BIG, ox, oy);
-        let texel = |(i, j): (i32, i32)| {
-            let mx = ((i as f64 - 0.5 - u0) / STEP as f64).round() as usize;
-            let my = ((j as f64 - 0.5 - v0) / STEP as f64).round() as usize;
-            mx + my * size
-        };
-        let centre = texel(pin);
-        assert_eq!(water.body_ids[centre], lagoon.body_id);
-        assert_eq!(water.levels[centre], 0.0);
-        assert!(water.type_weights[centre * 4 + 1] > water.type_weights[centre * 4]);
-        let mouth = texel(sea);
+        // Over every texel row, from its pin at column 0 to the sea at column
+        // 16. Sample i of texel column mx is mx·STEP − 32.
+        let g = with_coast(-1.0);
+        let coverage = vec![255u8; TEXELS * TEXELS];
+        let chunks = [crate::pour::ChunkCoverage { cx: 0, cy: 0, coverage }];
+        let lagoon = PouredWater::new(7, 0.0, Some((32, 0)), (-32, 0), CHUNK, STEP, &chunks);
+        let water = resolve(&g, CHUNK, STEP, 0.0, 0.0, ChunkWater { pours: vec![lagoon], ..Default::default() });
+        let row = TEXELS / 2 * TEXELS;
+        let (pin, mouth) = (row, row + TEXELS - 1);
+        assert_eq!((water.body_ids[pin], water.levels[pin]), (7, 0.0));
+        assert!(water.type_weights[pin * 4 + 1] > water.type_weights[pin * 4]);
         assert!(water.type_weights[mouth * 4] > water.type_weights[mouth * 4 + 1]);
     }
 }
@@ -2640,4 +2496,3 @@ mod pour {
         assert!(!chunks.iter().any(|&(_, cy)| cy.abs() > 1));
     }
 }
-

@@ -3,7 +3,7 @@ import {
   PourBuild,
 } from '../../../../rewild-wasm/pkg/rewild_wasm';
 import { ClimateConfig } from './Biomes';
-import { findLakes } from './Lakes';
+import { findSeededPins } from './Lakes';
 import { TERRAIN_METERS_PER_SAMPLE } from './MeshGenerator';
 import { terrainGenerator } from './TerrainGenerator';
 import type { WaterPin } from './WaterPins';
@@ -271,7 +271,7 @@ export function pourWater(
     sea.free();
   } else {
     if (origin.kind === 'lake')
-      built = generator.pourLake(
+      built = generator.pourSeededPin(
         chunkSize,
         step,
         origin.cellX,
@@ -510,7 +510,7 @@ export class WaterPours {
     if (climate.lakes) {
       const span = chunkSize - 1;
       const half = chunkSize / 2;
-      const lakes = findLakes(
+      const pins = findSeededPins(
         seed,
         climate,
         seaLevel,
@@ -519,9 +519,9 @@ export class WaterPours {
         (cx + 1) * span + half,
         -(cy - 1) * span + half
       );
-      for (const lake of lakes)
+      for (const pin of pins)
         pending.push(
-          this.pour({ kind: 'lake', cellX: lake.cellX, cellY: lake.cellY })
+          this.pour({ kind: 'lake', cellX: pin.cellX, cellY: pin.cellY })
         );
     }
 

@@ -5,14 +5,15 @@ import { Vector3 } from 'rewild-common';
 // drags in WGSL assets that plain ts tooling/jest cannot load).
 import { BiomeProbe } from 'rewild-renderer/lib/renderers/terrain/BiomeProbe';
 import {
-  Lake,
+  SeededPin,
   OCEAN_BODY_ID,
-  findLakes,
+  findSeededPins,
   lakeSpaceToWorld,
   worldToLakeSpace,
 } from 'rewild-renderer/lib/renderers/terrain/Lakes';
 import { createWaterQuerySample } from 'rewild-renderer/lib/renderers/water/WaterQuery';
 import { fromFloat16 } from 'rewild-renderer/lib/utils/float16';
+import { formatFlow } from 'src/ui/utils/formatFlow';
 
 interface Props {
   renderer: Renderer;
@@ -202,7 +203,7 @@ export class LocationPanel extends Component<Props> {
     const water = createWaterQuerySample();
 
     let lakeKey = '';
-    let lakes: Lake[] = [];
+    let lakes: SeededPin[] = [];
     let lakeQueryX = NaN;
     let lakeQueryZ = NaN;
     let timer: number | null = null;
@@ -310,7 +311,7 @@ export class LocationPanel extends Component<Props> {
           position.z - LAKE_SEARCH_METRES,
           hi
         );
-        lakes = findLakes(
+        lakes = findSeededPins(
           terrain.seed,
           climate,
           terrain.seaLevel,
@@ -321,7 +322,7 @@ export class LocationPanel extends Component<Props> {
         );
       }
 
-      let nearest: Lake | null = null;
+      let nearest: SeededPin | null = null;
       let nearestDistance = Infinity;
       for (const lake of lakes) {
         lakeSpaceToWorld(lake.u, lake.v, lakeWorld);
@@ -346,12 +347,10 @@ export class LocationPanel extends Component<Props> {
       }
       lakeSpaceToWorld(nearest.u, nearest.v, lakeWorld);
       lakeValue.textContent =
-        `${
-          nearest.lagoon ? 'Lagoon' : nearest.tarn ? 'Tarn' : 'Lake'
-        } ${formatDistance(nearestDistance)} away · ` +
+        `Seeded pin ${formatDistance(nearestDistance)} away · ` +
         `(${Math.round(lakeWorld[0])}, ${Math.round(
           lakeWorld[1]
-        )}) · level ${nearest.level.toFixed(0)} m`;
+        )}) · ${formatFlow(nearest.flow)}`;
     };
 
     this.onMount = () => {

@@ -105,52 +105,12 @@ export function validateLakes(climate: ClimateConfig): void {
       `Climate has lakes but no '${LAKE_WATER}' water type to fill them.`
     );
   if (
-    !(lakes.radius.from > 0) ||
-    lakes.radius.to < lakes.radius.from ||
-    !(lakes.bank > 1) ||
-    !(lakes.irregularity >= 0 && lakes.irregularity <= 0.5) ||
+    !(lakes.cellSize > 0) ||
     !(lakes.chance >= 0 && lakes.chance <= 1) ||
-    !(lakes.depth.from > 0) ||
-    lakes.depth.to < lakes.depth.from ||
-    !(lakes.margin >= 0) ||
-    !(lakes.moraine >= 0) ||
-    !(lakes.maxLagoonSlope >= 0) ||
-    !(lakes.lagoonChance >= 0 && lakes.lagoonChance <= 1) ||
     !(lakes.spacing >= 0)
   )
     throw new Error(
-      'Lakes need a positive ascending radius and depth, bank > 1, irregularity within 0..0.5, chance and lagoonChance within 0..1 and non-negative margin, moraine and spacing.'
-    );
-  const tarns = lakes.tarns;
-  if (
-    tarns &&
-    (!(tarns.radius.from > 0) ||
-      tarns.radius.to < tarns.radius.from ||
-      !(tarns.lipShare >= 0 && tarns.lipShare <= 1) ||
-      !(tarns.maxRimSlope >= lakes.maxRimSlope))
-  )
-    throw new Error(
-      "Tarns need a positive ascending radius, lipShare within 0..1 and a maxRimSlope no gentler than the lakes'."
-    );
-  // A lake must fit inside one cell's reach, or the neighbouring cells a chunk
-  // checks would miss it.
-  if (
-    lakes.lagoonChance > 0 &&
-    (!(lakes.lagoonRadius.from > 0) ||
-      lakes.lagoonRadius.to < lakes.lagoonRadius.from)
-  )
-    throw new Error('Lagoons need a positive ascending radius.');
-  const reach =
-    Math.max(
-      lakes.radius.to,
-      tarns ? tarns.radius.to : 0,
-      lakes.lagoonChance > 0 ? lakes.lagoonRadius.to : 0
-    ) *
-    (1 + lakes.irregularity) *
-    (lakes.bank + lakes.moraine);
-  if (reach >= lakes.cellSize)
-    throw new Error(
-      `Lakes reach ${reach} samples, which must be less than the ${lakes.cellSize}-sample cell.`
+      'Lakes need a positive cellSize, chance within 0..1 and non-negative spacing.'
     );
 }
 

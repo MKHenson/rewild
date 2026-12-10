@@ -10,6 +10,7 @@ import {
   ParticleEffect,
   ParticlePool,
 } from './ParticlePool';
+import { ParticleEmitter, ParticleEmitters } from './ParticleEmitters';
 
 /** Particles in each texture's pool. */
 export const POOL_PARTICLES = 2048;
@@ -46,7 +47,8 @@ interface GpuPool {
 
 /**
  * Bursts of camera-facing particles, a pool for each texture and normal map. Throw one with
- * `burst`; it lives and fades on its own. See particles.wgsl for where each
+ * `burst`; it lives and fades on its own. For a place that throws bursts over
+ * and over, add an emitter (`addEmitter`). See particles.wgsl for where each
  * draw lands in the frame.
  */
 export class ParticleSystem {
@@ -68,7 +70,22 @@ export class ParticleSystem {
   private boundUnderWater: GPUBuffer | null = null;
   private boundAtmosphere: GPUBuffer | null = null;
 
-  constructor(private readonly random: () => number = Math.random) {}
+  private readonly emitters: ParticleEmitters;
+
+  constructor(private readonly random: () => number = Math.random) {
+    this.emitters = new ParticleEmitters(random);
+  }
+
+  /** Starts throwing bursts from `emitter` each frame the eye is within its
+   *  reach; returns its ID, for `removeEmitter`. */
+  addEmitter(emitter: ParticleEmitter): number {
+    return this.emitters.add(emitter);
+  }
+
+  /** Stops emitter `id`. Its particles live on. */
+  removeEmitter(id: number): void {
+    this.emitters.remove(id);
+  }
 
   /** The depth of this frame's particles under the sea, weighed by their
    *  opacity, for RefractionCapture; null when none drew. */
@@ -105,10 +122,12 @@ export class ParticleSystem {
     entry.pool.burst(effect, x, y, z, scale, this.time, carryX, carryZ);
   }
 
-  /** Advances the clock, once a frame before any render. */
-  update(deltaSeconds: number): void {
+  /** Advances the clock and throws the emitters' bursts that came due, once
+   *  a frame before any render, for an eye at `eye`. */
+  update(deltaSeconds: number, eye: { x: number; y: number; z: number }): void {
     this.time += deltaSeconds;
     this.seaDrawn = false;
+    this.emitters.update(this, deltaSeconds, eye.x, eye.y, eye.z);
   }
 
   /** Draws the particles `stage` takes over `target`. */

@@ -16,9 +16,9 @@ const streamGroupIndex = 1;
 const lightingGroupIndex = 2;
 const environmentGroupIndex = 3;
 
-// StreamParams in stream.wgsl: time, speed, halfWidth, reflectionSteps.
-// 16 bytes.
-const PARAMS_FLOATS = 4;
+// StreamParams in stream.wgsl: time, speed, halfWidth, reflectionSteps,
+// then the water's extinction and scatter. 48 bytes.
+const PARAMS_FLOATS = 12;
 // Seconds the clock loops over, so f32 keeps its precision.
 const CLOCK_LOOP = 3600;
 
@@ -94,6 +94,11 @@ export class StreamUniforms implements ISharedUniformBuffer {
     data[3] = renderer.terrainRenderer.waterReflections
       ? waterReflectionSteps(renderer.quality.aspect('water'))
       : 0;
+    const water = renderer.terrainRenderer.streamWater;
+    for (let c = 0; c < 3; c++) {
+      data[4 + c] = water ? water.absorption[c] + water.turbidity : 0;
+      data[8 + c] = water ? water.scatter[c] : 0;
+    }
     renderer.device.queue.writeBuffer(
       this.buffer,
       0,

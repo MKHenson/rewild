@@ -53,6 +53,10 @@ struct StreamParams {
   halfWidth: f32,
   // Steps the reflected ray marches across the screen, 0 for the sky alone.
   reflectionSteps: f32,
+  // The water's absorption plus turbidity per metre, per channel.
+  extinction: vec4f,
+  // Linear colour of light the water scatters back out.
+  scatter: vec4f,
 }
 
 struct VertexInput {
@@ -117,11 +121,20 @@ const STREAM_ROUGHNESS: f32 = 0.08;
 // do not move as one. RIPPLE_SLOPE scales the tilt they give. The map's
 // alpha is height: the surface rises and falls RIPPLE_HEIGHT metres about
 // its rest, so where the bed comes near it the waterline breaks up.
-const NORMAL_TILE: f32 = 8.5;
+// The second set fades out from SECOND_FADE_NEAR to SECOND_FADE_FAR metres
+// from the eye, where it reads as noise.
+const NORMAL_TILE: f32 = 12.0;
 const NORMAL_STRETCH: f32 = 1.6;
-const NORMAL_TILE_SECOND: f32 = 0.9;
+const NORMAL_TILE_SECOND: f32 = 3.5;
 const NORMAL_SECOND_SPEED: f32 = 0.7;
 const NORMAL_SECOND_SHARE: f32 = 0.7;
+const SECOND_FADE_NEAR: f32 = 15.0;
+const SECOND_FADE_FAR: f32 = 60.0;
+// The water's colour: its extinction over the path the light takes down to
+// the bed and back up the view ray, TINT times. The light it takes scatters
+// back as the water's own colour.
+const TINT: f32 = 1.0;
+const MIN_PATH_NOV: f32 = 0.2;
 const RIPPLE_SLOPE: f32 = 0.5;
 const RIPPLE_HEIGHT: f32 = 0.04;
 // Bumps: the water normal map's height over BUMP_TILE metres across,
@@ -139,7 +152,7 @@ const BUMP_SPACING: f32 = 0.5;
 // StreamMap.ts), and the surface sits below the ground along its path
 // (STREAM_SURFACE_SINK).
 const CHANNEL_CARVE: f32 = 0.4;
-const SURFACE_SINK: f32 = 0.15;
+const SURFACE_SINK: f32 = 0.05;
 // Metres of water over which the waterline fades in.
 const WATERLINE_SOFT: f32 = 0.01;
 // Metres inside the banks over which the water fades into them.
@@ -283,7 +296,9 @@ const FOAM_ALBEDO: f32 = 0.6;
 // share of the width the flow gives.
 const SWELL_LENGTH: f32 = 9.0;
 const SWELL_LEAST: f32 = 0.7;
-const SWELL_MOST: f32 = 1.3;
+// It never swells past the width the flow gives, where the ground is cut
+// below the water (STREAM_BANK_CLEAR in StreamMap.ts).
+const SWELL_MOST: f32 = 1.0;
 // Share of the half-width the banks fray inward by, over two scales of
 // metres.
 const FRAY: f32 = 0.35;
@@ -384,7 +399,7 @@ struct Ripple {
   height: f32,
 }
 
-fn ripple(across: f32, along: f32) -> Ripple {
+fn ripple(across: f32, along: f32, eye: f32) -> Ripple {
   let s = along - stream.time * stream.speed;
   let firstTexel = textureSample(normalMap, foamSampler, vec2f(across, s / NORMAL_STRETCH) / NORMAL_TILE);
   let turn = mat2x2f(0.8, 0.6, -0.6, 0.8);
@@ -394,10 +409,11 @@ fn ripple(across: f32, along: f32) -> Ripple {
   let second = secondTexel.xyz * 2.0 - 1.0;
   let a = first.xy / max(first.z, 0.2);
   let b = transpose(turn) * (second.xy / max(second.z, 0.2));
+  let share = NORMAL_SECOND_SHARE * (1.0 - smoothstep(SECOND_FADE_NEAR, SECOND_FADE_FAR, eye));
   var out: Ripple;
-  out.slope = (a + NORMAL_SECOND_SHARE * b) * RIPPLE_SLOPE;
-  let height = (firstTexel.a - 0.5) + NORMAL_SECOND_SHARE * (secondTexel.a - 0.5);
-  out.height = height / (1.0 + NORMAL_SECOND_SHARE) * 2.0 * RIPPLE_HEIGHT;
+  out.slope = (a + share * b) * RIPPLE_SLOPE;
+  let height = (firstTexel.a - 0.5) + share * (secondTexel.a - 0.5);
+  out.height = height / (1.0 + share) * 2.0 * RIPPLE_HEIGHT;
   return out;
 }
 
@@ -519,7 +535,7 @@ fn fs(input: VertexOutput) -> SceneFragment {
   let surfaceN = normalize(up + along * input.drop);
   let across = cross(along, up);
   let white = smoothstep(WHITE_DROP_START, WHITE_DROP_FULL, input.drop);
-  let waves = ripple(input.uv.x, input.uv.y);
+  let waves = ripple(input.uv.x, input.uv.y, length(input.viewPosition));
   let slope = waves.slope * (1.0 + RAPIDS_RIPPLE * white) + input.bumpSlope;
   let normalizedNormal = normalize(up - across * slope.x - along * slope.y);
   let normal = up;
@@ -558,7 +574,9 @@ fn fs(input: VertexOutput) -> SceneFragment {
   let thickness = thicknessAt(input, pixel, surfaceN, channel) + waves.height;
   let bentNormal = normalize(up + (normalizedNormal - up) * BEND_GAIN);
   let bent = refractedPixel(input, bentNormal, up, max(thickness, MIN_BEND_DEPTH));
-  let under = textureLoad(refraction, bent, 0).rgb;
+  let path = max(thickness, 0.0) * (1.0 + 1.0 / max(abs(dot(normalize(input.viewPosition), surfaceN)), MIN_PATH_NOV)) * TINT;
+  let transmittance = exp(-stream.extinction.rgb * path);
+  let under = textureLoad(refraction, bent, 0).rgb * transmittance + stream.scatter.rgb * (vec3f(1.0) - transmittance) * lit;
   let mirrored = screenReflection(viewPosition, normalizedNormal, input.position.xy, STREAM_ROUGHNESS, i32(stream.reflectionSteps));
   let reflected = mix(sky, mirrored.colour, mirrored.confidence) * fresnel + glint * fresnel * sunShadow;
   let water = under * (1.0 - fresnel) + reflected;

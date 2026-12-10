@@ -1,9 +1,16 @@
 import { Mesh } from '../../core/Mesh';
 import { Transform } from '../../core/Transform';
 import { Geometry } from '../../geometry/Geometry';
+import { CurtainPass } from '../../materials/CurtainPass';
 import { StreamPass } from '../../materials/StreamPass';
 import { PouredLake, PouredStream, pouredWaters } from '../terrain/WaterPours';
 import { WATER_INTERACTION_LAYER } from './ChunkWater';
+import {
+  CURTAIN_OVERLAP,
+  StreamFall,
+  buildCurtain,
+  streamFalls,
+} from './StreamCurtains';
 
 // Manning's roughness of a natural channel, and the slowest and fastest a
 // stream's surface moves, in metres a second.
@@ -33,7 +40,7 @@ export interface StreamRibbon {
 const ALONG_STEP = 0.5;
 const ACROSS_STEP = 0.5;
 const MAX_COLUMNS = 24;
-const WIDEST_SWELL = 1.3;
+const WIDEST_SWELL = 1;
 const MIN_DRAWN_WIDTH = 2;
 
 /**
@@ -44,11 +51,15 @@ const MIN_DRAWN_WIDTH = 2;
  * stream carries less of its flow it moves slower, so the distance
  * downstream in its uvs stretches by the stream's speed over the speed there:
  * ripples moving at the stream's speed in those units keep pace with it.
+ * Run r leaves out the rows within each of `gaps[r]`, metres over the
+ * ground from its first point, but CURTAIN_OVERLAP at each end: a curtain
+ * draws the water there.
  */
 export function buildStreamRibbon(
   stream: PouredStream,
   alongStep = ALONG_STEP,
-  acrossStep = ACROSS_STEP
+  acrossStep = ACROSS_STEP,
+  gaps: readonly (readonly (readonly [number, number])[] | undefined)[] = []
 ): StreamRibbon | null {
   const { points, runs, shares } = stream;
   const span = Math.max(stream.width, MIN_DRAWN_WIDTH) * WIDEST_SWELL;
@@ -57,80 +68,11 @@ export function buildStreamRibbon(
     Math.max(1, Math.ceil(span / acrossStep))
   );
   const across = columns + 1;
-  const segmentRows = (k: number) =>
-    Math.max(
-      1,
-      Math.ceil(
-        Math.hypot(
-          points[(k + 1) * 3] - points[k * 3],
-          points[(k + 1) * 3 + 1] - points[k * 3 + 1]
-        ) / alongStep
-      )
-    );
-
-  let rows = 0;
-  let strips = 0;
-  for (let r = 0; r + 1 < runs.length; r++) {
-    const start = runs[r];
-    const end = runs[r + 1];
-    if (end - start < 2) continue;
-    let n = 1;
-    for (let k = start; k + 1 < end; k++) n += segmentRows(k);
-    rows += n;
-    strips += n - 1;
-  }
-  if (strips === 0) return null;
-
-  const half = stream.width / 2;
   const speed = streamSpeed(stream);
-  const count = rows * across;
-  const vertices = new Float32Array(count * 3);
-  const uvs = new Float32Array(count * 2);
-  const shareUvs = new Float32Array(count * 2);
-  const normals = new Float32Array(count * 3);
-  const indices = new Uint32Array(strips * columns * 6);
   const tangents = new Float32Array(points.length);
-  let v = 0;
-  let q = 0;
-
-  const row = (
-    x: number,
-    z: number,
-    y: number,
-    tx: number,
-    tz: number,
-    drop: number,
-    share: number,
-    along: number,
-    last: boolean
-  ) => {
-    for (let c = 0; c < across; c++) {
-      const s = -half + (2 * half * c) / columns;
-      const o = v + c;
-      vertices[o * 3] = x - tz * s;
-      vertices[o * 3 + 1] = y;
-      vertices[o * 3 + 2] = z + tx * s;
-      uvs[o * 2] = s;
-      uvs[o * 2 + 1] = along;
-      shareUvs[o * 2] = share;
-      normals[o * 3] = tx;
-      normals[o * 3 + 1] = drop;
-      normals[o * 3 + 2] = tz;
-      if (!last && c < columns) {
-        const a = o;
-        const b = o + 1;
-        const d = o + across;
-        const e = o + across + 1;
-        indices[q++] = a;
-        indices[q++] = d;
-        indices[q++] = b;
-        indices[q++] = b;
-        indices[q++] = d;
-        indices[q++] = e;
-      }
-    }
-    v += across;
-  };
+  // Per row: x, z, y, tx, tz, drop, share, along.
+  const rowData: number[] = [];
+  const stripRows: number[] = [];
 
   for (let r = 0; r + 1 < runs.length; r++) {
     const start = runs[r];
@@ -147,25 +89,43 @@ export function buildStreamRibbon(
       tangents[k * 3 + 2] =
         (points[prev * 3 + 2] - points[next * 3 + 2]) / length;
     }
+    const runGaps = gaps[r] ?? [];
+    const inGap = (here: number) =>
+      runGaps.some(
+        ([from, to]) =>
+          here > from + CURTAIN_OVERLAP && here < to - CURTAIN_OVERLAP
+      );
+    let rows = 0;
+    const endStrip = () => {
+      if (rows < 2) rowData.length -= rows * ROW_FLOATS;
+      else stripRows.push(rows);
+      rows = 0;
+    };
     let along = 0;
+    let ground = 0;
     for (let k = start; k + 1 < end; k++) {
-      const n = segmentRows(k);
       const length = Math.hypot(
         points[(k + 1) * 3] - points[k * 3],
         points[(k + 1) * 3 + 1] - points[k * 3 + 1]
       );
+      const n = Math.max(1, Math.ceil(length / alongStep));
       const run =
         (length * speed) / speedAt((shares[k] + shares[k + 1]) / 2, speed);
       const lastSegment = k + 2 === end;
       for (let j = 0; j < n || (lastSegment && j === n); j++) {
         const t = j / n;
+        const here = ground + length * t;
+        if (inGap(here)) {
+          endStrip();
+          continue;
+        }
         const lerp = (a: number, b: number) => a + (b - a) * t;
         let tx = lerp(tangents[k * 3], tangents[(k + 1) * 3]);
         let tz = lerp(tangents[k * 3 + 1], tangents[(k + 1) * 3 + 1]);
         const turn = Math.hypot(tx, tz) || 1;
         tx /= turn;
         tz /= turn;
-        row(
+        rowData.push(
           lerp(points[k * 3], points[(k + 1) * 3]),
           lerp(points[k * 3 + 1], points[(k + 1) * 3 + 1]),
           lerp(points[k * 3 + 2], points[(k + 1) * 3 + 2]),
@@ -173,15 +133,67 @@ export function buildStreamRibbon(
           tz,
           lerp(tangents[k * 3 + 2], tangents[(k + 1) * 3 + 2]),
           lerp(shares[k], shares[k + 1]),
-          along + run * t,
-          lastSegment && j === n
+          along + run * t
         );
+        rows++;
       }
       along += run;
+      ground += length;
+    }
+    endStrip();
+  }
+
+  const rows = rowData.length / ROW_FLOATS;
+  const strips = rows - stripRows.length;
+  if (strips <= 0) return null;
+
+  const half = stream.width / 2;
+  const count = rows * across;
+  const vertices = new Float32Array(count * 3);
+  const uvs = new Float32Array(count * 2);
+  const shareUvs = new Float32Array(count * 2);
+  const normals = new Float32Array(count * 3);
+  const indices = new Uint32Array(strips * columns * 6);
+  let q = 0;
+  let row = 0;
+  for (const n of stripRows) {
+    for (let i = 0; i < n; i++, row++) {
+      const p = row * ROW_FLOATS;
+      const [x, z, y, tx, tz, drop, share, along] = rowData.slice(
+        p,
+        p + ROW_FLOATS
+      );
+      for (let c = 0; c < across; c++) {
+        const s = -half + (2 * half * c) / columns;
+        const o = row * across + c;
+        vertices[o * 3] = x - tz * s;
+        vertices[o * 3 + 1] = y;
+        vertices[o * 3 + 2] = z + tx * s;
+        uvs[o * 2] = s;
+        uvs[o * 2 + 1] = along;
+        shareUvs[o * 2] = share;
+        normals[o * 3] = tx;
+        normals[o * 3 + 1] = drop;
+        normals[o * 3 + 2] = tz;
+        if (i + 1 < n && c < columns) {
+          const a = o;
+          const b = o + 1;
+          const d = o + across;
+          const e = o + across + 1;
+          indices[q++] = a;
+          indices[q++] = d;
+          indices[q++] = b;
+          indices[q++] = b;
+          indices[q++] = d;
+          indices[q++] = e;
+        }
+      }
     }
   }
   return { vertices, uvs, shares: shareUvs, normals, indices };
 }
+
+const ROW_FLOATS = 8;
 
 // Metres a second the surface moves where a stream moving at `speed` carries
 // `share` of its flow.
@@ -263,16 +275,50 @@ export function nearestStreamPoint(
   return found;
 }
 
-interface Ribbon {
-  lake: PouredLake;
+interface Curtain {
   mesh: Mesh;
-  pass: StreamPass;
+  pass: CurtainPass;
 }
 
-/** The ribbons of every poured stream, kept in step with the pours. */
+interface Ribbon {
+  lake: PouredLake;
+  mesh: Mesh | null;
+  pass: StreamPass | null;
+  falls: StreamFall[];
+  curtains: Curtain[];
+}
+
+/** A fall, with the stream it is part of. */
+export interface PouredFall {
+  stream: PouredStream;
+  fall: StreamFall;
+}
+
+/** A stream, with its falls in order down each run. */
+export interface StreamWithFalls {
+  stream: PouredStream;
+  falls: readonly StreamFall[];
+}
+
+/** The ribbons and curtains of every poured stream, kept in step with the
+ *  pours. */
 export class StreamRibbons {
   private ribbons = new Map<string, Ribbon>();
   private version = -1;
+  private _falls: PouredFall[] = [];
+  private _streams: StreamWithFalls[] = [];
+  /** Counts the times the falls changed. */
+  fallsVersion = 0;
+
+  /** Every fall of every stream. */
+  get falls(): readonly PouredFall[] {
+    return this._falls;
+  }
+
+  /** Every stream drawn, with its falls. Changes with `fallsVersion`. */
+  get streams(): readonly StreamWithFalls[] {
+    return this._streams;
+  }
 
   constructor(private readonly parent: Transform) {}
 
@@ -293,41 +339,109 @@ export class StreamRibbons {
 
     for (const [key, lake] of wanted) {
       if (this.ribbons.has(key)) continue;
-      const ribbon = this.build(lake);
-      if (ribbon) this.ribbons.set(key, ribbon);
+      this.ribbons.set(key, this.build(lake));
     }
+
+    this._falls = [];
+    this._streams = [];
+    for (const ribbon of this.ribbons.values()) {
+      const stream = ribbon.lake.stream!;
+      this._streams.push({ stream, falls: ribbon.falls });
+      for (const fall of ribbon.falls) this._falls.push({ stream, fall });
+    }
+    this.fallsVersion++;
   }
 
-  private build(lake: PouredLake): Ribbon | null {
+  private build(lake: PouredLake): Ribbon {
     const stream = lake.stream!;
-    const built = buildStreamRibbon(stream);
-    if (!built) return null;
+    const speed = streamSpeed(stream);
+    const falls = streamFalls(stream, speed);
+    const gaps: [number, number][][] = [];
+    for (const fall of falls) {
+      let r = 0;
+      while (stream.runs[r] !== fall.start) r++;
+      (gaps[r] ??= []).push([fall.lipAlong, fall.footAlong]);
+    }
+    const ribbon: Ribbon = {
+      lake,
+      mesh: null,
+      pass: null,
+      falls,
+      curtains: [],
+    };
+    const built = buildStreamRibbon(stream, ALONG_STEP, ACROSS_STEP, gaps);
+    if (built) {
+      const pass = new StreamPass();
+      pass.stream.halfWidth = stream.width / 2;
+      pass.stream.speed = speed;
+      ribbon.pass = pass;
+      ribbon.mesh = this.add(
+        built.vertices,
+        built.uvs,
+        built.shares,
+        built.normals,
+        built.indices,
+        pass
+      );
+    }
+    for (const fall of falls) {
+      const sheet = buildCurtain(stream, fall);
+      const pass = new CurtainPass();
+      pass.curtain.width = fall.width;
+      pass.curtain.speed = fall.speed;
+      pass.curtain.drop = fall.drop;
+      const mesh = this.add(
+        sheet.vertices,
+        sheet.uvs,
+        sheet.falls,
+        sheet.normals,
+        sheet.indices,
+        pass
+      );
+      ribbon.curtains.push({ mesh, pass });
+    }
+    return ribbon;
+  }
+
+  private add(
+    vertices: Float32Array,
+    uvs: Float32Array,
+    uvs1: Float32Array,
+    normals: Float32Array,
+    indices: Uint32Array,
+    pass: StreamPass | CurtainPass
+  ): Mesh {
     const geometry = new Geometry();
-    geometry.vertices = built.vertices;
-    geometry.uvs = built.uvs;
-    geometry.uvs1 = built.shares;
-    geometry.normals = built.normals;
-    geometry.indices = built.indices;
+    geometry.vertices = vertices;
+    geometry.uvs = uvs;
+    geometry.uvs1 = uvs1;
+    geometry.normals = normals;
+    geometry.indices = indices;
     geometry.autoComputeBVH = false;
-    const pass = new StreamPass();
-    pass.stream.halfWidth = stream.width / 2;
-    pass.stream.speed = streamSpeed(stream);
     const mesh = new Mesh(geometry, pass);
     mesh.castShadow = false;
     mesh.transform.layers.set(WATER_INTERACTION_LAYER);
     this.parent.addChild(mesh.transform);
-    return { lake, mesh, pass };
+    return mesh;
   }
 
   private drop(ribbon: Ribbon): void {
-    ribbon.mesh.transform.removeFromParent();
-    ribbon.mesh.geometry.dispose();
-    ribbon.pass.dispose();
+    const meshes = ribbon.curtains.map((c) => c.mesh);
+    if (ribbon.mesh) meshes.push(ribbon.mesh);
+    for (const mesh of meshes) {
+      mesh.transform.removeFromParent();
+      mesh.geometry.dispose();
+    }
+    ribbon.pass?.dispose();
+    for (const curtain of ribbon.curtains) curtain.pass.dispose();
   }
 
   dispose(): void {
     for (const ribbon of this.ribbons.values()) this.drop(ribbon);
     this.ribbons.clear();
+    this._falls = [];
+    this._streams = [];
+    this.fallsVersion++;
     this.version = -1;
   }
 }

@@ -20,7 +20,7 @@ pub mod water;
 pub use config::ClimateConfig;
 pub use far::FarMap;
 pub use heights::HeightGenerator;
-pub use lakes::{CellReport, Lake, Lakes};
+pub use lakes::{CellReport, Lakes, SeededPin};
 pub use paint::PaintMask;
 pub use pour::{Footprint, PourSettings, PourSource, WaterPin};
 pub use scatter::{ScatterGenerator, ScatterLayer, ScatterRequest};

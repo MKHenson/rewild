@@ -14,7 +14,7 @@ import { AtmosphereProps, readAtmosphere } from './AtmosphereSync';
 import { registerDebugCommands } from './debug';
 import { RigidBody, World } from '@dimforge/rapier3d-compat';
 import { TerrainEvent } from 'rewild-renderer/lib/renderers/terrain/TerrainRenderer';
-import { splashSeaImpact } from './effects/ParticleEffects';
+import { STREAM_EFFECTS, splashSeaImpact } from './effects/ParticleEffects';
 import { ScatterColliderStreamer } from './physics/ScatterColliderStreamer';
 import { registerScatterColliderCommands } from './debug/ScatterDebugCommands';
 import { bindScreenshotHotkey } from './ScreenshotHotkey';
@@ -112,6 +112,7 @@ export class GameManager {
       this.player.setCamera(this.renderer.camera);
       this.defaultAtmosphere = readAtmosphere(this.renderer);
       this.renderer.terrainRenderer.dispatcher.add(this.TerrainEventDelegate);
+      this.renderer.terrainRenderer.streamSpray.effects = STREAM_EFFECTS;
       await this.templateLoader.load();
 
       const source = await loadGameSource(projectId, levelId);
