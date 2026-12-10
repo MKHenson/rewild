@@ -5,15 +5,15 @@ import { fallDistanceGain, fallLevel } from './streamMapping';
 
 /** Seconds between searches for the loudest waterfall. */
 const SEARCH_EVERY = 0.25;
-/** Metres above the foot the sound comes from. */
-const ABOVE_FOOT = 1;
+/** Metres above the sheet the sound comes from. */
+const ABOVE_SHEET = 1;
 
 /** The streams' falls the sound reads. */
 export interface FallWater {
   readonly streamFalls: readonly PouredFall[];
 }
 
-/** A waterfall: a loop at the foot of the loudest curtain that falls far enough, louder with its flow and drop. */
+/** A waterfall: a loop at the point of the loudest curtain nearest the listener, for curtains that fall far enough, louder with their flow and drop. */
 export class StreamFallSound {
   private readonly _emitter: Emitter;
   private readonly _at = new Vector3();
@@ -48,15 +48,31 @@ export class StreamFallSound {
     for (const { fall } of water.streamFalls) {
       const level = fallLevel(fall.flow, fall.drop);
       if (level <= 0) continue;
-      const distance = Math.hypot(
-        fall.footX - listener.x,
-        fall.footY - listener.y,
-        fall.footZ - listener.z
-      );
+      const dx = fall.footX - fall.x;
+      const dy = fall.footY - fall.y;
+      const dz = fall.footZ - fall.z;
+      const length = dx * dx + dy * dy + dz * dz;
+      const t =
+        length > 0
+          ? Math.min(
+              1,
+              Math.max(
+                0,
+                ((listener.x - fall.x) * dx +
+                  (listener.y - fall.y) * dy +
+                  (listener.z - fall.z) * dz) /
+                  length
+              )
+            )
+          : 1;
+      const x = fall.x + dx * t;
+      const y = fall.y + dy * t;
+      const z = fall.z + dz * t;
+      const distance = Math.hypot(x - listener.x, y - listener.y, z - listener.z);
       const gain = level * fallDistanceGain(distance);
       if (gain <= this._gain) continue;
       this._gain = gain;
-      this._at.set(fall.footX, fall.footY + ABOVE_FOOT, fall.footZ);
+      this._at.set(x, y + ABOVE_SHEET, z);
     }
   }
 }

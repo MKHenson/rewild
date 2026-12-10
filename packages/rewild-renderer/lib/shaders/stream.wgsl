@@ -296,9 +296,11 @@ const FOAM_ALBEDO: f32 = 0.6;
 // share of the width the flow gives.
 const SWELL_LENGTH: f32 = 9.0;
 const SWELL_LEAST: f32 = 0.7;
-// It never swells past the width the flow gives, where the ground is cut
-// below the water (STREAM_BANK_CLEAR in StreamMap.ts).
 const SWELL_MOST: f32 = 1.0;
+// Metres each side it draws past the channel cut for it, so it covers the
+// ground falling away beside it, times share.y: none at a run's ends
+// (DRAWN_MARGIN in StreamRibbons.ts).
+const DRAWN_MARGIN: f32 = 3.5;
 // Share of the half-width the banks fray inward by, over two scales of
 // metres.
 const FRAY: f32 = 0.35;
@@ -364,7 +366,7 @@ fn vs(input: VertexInput) -> VertexOutput {
   let eye = length((uniforms.modelViewMatrix * vec4f(centre, 1.0)).xyz);
   let share = max(input.share.x, 1e-4);
   let swell = mix(SWELL_LEAST, SWELL_MOST, valueNoise(centre.xz / SWELL_LENGTH));
-  let half = max(stream.halfWidth, MIN_HALF_WIDTH) * swell * pow(share, WIDTH_PER_SHARE_EXPONENT);
+  let half = (max(stream.halfWidth, MIN_HALF_WIDTH) + DRAWN_MARGIN * input.share.y) * swell * pow(share, WIDTH_PER_SHARE_EXPONENT);
   let drawnHalf = max(half, MIN_HALF_WIDTH_PER_METRE * eye);
   let side = input.uv.x / max(stream.halfWidth, 1e-4) * drawnHalf;
   let white = smoothstep(WHITE_DROP_START, WHITE_DROP_FULL, input.downstream.y);

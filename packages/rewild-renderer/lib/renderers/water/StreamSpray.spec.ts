@@ -78,9 +78,11 @@ describe('streamEmitters', () => {
         expect(e.x < source.lipAlong || e.x > source.footAlong).toBe(true);
   });
 
-  it('throws nothing from a trickle', () => {
+  it('throws from a trickle only at its curtain', () => {
     expect(sprayFlowGain(0.001)).toBe(0);
-    expect(streamEmitters(poured(stream(cliffPoints, 0.001)))).toHaveLength(0);
+    const emitters = streamEmitters(poured(stream(cliffPoints, 0.001)));
+    expect(emitters.length).toBeGreaterThan(0);
+    for (const e of emitters) expect(e.layers).not.toContain('rapids');
   });
 });
 
