@@ -289,38 +289,16 @@ export interface ContinentConfig {
   coastalMoistureReach?: number;
 }
 
-// Lakes: at most one per cell of a coarse grid, placed and levelled from the
-// seed alone so any chunk can rebuild every lake that reaches it. Distances are
-// in samples; divide metres by TERRAIN_METERS_PER_SAMPLE.
+// Seeded pins: at most one per cell of a coarse grid, each with a flow picked
+// evenly on a log scale over the pin range, placed from the seed alone so any
+// chunk finds every pin near it. None stand in the sea. The pour decides what
+// each becomes. Distances are in samples; divide metres by
+// TERRAIN_METERS_PER_SAMPLE.
 export interface LakeConfig {
-  cellSize: number; // side of a lake cell
+  cellSize: number; // side of a pin cell
   seedSalt: number;
-  chance: number; // 0..1: share of cells that try to hold a lake
-  radius: SelectorBand; // shore radius, picked per lake from this range
-  irregularity: number; // 0..0.5: how far the shore wanders from a circle, as a share of the radius
-  bank: number; // > 1: the bank reaches this multiple of the shore radius; the rim is sampled there
-  depth: SelectorBand; // metres at the centre, picked per lake from this range
-  margin: number; // metres the lip stands above the level
-  maxRimSlope: number; // degrees: rim height spread over the rim radius; a steeper site is rejected
-  maxLagoonSlope: number; // degrees: the same for a lagoon, over its dry rim only
-  // 0..1: share of candidates that fall out at sea which slide ashore to try
-  // for a lagoon instead of being dropped.
-  lagoonChance: number;
-  lagoonRadius: SelectorBand; // shore radius of a lagoon slid ashore
-  // Past the bank, as a multiple of the shore radius: where a lip raised to
-  // hold the water eases back down to the ground.
-  moraine: number;
-  spacing: number; // shore kept between the banks of neighbouring lakes
-  // Omitted ⇒ a site too steep for a lake stays dry.
-  tarns?: TarnConfig;
-}
-
-// A small lake in a cirque, tried where a site is too steep for a lake. Its
-// level sits part way up the rim, and a lip dams the downhill side.
-export interface TarnConfig {
-  radius: SelectorBand; // shore radius, in samples
-  maxRimSlope: number; // degrees; steeper sites stay dry
-  lipShare: number; // 0..1: how far up the rim's spread the level sits
+  chance: number; // 0..1: share of cells that hold a pin
+  spacing: number; // least distance between two pins
 }
 
 // Beaches: sand where the ocean is close, by height above sea level and slope.

@@ -12,7 +12,7 @@ use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 
 use crate::climate::ocean_coverage;
-use crate::lakes::{field_origin, Lake, Lakes};
+use crate::lakes::{field_origin, lake_to_world, SeededPin};
 use crate::stream::{run, Stream};
 use crate::water::{water_map_size, PouredWater, OCEAN_WATER};
 use crate::HeightGenerator;
@@ -584,18 +584,16 @@ pub(crate) fn flood<S: PourSource>(
     (print, under)
 }
 
-/// Heights as the generator builds a chunk, lakes carved, except where
-/// `known` holds a chunk's own: a sculpted one. The sea stands where the ocean
-/// covers ground below sea level, judged before lakes are carved, so a
-/// lagoon's bowl is not sea.
+/// Heights as the generator builds a chunk, except where `known` holds a
+/// chunk's own: a sculpted one. The sea stands where the ocean covers ground
+/// below sea level.
 pub struct GeneratedSource<'a> {
     ground: &'a HeightGenerator,
-    lakes: Option<Lakes<'a>>,
     chunk_size: usize,
     ocean: bool,
     known: HashMap<(i32, i32), Vec<f32>>,
-    /// Per generated chunk, its carved heights and the ground before carving.
-    generated: HashMap<(i32, i32), (Vec<f32>, Vec<f32>)>,
+    /// Per generated chunk, its heights.
+    generated: HashMap<(i32, i32), Vec<f32>>,
     /// Every chunk read, in the order first read.
     pub read: Vec<(i32, i32)>,
 }
@@ -605,7 +603,6 @@ impl<'a> GeneratedSource<'a> {
         let climate = ground.climate();
         Self {
             ground,
-            lakes: Lakes::of(ground),
             chunk_size,
             ocean: climate.continent.is_some() && climate.water.iter().any(|w| w.name == OCEAN_WATER),
             known,
@@ -618,25 +615,17 @@ impl<'a> GeneratedSource<'a> {
         (c * (self.chunk_size as i32 - 1)) as f64
     }
 
-    /// Chunk (cx, cy)'s heights, and the ground the sea is judged on.
-    fn chunk(&mut self, cx: i32, cy: i32) -> (&[f32], &[f32]) {
+    /// Chunk (cx, cy)'s heights.
+    fn chunk(&mut self, cx: i32, cy: i32) -> &[f32] {
         if !self.read.contains(&(cx, cy)) {
             self.read.push((cx, cy));
         }
         if let Some(known) = self.known.get(&(cx, cy)) {
-            return (known, known);
+            return known;
         }
         let (size, ox, oy) = (self.chunk_size, self.offset(cx), self.offset(cy));
-        let (ground, lakes) = (self.ground, &self.lakes);
-        let (carved, uncarved) = self.generated.entry((cx, cy)).or_insert_with(|| {
-            let uncarved = ground.generate(size, size, ox, oy);
-            let mut carved = uncarved.clone();
-            if let Some(lakes) = lakes {
-                lakes.carve(&mut carved, size, size, ox, oy);
-            }
-            (carved, uncarved)
-        });
-        (carved, uncarved)
+        let ground = self.ground;
+        self.generated.entry((cx, cy)).or_insert_with(|| ground.generate(size, size, ox, oy))
     }
 
     /// The ground at world sample (i, j).
@@ -646,7 +635,7 @@ impl<'a> GeneratedSource<'a> {
         let (tx, ty) = (a.div_euclid(span), b.div_euclid(span));
         let size = self.chunk_size;
         let (x, y) = ((a - tx * span) as usize, (b - ty * span) as usize);
-        self.chunk(tx, -ty).0[x + y * size]
+        self.chunk(tx, -ty)[x + y * size]
     }
 
     /// The lowest sample reached by stepping downhill from (i, j), at most
@@ -676,8 +665,8 @@ impl PourSource for GeneratedSource<'_> {
         water.fill(f32::NAN);
         let (size, ocean, ground) = (self.chunk_size, self.ocean, self.ground);
         let origin = field_origin(size, size, self.offset(cx), self.offset(cy));
-        let (carved, uncarved) = self.chunk(cx, cy);
-        heights.copy_from_slice(carved);
+        let chunk = self.chunk(cx, cy);
+        heights.copy_from_slice(chunk);
         let Some(continent) = ground.climate().continent.as_ref().filter(|_| ocean) else {
             return;
         };
@@ -686,7 +675,7 @@ impl PourSource for GeneratedSource<'_> {
         for y in 0..size {
             for x in 0..size {
                 let s = x + y * size;
-                if uncarved[s] < sea_level && ocean_coverage(continent, grid.at(x as f64 + origin.0, y as f64 + origin.1).continent) > 0.0 {
+                if heights[s] < sea_level && ocean_coverage(continent, grid.at(x as f64 + origin.0, y as f64 + origin.1).continent) > 0.0 {
                     water[s] = sea_level;
                 }
             }
@@ -698,31 +687,17 @@ impl PourSource for GeneratedSource<'_> {
     }
 }
 
-// Samples a generated lake's pin may step downhill to find its floor.
-const PIN_SETTLE_STEPS: usize = 64;
-
-/// A generated lake's pin: at its centre, settled onto the lowest ground
-/// there, with the flow to fill everything it shapes.
-pub fn lake_pin(source: &mut GeneratedSource, lake: &Lake) -> ((i32, i32), f64) {
-    let mps = source.ground.meters_per_sample();
-    let start = source.downhill((lake.u + 0.5).round() as i32, (lake.v + 0.5).round() as i32, PIN_SETTLE_STEPS);
-    let reach = lake.reach * mps;
-    let flow = std::f64::consts::PI * reach * reach * source.ground.climate().evaporation / largest_area(1.0, 1.0);
-    (start, flow)
-}
-
-/// Pours generated `lake` over the generator's heights and `known` ones.
-/// Returns the footprint, its stream and every chunk the pour read.
-pub fn pour_lake(
+/// Pours seeded `pin` over the generator's heights and `known` ones, as a
+/// placed pin of its flow at its place pours. Returns the footprint, its
+/// stream and every chunk the pour read.
+pub fn pour_seeded(
     ground: &HeightGenerator,
     settings: &PourSettings,
-    lake: &Lake,
+    pin: &SeededPin,
     known: HashMap<(i32, i32), Vec<f32>>,
 ) -> (Footprint, Option<Stream>, Vec<(i32, i32)>) {
-    let mut source = GeneratedSource::new(ground, settings.chunk_size, known);
-    let (start, flow) = lake_pin(&mut source, lake);
-    let (footprint, stream) = pour_at_running(&mut source, settings, start, flow);
-    (footprint, stream, source.read)
+    let (x, z) = lake_to_world(pin.u, pin.v, settings.meters_per_sample);
+    pour_pin(ground, settings, &WaterPin { x, z, flow: pin.flow }, known)
 }
 
 /// The body ID of placed pin `id`. Never the ocean's or a generated lake's.

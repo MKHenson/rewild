@@ -7,7 +7,7 @@
 
 use crate::climate::{ocean_coverage, ClimateGrid};
 use crate::config::ContinentConfig;
-use crate::lakes::{field_origin, Lake, Lakes, OCEAN_BODY_ID};
+use crate::lakes::{field_origin, OCEAN_BODY_ID};
 use crate::pour::ChunkCoverage;
 use crate::grid::sample_bilinear;
 use crate::stream::{StreamLine, StreamMap};
@@ -255,7 +255,6 @@ fn water_type(names: &[String], name: &str) -> Option<usize> {
 /// The water of one chunk: the ocean from the continent and the pours that
 /// reach it.
 pub struct WaterSampler {
-    lakes: Vec<Lake>,
     pours: Vec<PouredWater>,
     streams: Vec<StreamLine>,
     stream_map: OnceCell<StreamMap>,
@@ -279,7 +278,6 @@ impl WaterSampler {
         let names: Vec<String> = climate.water.iter().map(|w| w.name.clone()).collect();
         let origin = field_origin(chunk_size, chunk_size, offset_x, offset_y);
         Self {
-            lakes: Lakes::of(ground).map_or_else(Vec::new, |l| l.in_field(chunk_size, chunk_size, offset_x, offset_y)),
             pours: unsubmerged(water.pours),
             streams: water.streams,
             stream_map: OnceCell::new(),
@@ -328,11 +326,6 @@ impl WaterSampler {
             level += corner * w;
         }
         level
-    }
-
-    /// The generated lakes that shape the chunk's ground.
-    pub fn lakes(&self) -> &[Lake] {
-        &self.lakes
     }
 
     // The ocean's coverage at chunk sample (x, y), with an ocean type.
@@ -460,7 +453,6 @@ pub struct ResolvedWater {
     /// RGBA8 palette weights, written where coverage > 0.
     pub type_weights: Vec<u8>,
     pub body_ids: Vec<u32>,
-    pub lakes: Vec<Lake>,
     pub covered: bool,
 }
 
@@ -507,7 +499,7 @@ fn resolve_sampled(sampler: WaterSampler, step: usize) -> ResolvedWater {
             }
         }
     }
-    ResolvedWater { size, step, coverage, levels, type_weights, body_ids, lakes: sampler.lakes, covered }
+    ResolvedWater { size, step, coverage, levels, type_weights, body_ids, covered }
 }
 
 /// A chunk's water map. Levels and heights are f16 bits relative to the
@@ -717,10 +709,7 @@ fn shore_distance(
                     continue;
                 }
                 let (u, v) = (x + origin.0, y + origin.1);
-                let mut height = ground.height_on(&sampler.grid, u, v);
-                for lake in sampler.lakes() {
-                    height = lake.carve(u, v, height);
-                }
+                let height = ground.height_on(&sampler.grid, u, v);
                 if height >= point.level {
                     wide_dist[w] = 0.0;
                 }

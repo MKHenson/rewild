@@ -6,6 +6,8 @@ export const WATER_PINS_VERSION = 1;
 
 /** Cubic metres a second a new pin starts with. */
 export const DEFAULT_PIN_FLOW = 0.05;
+/** The least and most cubic metres a second a pin carries. Seeded pins pick
+ *  theirs between them (PIN_FLOW_MIN and PIN_FLOW_MAX in lakes.rs). */
 export const PIN_FLOW_MIN = 0.0005;
 export const PIN_FLOW_MAX = 5;
 
