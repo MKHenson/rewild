@@ -25,7 +25,8 @@ export interface StreamRibbon {
   /** (metres across from the centre line at full flow, metres the water
    *  would run downstream at the stream's speed in the time it takes). */
   uvs: Float32Array;
-  /** (share of the stream's flow, 0). */
+  /** (share of the stream's flow, share of DRAWN_MARGIN drawn: none at a
+   *  run's ends). */
   shares: Float32Array;
   /** The direction downstream, per vertex. */
   normals: Float32Array;
@@ -41,12 +42,19 @@ const ALONG_STEP = 0.5;
 const ACROSS_STEP = 0.5;
 const MAX_COLUMNS = 24;
 const WIDEST_SWELL = 1;
+// Metres each side the shader draws it past its width (DRAWN_MARGIN in
+// stream.wgsl), and metres from a run's ends over which that grows from none,
+// so it does not reach past where the stream meets a lake.
+const DRAWN_MARGIN = 3.5;
+const MARGIN_TAPER = 8;
 const MIN_DRAWN_WIDTH = 2;
 
 /**
  * A ribbon `stream.width` across along each run of `stream`, at its surface:
  * a grid of rows at most `alongStep` metres apart down each run, each of
- * columns at most `acrossStep` metres apart. Normals hold the direction
+ * columns at most `acrossStep` metres apart. Rows lie across the direction
+ * over half the drawn width either side, so on a tight bend they do not
+ * cross. Normals hold the direction
  * downstream in x and z, and in y the drop per metre along it. Where the
  * stream carries less of its flow it moves slower, so the distance
  * downstream in its uvs stretches by the stream's speed over the speed there:
@@ -62,7 +70,8 @@ export function buildStreamRibbon(
   gaps: readonly (readonly (readonly [number, number])[] | undefined)[] = []
 ): StreamRibbon | null {
   const { points, runs, shares } = stream;
-  const span = Math.max(stream.width, MIN_DRAWN_WIDTH) * WIDEST_SWELL;
+  const span =
+    (Math.max(stream.width, MIN_DRAWN_WIDTH) + 2 * DRAWN_MARGIN) * WIDEST_SWELL;
   const columns = Math.min(
     MAX_COLUMNS,
     Math.max(1, Math.ceil(span / acrossStep))
@@ -70,7 +79,7 @@ export function buildStreamRibbon(
   const across = columns + 1;
   const speed = streamSpeed(stream);
   const tangents = new Float32Array(points.length);
-  // Per row: x, z, y, tx, tz, drop, share, along.
+  // Per row: x, z, y, tx, tz, drop, share, along, margin.
   const rowData: number[] = [];
   const stripRows: number[] = [];
 
@@ -78,14 +87,34 @@ export function buildStreamRibbon(
     const start = runs[r];
     const end = runs[r + 1];
     if (end - start < 2) continue;
+    const at = new Float64Array(end - start);
+    for (let k = start + 1; k < end; k++)
+      at[k - start] =
+        at[k - start - 1] +
+        Math.hypot(
+          points[k * 3] - points[(k - 1) * 3],
+          points[k * 3 + 1] - points[(k - 1) * 3 + 1]
+        );
+    let back = start;
+    let ahead = start;
     for (let k = start; k < end; k++) {
       const prev = Math.max(k - 1, start);
       const next = Math.min(k + 1, end - 1);
-      const tx = points[next * 3] - points[prev * 3];
-      const tz = points[next * 3 + 1] - points[prev * 3 + 1];
-      const length = Math.hypot(tx, tz) || 1;
-      tangents[k * 3] = tx / length;
-      tangents[k * 3 + 1] = tz / length;
+      const here = at[k - start];
+      while (here - at[back - start] > span / 2) back++;
+      while (ahead + 1 < end && at[ahead - start] - here < span / 2) ahead++;
+      const from = Math.min(back, prev);
+      const to = Math.max(ahead, next);
+      const tx = points[to * 3] - points[from * 3];
+      const tz = points[to * 3 + 1] - points[from * 3 + 1];
+      const turn = Math.hypot(tx, tz) || 1;
+      const length =
+        Math.hypot(
+          points[next * 3] - points[prev * 3],
+          points[next * 3 + 1] - points[prev * 3 + 1]
+        ) || 1;
+      tangents[k * 3] = tx / turn;
+      tangents[k * 3 + 1] = tz / turn;
       tangents[k * 3 + 2] =
         (points[prev * 3 + 2] - points[next * 3 + 2]) / length;
     }
@@ -120,6 +149,10 @@ export function buildStreamRibbon(
           continue;
         }
         const lerp = (a: number, b: number) => a + (b - a) * t;
+        const m = Math.min(
+          Math.min(here, at[end - 1 - start] - here) / MARGIN_TAPER,
+          1
+        );
         let tx = lerp(tangents[k * 3], tangents[(k + 1) * 3]);
         let tz = lerp(tangents[k * 3 + 1], tangents[(k + 1) * 3 + 1]);
         const turn = Math.hypot(tx, tz) || 1;
@@ -133,7 +166,8 @@ export function buildStreamRibbon(
           tz,
           lerp(tangents[k * 3 + 2], tangents[(k + 1) * 3 + 2]),
           lerp(shares[k], shares[k + 1]),
-          along + run * t
+          along + run * t,
+          m * m * (3 - 2 * m)
         );
         rows++;
       }
@@ -159,7 +193,7 @@ export function buildStreamRibbon(
   for (const n of stripRows) {
     for (let i = 0; i < n; i++, row++) {
       const p = row * ROW_FLOATS;
-      const [x, z, y, tx, tz, drop, share, along] = rowData.slice(
+      const [x, z, y, tx, tz, drop, share, along, margin] = rowData.slice(
         p,
         p + ROW_FLOATS
       );
@@ -172,6 +206,7 @@ export function buildStreamRibbon(
         uvs[o * 2] = s;
         uvs[o * 2 + 1] = along;
         shareUvs[o * 2] = share;
+        shareUvs[o * 2 + 1] = margin;
         normals[o * 3] = tx;
         normals[o * 3 + 1] = drop;
         normals[o * 3 + 2] = tz;
@@ -193,7 +228,7 @@ export function buildStreamRibbon(
   return { vertices, uvs, shares: shareUvs, normals, indices };
 }
 
-const ROW_FLOATS = 8;
+const ROW_FLOATS = 9;
 
 // Metres a second the surface moves where a stream moving at `speed` carries
 // `share` of its flow.
