@@ -57,6 +57,8 @@ beach, in a climate's `coast`).
 
 ## Lakes, tarns and lagoons
 
+> **Now replaced.** Lakes now come from water pins poured over the terrain, not carved bowls. See [Watershed](./watershed.md) for the new system.
+
 The world is divided into large **lake cells**. The seed decides if a cell has a lake, where its
 centre is, and how big and deep it is. Any chunk can work out every lake that touches it, so a
 lake never needs data from far away.
@@ -111,6 +113,8 @@ fades with depth, how much the wind moves it, how big its waves are and how much
 Where two kinds meet, they blend.
 
 ### Water bodies
+
+> **Now replaced.** Water bodies and spill heights are gone. A lake's level comes from its pour. See [Watershed](./watershed.md) for the new system.
 
 Every lake is a **body** with an ID, a level and a **spill height**: the lowest point of its rim,
 where it would overflow. A lake the seed makes is never saved, because the seed makes it again. A
@@ -265,6 +269,8 @@ Water you edit counts too, so reeds follow a shore you have changed.
 
 ## The water brush in the Editor
 
+> **Now replaced.** The water brush is gone. Water is placed with the water pin tool, and the water follows the terrain. See [Watershed](./watershed.md) for the new system.
+
 Open it with the **droplets** button in the editor ribbon, next to sculpt, biome paint and scatter.
 A small panel shows over the viewport. It shows only the controls the chosen brush uses, and what
 the brush last did.
@@ -334,6 +340,8 @@ the GPU a few frames late.
 
 ## Saving & sync
 
+> **Now replaced.** Water edits and water bodies are no longer saved. Only a level's water pins are. See [Watershed](./watershed.md) for the new system.
+
 Water edits save in the same way as terrain edits:
 
 - Water the seed makes is never saved. The engine makes it again.
@@ -359,6 +367,8 @@ The perf panel shows the water's GPU time under `gpu/water`. See
 ---
 
 ## Debugger / console functions
+
+> **Now replaced.** `waterBody`, `addWater`, `removeWater`, `resetWater` and `settleWater` are gone. See [Watershed](./watershed.md) for the new system.
 
 Type these in the browser console. Most of the scale commands take a number, with 1 as the
 normal look.
