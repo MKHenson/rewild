@@ -58,7 +58,7 @@ The comparison images start from `granite-pebble-01`.
 How many stones are in one cluster. Each stone gets its own part of the texture, so the texture
 gets larger with this number. Only clusters with the same count can share one texture set.
 
-Default: `12`. `granite-pebble-01` uses `7`.
+Default: `12`. The shipped templates use `1`, a single stone per model, and get their size range from `scaleMin` and `scaleMax`.
 
 ![pebblesPerModel 3, 7 and 20](images/pebble-pebblesPerModel.webp)
 
@@ -76,7 +76,7 @@ Default: `0.4`. Range: 0 to 1.
 How far apart the stones are. `1` puts them against each other. `2` leaves one stone's width of
 ground between them. `3` makes a thin scatter.
 
-Default: `1`. `granite-pebble-01` uses `1.5`.
+Default: `1`.
 
 ![pebbleSpacing 1, 1.5 and 3](images/pebble-pebbleSpacing.webp)
 

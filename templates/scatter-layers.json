@@ -41,18 +41,18 @@
     "cullDistance": 120,
     "jitter": {
       "scale": {
-        "from": 1,
+        "from": 0.4,
         "to": 1.2
       },
       "yaw": {
         "from": 0,
         "to": 360
       },
-      "tilt": 3
+      "tilt": 12
     },
     "alignToNormal": 1,
-    "yOffset": -0.025,
-    "footprint": 2.7,
+    "yOffset": -0.006,
+    "footprint": 3,
     "castShadow": false
   },
   "alien_plant": {
@@ -1292,18 +1292,18 @@
     "cullDistance": 120,
     "jitter": {
       "scale": {
-        "from": 1,
+        "from": 0.4,
         "to": 1.2
       },
       "yaw": {
         "from": 0,
         "to": 360
       },
-      "tilt": 2
+      "tilt": 11
     },
     "alignToNormal": 1,
-    "yOffset": -0.031,
-    "footprint": 3.7,
+    "yOffset": -0.008,
+    "footprint": 3,
     "castShadow": false
   },
   "sandstone_cobbles_01": {
@@ -1315,18 +1315,18 @@
     "cullDistance": 120,
     "jitter": {
       "scale": {
-        "from": 1,
+        "from": 0.4,
         "to": 1.2
       },
       "yaw": {
         "from": 0,
         "to": 360
       },
-      "tilt": 4
+      "tilt": 12
     },
     "alignToNormal": 1,
-    "yOffset": -0.019,
-    "footprint": 2.5,
+    "yOffset": -0.005,
+    "footprint": 3,
     "castShadow": false
   },
   "granite_pebble_snow_01": {
@@ -1338,18 +1338,18 @@
     "cullDistance": 120,
     "jitter": {
       "scale": {
-        "from": 1,
+        "from": 0.4,
         "to": 1.2
       },
       "yaw": {
         "from": 0,
         "to": 360
       },
-      "tilt": 3
+      "tilt": 12
     },
     "alignToNormal": 1,
-    "yOffset": -0.023,
-    "footprint": 2.5,
+    "yOffset": -0.006,
+    "footprint": 3,
     "castShadow": false
   },
   "sandstone_04": {
