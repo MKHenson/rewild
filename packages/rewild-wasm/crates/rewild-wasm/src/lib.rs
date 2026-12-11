@@ -207,6 +207,7 @@ pub struct ScatterRequestData {
     with_ids: bool,
     water: terrain::ChunkWater,
     shore: Option<OwnedMask>,
+    ground: Option<Vec<f32>>,
 }
 
 #[wasm_bindgen]
@@ -259,6 +260,13 @@ impl ScatterRequestData {
     pub fn set_shore(&mut self, shore: Vec<u8>, size: u32, step: u32) -> Result<(), JsError> {
         self.shore = Some(owned_mask(shore, size, step)?);
         Ok(())
+    }
+
+    /// The chunk's ground as its mesh is drawn, sunk under streams, which
+    /// instances stand on. One per LOD-0 sample.
+    #[wasm_bindgen(js_name = setGround)]
+    pub fn set_ground(&mut self, ground: Vec<f32>) {
+        self.ground = Some(ground);
     }
 }
 
@@ -1016,6 +1024,7 @@ impl TerrainGenerator {
             with_ids: request_data.with_ids,
             water: request_data.water,
             shore: request_data.shore.as_ref().map(OwnedMask::view),
+            ground: request_data.ground.as_deref(),
         };
         self.scatter
             .generate(&self.heights, heights, chunk_size as usize, offset_x, offset_y, request)

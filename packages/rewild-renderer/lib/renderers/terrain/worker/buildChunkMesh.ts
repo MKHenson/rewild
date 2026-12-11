@@ -65,8 +65,8 @@ export interface BuildChunkMeshRequest {
   // The chunk's resident shore distance, for the splat and scatter when
   // skipWater leaves the water map out.
   shore?: Uint8Array;
-  // The chunk's stream apron coverage and surface, for carving the mesh when
-  // skipWater leaves the stream map out.
+  // The chunk's stream apron coverage and surface, for carving the mesh and
+  // standing scatter on it when skipWater leaves the stream map out.
   streamCoverage?: Uint8Array;
   streamSurface?: Float32Array;
 }
@@ -333,6 +333,10 @@ export function buildChunkMesh(
         seaLevel,
         pours: request.pours ?? null,
         shore,
+        stream:
+          coverage && surface
+            ? { apronCoverage: coverage, apronSurface: surface }
+            : null,
       })
     : [];
   if (request.scatter) lap('scatter');

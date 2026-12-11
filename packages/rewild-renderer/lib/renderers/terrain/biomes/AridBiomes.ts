@@ -1,4 +1,5 @@
 import type { BiomeParams } from './BiomeTypes';
+import { TAN_LAKE_STONES, TAN_STREAM_STONES } from './SharedRules';
 
 // The arid answer to MOUNTAIN: different rock, and sand drifting *up* against
 // the massif's feet where snow settles on peaks — hence the inverted band.
@@ -62,6 +63,8 @@ export const DESERT_MOUNTAIN: BiomeParams = {
   ],
   // Weathered blocks, collecting on the flanks and skirts rather than the crest.
   scatter: [
+    ...TAN_STREAM_STONES,
+    ...TAN_LAKE_STONES,
     {
       layer: 'sandstone_01',
       density: 0.05,
@@ -122,6 +125,8 @@ export const DESERT: BiomeParams = {
   // Almost bare: a dune crest is moving sand, so the inverted height band puts
   // what little there is down in the pans.
   scatter: [
+    ...TAN_STREAM_STONES,
+    ...TAN_LAKE_STONES,
     {
       layer: 'palm_01',
       density: 0.35,
@@ -227,4 +232,5 @@ export const BEACH_SAND: BiomeParams = {
       height: { from: 0, to: 60 },
     },
   ],
+  scatter: [...TAN_STREAM_STONES, ...TAN_LAKE_STONES],
 };

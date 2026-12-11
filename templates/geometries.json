@@ -281,5 +281,47 @@
   "kelp-02": {
     "type": "gltf",
     "url": "nature/kelp/kelp-giant/kelp-02.glb"
+  },
+  "river-granite-01": {
+    "type": "gltf",
+    "url": "nature/rocks/river-granite/river-granite-01.glb",
+    "lods": [
+      "nature/rocks/river-granite/river-granite-01.lod1.glb"
+    ]
+  },
+  "river-granite-02": {
+    "type": "gltf",
+    "url": "nature/rocks/river-granite/river-granite-02.glb",
+    "lods": [
+      "nature/rocks/river-granite/river-granite-02.lod1.glb"
+    ]
+  },
+  "river-tan-01": {
+    "type": "gltf",
+    "url": "nature/rocks/river-tan/river-tan-01.glb",
+    "lods": [
+      "nature/rocks/river-tan/river-tan-01.lod1.glb"
+    ]
+  },
+  "river-tan-02": {
+    "type": "gltf",
+    "url": "nature/rocks/river-tan/river-tan-02.glb",
+    "lods": [
+      "nature/rocks/river-tan/river-tan-02.lod1.glb"
+    ]
+  },
+  "river-tan-03": {
+    "type": "gltf",
+    "url": "nature/rocks/river-tan/river-tan-03.glb",
+    "lods": [
+      "nature/rocks/river-tan/river-tan-03.lod1.glb"
+    ]
+  },
+  "river-tan-04": {
+    "type": "gltf",
+    "url": "nature/rocks/river-tan/river-tan-04.glb",
+    "lods": [
+      "nature/rocks/river-tan/river-tan-04.lod1.glb"
+    ]
   }
 }

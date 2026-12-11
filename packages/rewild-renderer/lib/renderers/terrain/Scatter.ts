@@ -8,6 +8,7 @@ import { ScatterKillSet } from './ScatterKillSet';
 import { terrainGenerator } from './TerrainGenerator';
 import { WATER_MAP_STEP } from './WaterMap';
 import { PouredLake, chunkWaterData } from './WaterPours';
+import { StreamMap, carveStreams } from './StreamMap';
 
 // Per-chunk scatter placement: which instances of which layer stand where.
 // Placed in Rust (crates/terrain/src/scatter.rs).
@@ -76,6 +77,10 @@ export interface ScatterChunkOptions {
   /** The chunk's water map shore distance (WaterMap.shore), read by rules
    *  with a `shore` selector. Without it every point is 0 m from shore. */
   shore?: Uint8Array | null;
+  /** The chunk's stream map apron (StreamMap.apronCoverage and
+   *  apronSurface). Instances stand on the ground sunk under its streams, as
+   *  the mesh is drawn. */
+  stream?: Pick<StreamMap, 'apronCoverage' | 'apronSurface'> | null;
 }
 
 /**
@@ -120,6 +125,18 @@ export function scatterChunk(
       shore,
       paintMaskSize(chunkSize, WATER_MAP_STEP),
       WATER_MAP_STEP
+    );
+  const stream = options?.stream;
+  if (stream)
+    request.setGround(
+      carveStreams(
+        heights,
+        chunkSize,
+        0,
+        chunkSize,
+        stream.apronCoverage,
+        stream.apronSurface
+      )
     );
 
   const built = terrainGenerator(seed, climate, options?.seaLevel ?? 0).scatter(

@@ -179,6 +179,8 @@ Each template is a full config. Run it as it is, or copy it to start a new model
 | `granite-01` to `granite-03` | rock | Granite boulders. `granite-03` has snow. |
 | `sandstone-01` to `sandstone-04` | rock | Sandstone rocks. `sandstone-04` has clear layers. |
 | `basalt-01` | rock | A vesicular basalt boulder, with gas holes. |
+| `river-granite-01`, `river-granite-02` | rock | Round, water-worn granite boulders for streams. `river-granite-01` writes the textures. |
+| `river-tan-01` to `river-tan-04` | rock | Round, water-worn boulders between granite and tan brown, for lakes and arid streams. `river-tan-01` writes the textures. |
 | `granite-pebble-01` | pebble | Seven granite cobbles. |
 | `granite-scree-01` | pebble | Twelve sharp fragments for steep ground. |
 | `granite-pebble-snow-01` | pebble | Cobbles with snow on top. |
