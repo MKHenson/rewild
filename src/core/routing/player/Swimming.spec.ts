@@ -3,6 +3,8 @@ import {
   DEAD_RISE_SPEED,
   DIVE_SPEED,
   FLOAT_SNAP,
+  LEDGE_CLEARANCE,
+  LEDGE_REACH,
   RISE_SPEED,
   SWIM_BELOW_EYE,
   SWIM_EYE_ABOVE,
@@ -13,6 +15,7 @@ import {
   holdHeight,
   isSwimming,
   keepsSwimming,
+  ledgeClimb,
   swimDepth,
   swimStep,
   wadeSpeedShare,
@@ -156,5 +159,17 @@ describe('deadFloatStep', () => {
 
   it('sinks back down as a wave passes', () => {
     expect(deadFloatStep(0.5, 0, 1 / 60)).toBeLessThan(0);
+  });
+});
+
+describe('ledgeClimb', () => {
+  it('climbs onto a ledge above the feet and within reach of the surface', () => {
+    expect(ledgeClimb(0.5, -0.6, 0)).toBeCloseTo(0.5 + LEDGE_CLEARANCE);
+    expect(ledgeClimb(-0.3, -0.6, 0)).toBeCloseTo(-0.3 + LEDGE_CLEARANCE);
+  });
+
+  it('ignores ground below the feet and ledges out of reach', () => {
+    expect(ledgeClimb(-0.7, -0.6, 0)).toBeNaN();
+    expect(ledgeClimb(LEDGE_REACH + 0.1, -0.6, 0)).toBeNaN();
   });
 });

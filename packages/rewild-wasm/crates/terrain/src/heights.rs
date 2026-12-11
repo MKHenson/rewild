@@ -6,7 +6,7 @@
 //! neighbouring chunks agree exactly where they meet.
 
 use crate::climate::{
-    continent_land_weight, continent_seabed_depth, reachable_biomes, resolve_biomes, BiomeBlend, ClimateField, ClimateGrid,
+    continent_land_weight, reachable_biomes, seabed_depth, shallows_land_scale, MAX_SHALLOWS, resolve_biomes, BiomeBlend, ClimateField, ClimateGrid,
     ClimateSample,
 };
 use crate::config::{ClimateConfig, Deformation, Octaves};
@@ -292,6 +292,8 @@ pub struct HeightGenerator {
     meters_per_sample: f64,
     /// Erosion passes: the most any biome asks for.
     passes: usize,
+    /// Seeded offsets of each kind of shallows' hill noise.
+    hill_offsets: [(f64, f64); MAX_SHALLOWS],
 }
 
 impl HeightGenerator {
@@ -317,6 +319,17 @@ impl HeightGenerator {
             .unwrap_or(0);
         Ok(Self {
             field: ClimateField::new(seed, &climate),
+            hill_offsets: {
+                let mut out = [(0.0, 0.0); MAX_SHALLOWS];
+                if let Some(c) = &climate.continent {
+                    for (o, s) in out.iter_mut().zip(&c.shallows) {
+                        let mut rng = ParkMiller::new(seed + s.seed_salt + 1.0);
+                        let x = rng.offset();
+                        *o = (x, rng.offset());
+                    }
+                }
+                out
+            },
             simplex: Simplex::new(seed),
             climate,
             prepared,
@@ -381,10 +394,30 @@ impl HeightGenerator {
         let values = grid.at(x, y);
         if let Some(continent) = &self.climate.continent {
             if continent_land_weight(continent, values.continent) <= 0.0 {
-                return self.sea_level - continent_seabed_depth(continent, values.continent);
+                return self.sea_level - self.seabed_depth(x, y, &values);
             }
         }
         self.sample_with(x, y, &values).height
+    }
+
+    /// Metres below sea level of the sea bed at (x, y). 0 with no continent.
+    fn seabed_depth(&self, x: f64, y: f64, values: &ClimateSample) -> f64 {
+        let Some(continent) = &self.climate.continent else {
+            return 0.0;
+        };
+        let mut hills = [0.0; MAX_SHALLOWS];
+        if values.continent < continent.coast {
+            for (i, s) in continent.shallows.iter().enumerate() {
+                if values.shallows[i] <= 0.0 {
+                    continue;
+                }
+                let (ox, oy) = self.hill_offsets[i];
+                let (hx, hy) = ((x + ox) / s.hill_scale, (y - oy) / s.hill_scale);
+                let pair = self.simplex.noise2(F64x2::new(hx, hx * 2.03 + 17.3), F64x2::new(hy, hy * 2.03 - 5.1));
+                hills[i] = (pair[0] + pair[1] * 0.5) / 1.5;
+            }
+        }
+        seabed_depth(continent, values.continent, &values.shallows, &hills)
     }
 
     fn sample_with(&self, x: f64, y: f64, values: &ClimateSample) -> HeightSample {
@@ -393,7 +426,7 @@ impl HeightGenerator {
         let (mut land, mut seabed) = (1.0, 0.0);
         if let Some(continent) = &self.climate.continent {
             land = continent_land_weight(continent, values.continent);
-            seabed = self.sea_level - continent_seabed_depth(continent, values.continent);
+            seabed = self.sea_level - self.seabed_depth(x, y, values);
         }
 
         let mut h = 0.0;
@@ -405,6 +438,9 @@ impl HeightGenerator {
                     biome_height += deformation_height(&self.simplex, def, prep, x, y);
                 }
                 h += blend.weights[i] * biome_height;
+            }
+            if let Some(continent) = &self.climate.continent {
+                h = self.sea_level + (h - self.sea_level) * shallows_land_scale(continent, values.continent, &values.shallows);
             }
         }
         HeightSample { height: seabed + land * (h - seabed), blend, land, continent: values.continent }
@@ -671,6 +707,18 @@ fn validate(climate: &ClimateConfig) -> Result<(), String> {
             && !(c.coastal_moisture_reach.unwrap_or(0.0) > 0.0)
         {
             return Err("Continent coastalMoisture needs a positive coastalMoistureReach.".into());
+        }
+        if c.shallows.len() > MAX_SHALLOWS {
+            return Err(format!("A continent has at most {MAX_SHALLOWS} kinds of shallows."));
+        }
+        for s in &c.shallows {
+            let name = &s.name;
+            if s.scale <= 0.0 || s.hill_scale <= 0.0 || s.reach <= 0.0 || s.rise <= 0.0 || s.falloff.is_some_and(|f| f <= 0.0) {
+                return Err(format!("Shallows '{name}' scale, hillScale, reach, rise and falloff must be positive numbers."));
+            }
+            if s.band.to == s.band.from || s.depth < 0.0 || s.hills < 0.0 || s.inland < 0.0 {
+                return Err(format!("Shallows '{name}' need a band of some width, and depths and inland of at least 0."));
+            }
         }
     }
 

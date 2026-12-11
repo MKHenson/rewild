@@ -132,10 +132,11 @@ Depth and shore distance describe the sea well enough. The default continent has
 Land biomes are picked by temperature and moisture. Moisture means nothing under water, and a land biome on the coast should not decide what grows 30 m down. So under water gets its own biomes, in `ClimateConfig.sea` (`biomes/WaterBiomes.ts`).
 
 - **Picked by temperature and zone.** Temperature uses the land's bands, so a cold coast has a cold sea. Zones take the place of moisture: `sea.cells[temperatureBand][zone]` names the sea biome.
-- **Zones.** A zone is a water type with optional `depth` and `shore` selectors. Its weight is the product of them. Where zones overlap, they share the bed by those weights, so the zones should cover all water between them.
+- **Zones.** A zone is a water type with optional `depth`, `shore` and `shallows` selectors, and an optional `shallowsKind`. Its weight is the product of them. Where zones overlap, they share the bed by those weights, so the zones should cover all water between them.
 - **Lakes.** A zone with `waterType: 'lake'` is the lake bed, so lakes get their own biome. A lagoon, which is part ocean and part lake, blends the two.
 - **What a sea biome owns.** The bed surface (`layers`, with the same rules as land layers), scatter and creatures. It does not shape the ground. The continent and the land biomes still do that.
 - **The waterline.** Land biome rules keep the edge of the water, such as reeds with `underwater: true`. Over `sea.handover` (0.3 to 1.5 m of water) the sea biomes take the bed over from the land layers and the beach.
+- **Shallows.** `continent.shallows` lists up to four kinds of shallow coast, each a noise field over the coast. Where one is high, the bed slopes down over its `rise` to its `depth` and stays there out to its `reach`, over gentle hills, before falling away to the shelf over its `falloff`. Its `inland` lowers the land behind the beach toward the sea, for a wide flat beach. Where kinds overlap they blend. The `shallows` selector reads their weight over every kind, 0 to 1. `shallowsKind` weights a zone by one kind.
 - **Blending.** Sea biomes blend across temperature cuts and zone overlaps, the same as land biomes.
 - **Rare things.** Scatter's `noise` selector makes patches. A narrow band with a low density makes rare outcrops.
 - **Materials.** Sea layers share the climate's eight splat channels. The default climate's land and coast fill all eight, so its sea reuses their sand, rock and leaf litter.
@@ -149,6 +150,8 @@ The default zones:
 | Slope    | Ocean | 16 – 35 m |
 | Open     | Ocean | 28 m +    |
 | Lake     | Lake  | Any       |
+| Rock pools | Ocean | 0 – 20 m, along the rock pools shallows, taken from the shallows and shelf zones from the waterline |
+| Strand   | Ocean | 0 – 20 m, along the strand shallows, likewise |
 
 | Sea biome       | Temperature | Zone     | Bed                 | Grows                           | Lives there |
 | --------------- | ----------- | -------- | ------------------- | ------------------------------- | ----------- |
@@ -158,6 +161,8 @@ The default zones:
 | Sand flats      | Any         | Slope    | Sand                | Little                          | Tuna, jellyfish |
 | Open ocean      | Any         | Open     | Sand                | Nothing                         | Tuna, jellyfish |
 | Lake bed        | Any         | Lake     | Leaf litter, stones | Pondweed, weed                  | Trout, minnows, crabs |
+| Rock pools      | Any         | Rock pools | Sand over hills that crest as sandbars | Round stones, rare boulders, seagrass; kelp in a cool sea | Crabs, sardines |
+| Strand          | Any         | Strand   | Sand on one long, even slope, a wide flat beach | A few pebbles | Crabs, sardines |
 
 The arid climate has a warm sea throughout: coral on every shelf. Coral models do not exist yet; the reef grows rock outcrops until they do.
 

@@ -26,6 +26,7 @@ export const SCATTER_HARVESTS: ReadonlyMap<string, Harvest> = new Map([
 export const BODY_HARVESTS: ReadonlyMap<string, Harvest> = new Map([
   ['trout', { item: 'trout', count: 1, verb: 'Take' }],
   ['sardine-school', { item: 'sardine', count: 1, verb: 'Take' }],
+  ['sardine-shoal', { item: 'sardine', count: 1, verb: 'Take' }],
   ['minnow-school', { item: 'minnow', count: 1, verb: 'Take' }],
   ['crab', { item: 'crab', count: 1, verb: 'Take' }],
 ]);

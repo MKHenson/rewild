@@ -34,6 +34,12 @@ const SHORE_BUDGET_SHARE: f32 = 0.8;
 const SHORE_FOAM_AHEAD: f32 = 0.06;
 const SHORE_FOAM_TRAIL: f32 = 5.0;
 const SHORE_FOAM_AMOUNT: f32 = 1.3;
+// Breakers under SHORE_FOAM_CALM metres spill without whitewater; the foam
+// grows to full by SHORE_FOAM_FULL.
+const SHORE_FOAM_CALM: f32 = 0.25;
+const SHORE_FOAM_FULL: f32 = 0.7;
+// Share of the foam a spent bore keeps.
+const SHORE_FOAM_SPENT: f32 = 0.25;
 // Swash (shore-waves.wgsl): the surface lifts by the sheet's edge height at
 // the waterline, fading out by SWASH_DEPTH metres of depth, and the terrain's
 // depth test cuts the sheet's edge.
@@ -137,7 +143,8 @@ fn shoreWave(rest: vec2f, depth: f32, resolution: f32) -> ShoreWave {
     );
     out.variance += amplitude * amplitude * 0.5;
   }
-  out.foam = saturate(out.foam * breaking * state.fade * state.variation * SHORE_FOAM_AMOUNT);
+  let whitewater = smoothstep(SHORE_FOAM_CALM, SHORE_FOAM_FULL, waves.shoreSize.x) * mix(1.0, SHORE_FOAM_SPENT, state.spent);
+  out.foam = saturate(out.foam * breaking * state.fade * state.variation * whitewater * SHORE_FOAM_AMOUNT);
   return out;
 }
 

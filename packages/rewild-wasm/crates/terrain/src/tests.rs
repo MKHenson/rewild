@@ -54,6 +54,7 @@ fn climate(erosion: bool) -> ClimateConfig {
             ocean_depth: 60.0,
             coastal_moisture: Some(0.1),
             coastal_moisture_reach: Some(0.1),
+            shallows: Vec::new(),
         }),
         coast: None,
         water: Vec::new(),
@@ -70,6 +71,41 @@ fn generator(erosion: bool) -> HeightGenerator {
 }
 
 const SIZE: usize = 65;
+
+#[test]
+fn shallows_raise_the_sea_bed_out_to_their_reach() {
+    use crate::climate::{continent_seabed_depth, seabed_depth, shallows_land_scale};
+    let mut c = climate(false).continent.unwrap();
+    let kind = |name: &str, rise: f64, inland: f64| Shallows {
+        name: name.into(),
+        scale: 200.0,
+        seed_salt: 5.0,
+        band: Band { from: 0.4, to: 0.6 },
+        reach: 0.1,
+        falloff: None,
+        depth: 1.5,
+        rise,
+        inland,
+        hills: 2.0,
+        hill_scale: 20.0,
+    };
+    c.shallows = vec![kind("rocks", 0.001, 0.0), kind("strand", 0.08, 0.05)];
+    let out = |u: f64| c.coast - u;
+    let at = |c: &ContinentConfig, u: f64, w: [f64; 2], hill: f64| {
+        seabed_depth(c, out(u), &[w[0], w[1], 0.0, 0.0], &[hill; 4])
+    };
+    assert_eq!(at(&c, 0.08, [0.0, 0.0], 0.5), continent_seabed_depth(&c, out(0.08)));
+    assert!((at(&c, 0.08, [1.0, 0.0], 0.0) - 1.5).abs() < 1e-9);
+    assert!((at(&c, 0.08, [1.0, 0.0], 0.5) - 0.5).abs() < 1e-9);
+    assert!((at(&c, 0.04, [0.0, 1.0], 0.0) - 0.75).abs() < 1e-9);
+    assert!((at(&c, 0.08, [1.0, 1.0], 0.0) - 1.5).abs() < 1e-9);
+    assert_eq!(at(&c, 0.2, [1.0, 0.0], 0.5), continent_seabed_depth(&c, out(0.2)));
+    assert_eq!(at(&c, -0.01, [1.0, 0.0], 0.5), 0.0);
+    assert_eq!(shallows_land_scale(&c, out(-0.01), &[1.0, 0.0, 0.0, 0.0]), 1.0);
+    assert_eq!(shallows_land_scale(&c, out(0.0), &[0.0, 1.0, 0.0, 0.0]), 0.0);
+    assert_eq!(shallows_land_scale(&c, out(0.0), &[0.0, 0.5, 0.0, 0.0]), 0.0);
+    assert_eq!(shallows_land_scale(&c, out(-0.06), &[0.0, 1.0, 0.0, 0.0]), 1.0);
+}
 
 #[test]
 fn is_deterministic() {
@@ -1621,6 +1657,7 @@ mod sea {
     use super::lakes::{ground, lake_climate};
     use super::*;
     use crate::scatter::{Jitter, ScatterGenerator, ScatterLayer, ScatterRequest};
+    use crate::climate::ClimateSample;
     use crate::sea::{SeaResolver, SeaWater};
     use crate::{Region, SplatGenerator, SplatSpec};
 
@@ -1637,7 +1674,7 @@ mod sea {
     }
 
     fn zone(name: &str, water_type: Option<&str>, depth: Option<Band>) -> SeaZone {
-        SeaZone { name: name.into(), water_type: water_type.map(String::from), depth: depth.map(Selector::One), shore: None, handover: None }
+        SeaZone { name: name.into(), water_type: water_type.map(String::from), depth: depth.map(Selector::One), shore: None, shallows: None, shallows_kind: None, handover: None }
     }
 
     fn weed(density: f64) -> ScatterRule {
@@ -1688,7 +1725,8 @@ mod sea {
 
     fn resolve(c: &ClimateConfig, temperature: f64, at: &SeaWater) -> (f64, Vec<f64>) {
         let mut resolver = SeaResolver::new(c).unwrap();
-        let share = resolver.resolve(c.sea.as_ref().unwrap(), &c.temperature, temperature, at);
+        let values = ClimateSample { temperature, ..Default::default() };
+        let share = resolver.resolve(c.sea.as_ref().unwrap(), &c.temperature, &values, at);
         (share, resolver.weights.clone())
     }
 

@@ -10,7 +10,7 @@ export const SHORE_PERIODS = [8, 9.7];
 /** Breaker height as a share of the open sea's significant height. */
 export const SHORE_HEIGHT_SHARE = 0.5;
 /** Metres: the breaker height on a still day. */
-export const SHORE_MIN_HEIGHT = 0.8;
+export const SHORE_MIN_HEIGHT = 0.2;
 
 /** Each train's angular frequency, a whole number of cycles over the loop. */
 export const SHORE_OMEGAS = SHORE_PERIODS.map(
