@@ -278,11 +278,11 @@ export class LODMesh {
               ? this.chunk.water?.shore
               : undefined,
           streamCoverage:
-            skipWater && !meshCurrent
+            skipWater && (!meshCurrent || wantsScatter)
               ? this.chunk.stream?.apronCoverage
               : undefined,
           streamSurface:
-            skipWater && !meshCurrent
+            skipWater && (!meshCurrent || wantsScatter)
               ? this.chunk.stream?.apronSurface
               : undefined,
         });

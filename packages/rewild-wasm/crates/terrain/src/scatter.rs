@@ -103,6 +103,9 @@ pub struct ScatterRequest<'a> {
     /// The chunk's water map shore distance: one channel of metres, up to
     /// `SHORE_CAP`. Without it every point is 0 m from shore.
     pub shore: Option<PaintMask<'a>>,
+    /// The chunk's ground as its mesh is drawn, sunk under streams, which
+    /// instances stand on. Without it they stand on `heights`.
+    pub ground: Option<&'a [f32]>,
 }
 
 /// One layer's instances in a chunk.
@@ -479,6 +482,7 @@ impl ScatterGenerator {
             region: request.region,
             with_ids: request.with_ids,
             shore: request.shore.as_ref(),
+            ground: request.ground.filter(|g| g.len() == heights.len()).unwrap_or(heights),
         };
         let mut active = ActiveBiomes::new(climate, chunk.biome_mask);
         let mut sea = SeaResolver::new(climate);
@@ -661,7 +665,7 @@ impl ScatterGenerator {
 
                 out.data.extend_from_slice(&[
                     ((sx - half) * mps) as f32,
-                    (height + y_offset - slope_sink * slope.to_radians().tan() * scale) as f32,
+                    (sample_bilinear(chunk.ground, size, sx, sy) + y_offset - slope_sink * slope.to_radians().tan() * scale) as f32,
                     ((half - sy) * mps) as f32,
                     rotation[0] as f32,
                     rotation[1] as f32,
@@ -697,4 +701,5 @@ struct Chunk<'c> {
     region: Option<SampleBox>,
     with_ids: bool,
     shore: Option<&'c PaintMask<'c>>,
+    ground: &'c [f32],
 }
