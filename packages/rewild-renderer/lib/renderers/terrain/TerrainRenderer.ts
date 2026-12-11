@@ -86,9 +86,9 @@ import { SHORE_FIELD_SPAN, ShoreField } from '../water/ShoreField';
 import { SurfaceFoam } from '../water/SurfaceFoam';
 import { WaterLevelField } from '../water/WaterLevelField';
 import {
-  LAKE_WATER,
   MAX_WATER_TYPES,
   OCEAN_WATER,
+  STREAM_WATER,
   type WaterType,
 } from './Water';
 import { MAX_WATER_GRID_BANDS, waterGridBands } from '../water/WaterGrid';
@@ -1491,7 +1491,7 @@ export class TerrainRenderer implements WaterQuerySource {
     this.streamType = -1;
     for (let i = 0; i < palette.length; i++) {
       if (palette[i].name === OCEAN_WATER) this.oceanType = i;
-      if (palette[i].name === LAKE_WATER) this.streamType = i;
+      if (palette[i].name === STREAM_WATER) this.streamType = i;
     }
     this.streamWater = this.streamType >= 0 ? palette[this.streamType] : null;
     this.resetOceanCache();

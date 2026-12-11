@@ -1,5 +1,12 @@
 import { TERRAIN_METERS_PER_SAMPLE } from '../MeshGenerator';
-import { LAKE, OCEAN, SILTY_LAKE, TROPICAL_OCEAN } from '../Water';
+import {
+  LAKE,
+  OCEAN,
+  SILTY_LAKE,
+  SILTY_STREAM,
+  STREAM,
+  TROPICAL_OCEAN,
+} from '../Water';
 import { BEACH_SAND, DESERT, DESERT_MOUNTAIN } from './AridBiomes';
 import type {
   ClimateConfig,
@@ -81,7 +88,7 @@ export const DEFAULT_CLIMATE: ClimateConfig = {
     blendHalfWidth: 0.1,
   },
   continent: DEFAULT_CONTINENT,
-  water: [OCEAN, LAKE],
+  water: [OCEAN, LAKE, STREAM],
   coast: DEFAULT_COAST,
   lakes: DEFAULT_LAKES,
   evaporation: 0.8,
@@ -112,7 +119,7 @@ export const ARID_CLIMATE: ClimateConfig = {
     blendHalfWidth: 0.1,
   }, // 1 band
   continent: DEFAULT_CONTINENT,
-  water: [TROPICAL_OCEAN, SILTY_LAKE],
+  water: [TROPICAL_OCEAN, SILTY_LAKE, SILTY_STREAM],
   coast: ARID_COAST,
   lakes: ARID_LAKES,
   evaporation: 2.5,

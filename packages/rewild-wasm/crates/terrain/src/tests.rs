@@ -2494,6 +2494,29 @@ mod pour {
     }
 
     #[test]
+    fn a_chunk_stream_map_aprons_match_the_neighbours_samples() {
+        let point = |z: f32| StreamPoint { x: 16.5, z, surface: 10.0, share: 1.0 };
+        let line = StreamLine { width: 3.0, points: vec![point(20.0), point(-20.0)], runs: vec![0, 2] };
+        let (size, side) = (CHUNK, CHUNK + 2);
+        let heights = vec![10.5f32; size * size];
+        let step = (size - 1) as f64;
+        let left = chunk_stream_map(METERS, size, 0.0, 0.0, &heights, &[line.clone()]).unwrap();
+        let right = chunk_stream_map(METERS, size, step, 0.0, &heights, &[line]).unwrap();
+        for y in 0..size {
+            let inner = 1 + (y + 1) * side;
+            for x in 0..size {
+                assert_eq!(left.apron_coverage[inner + x], left.map.coverage[x + y * size]);
+            }
+            for (a, b) in [(side - 1, 1), (side - 2, 0)] {
+                let apron = a + (y + 1) * side;
+                assert_eq!(left.apron_coverage[apron], right.map.coverage[b + y * size], "row {y}");
+                assert_eq!(left.apron_surface[apron], right.map.surface[b + y * size], "row {y}");
+            }
+        }
+        assert!(left.apron_coverage.iter().any(|&c| c == 255));
+    }
+
+    #[test]
     fn a_stream_lists_the_chunks_it_reaches() {
         let point = |x: f32| StreamPoint { x, z: 0.0, surface: 0.0, share: 1.0 };
         let line = StreamLine { width: 2.0, points: vec![point(0.0), point(100.0)], runs: vec![0, 2] };

@@ -119,16 +119,20 @@ describe('streams', () => {
 });
 
 describe('the stream channel', () => {
-  // A 3² chunk with a stream down its middle column, its water above the
-  // ground at 10, so only the channel sinks it.
-  const coverage = new Uint8Array([0, 255, 0, 0, 255, 0, 0, 255, 0]);
-  const surface = new Float32Array(9).fill(10.5);
+  // A 3² chunk, 5² with its apron, with a stream down its middle column,
+  // its water above the ground at 10, so only the channel sinks it.
+  const column = (x: number) =>
+    new Uint8Array(25).map((_, i) => (i % 5 === x ? 255 : 0));
+  const coverage = column(2);
+  const surface = new Float32Array(25).fill(10.5);
   const map: StreamMap = {
     size: 3,
-    coverage,
-    surface,
+    coverage: new Uint8Array([0, 255, 0, 0, 255, 0, 0, 255, 0]),
+    surface: new Float32Array(9).fill(10.5),
     flow: new Int8Array(18),
     wet: new Uint8Array(9),
+    apronCoverage: coverage,
+    apronSurface: surface,
   };
   const level = new Float32Array(9).fill(10);
 
@@ -155,7 +159,7 @@ describe('the stream channel', () => {
   it('cuts a high bank by no more than its most, leaving a shore', () => {
     expect(streamCarve(255, 15, 10)).toBeCloseTo(STREAM_CUT_MOST);
     const heights = new Float32Array(25).fill(15);
-    const water = new Float32Array(9).fill(10);
+    const water = new Float32Array(25).fill(10);
     const carved = carveStreams(heights, 5, 1, 3, coverage, water);
     expect(carved[2 + 1 * 5]).toBeCloseTo(15 - STREAM_CUT_MOST);
     expect(carved[1 + 1 * 5]).toBeCloseTo(15 - STREAM_CUT_MOST);
@@ -163,13 +167,21 @@ describe('the stream channel', () => {
 
   it('brings a bank beside the cut down to the water', () => {
     const heights = new Float32Array(25).fill(10.6);
-    const water = new Float32Array(9).fill(10);
+    const water = new Float32Array(25).fill(10);
     const carved = carveStreams(heights, 5, 1, 3, coverage, water);
     expect(carved[2 + 1 * 5]).toBeCloseTo(
       10 - STREAM_SURFACE_SINK - STREAM_BANK_CLEAR
     );
     expect(carved[1 + 1 * 5]).toBeCloseTo(10 - STREAM_SURFACE_SINK);
     expect(carved[0 + 0 * 5]).toBeCloseTo(10.6);
+  });
+
+  it('brings an edge sample down to a stream across the chunk edge', () => {
+    const heights = new Float32Array(25).fill(10.6);
+    const water = new Float32Array(25).fill(10);
+    const carved = carveStreams(heights, 5, 1, 3, column(4), water);
+    expect(carved[3 + 2 * 5]).toBeCloseTo(10 - STREAM_SURFACE_SINK);
+    expect(carved[2 + 2 * 5]).toBeCloseTo(10.6);
   });
 
   it('sinks the ground between samples as the mesh lies', () => {

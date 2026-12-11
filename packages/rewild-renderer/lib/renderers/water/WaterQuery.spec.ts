@@ -248,7 +248,16 @@ describe('WaterQuery streams', () => {
       surface[t] = 3;
       flow[t * 2] = 127;
     }
-    return { size, coverage, surface, flow, wet: new Uint8Array(size * size) };
+    const side = size + 2;
+    return {
+      size,
+      coverage,
+      surface,
+      flow,
+      wet: new Uint8Array(size * size),
+      apronCoverage: new Uint8Array(side * side),
+      apronSurface: new Float32Array(side * side),
+    };
   }
 
   function source(ground: number): WaterQuerySource {

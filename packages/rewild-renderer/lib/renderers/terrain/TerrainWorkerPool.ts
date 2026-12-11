@@ -57,7 +57,7 @@ interface TerrainWorkerRequest {
   skipMesh?: boolean;
   // The chunk's resident shore distance, for scatter when skipWater.
   shore?: Uint8Array;
-  // The chunk's stream coverage and surface, for carving the mesh when
+  // The chunk's stream apron coverage and surface, for carving the mesh when
   // skipWater.
   streamCoverage?: Uint8Array;
   streamSurface?: Float32Array;

@@ -11,7 +11,7 @@ export type Rgb = [number, number, number];
 
 export interface WaterType {
   // Which role the entry plays: generation looks entries up by these names.
-  name: typeof OCEAN_WATER | typeof LAKE_WATER;
+  name: typeof OCEAN_WATER | typeof LAKE_WATER | typeof STREAM_WATER;
   // Linear colour of light scattered back out of deep water.
   scatter: Rgb;
   // Linear colour the water glows with seen from inside it, lit by the sun and
@@ -43,6 +43,7 @@ export interface WaterType {
 
 export const OCEAN_WATER = 'ocean';
 export const LAKE_WATER = 'lake';
+export const STREAM_WATER = 'stream';
 
 // The water map holds type weights in one RGBA8 texel.
 export const MAX_WATER_TYPES = 4;
@@ -81,6 +82,10 @@ export const LAKE: WaterType = {
   normalStrength: 0.6,
 };
 
+// Streams look like the climate's lake water but are their own type, so lake
+// biomes and creatures stay out of them.
+export const STREAM: WaterType = { ...LAKE, name: STREAM_WATER };
+
 // Shallow sea over white sand: turquoise where the bed shows, which the
 // absorption tints, and a clear, deep blue past it.
 export const TROPICAL_OCEAN: WaterType = {
@@ -99,6 +104,8 @@ export const SILTY_LAKE: WaterType = {
   absorption: [0.3, 0.3, 0.4],
   turbidity: 0.9,
 };
+
+export const SILTY_STREAM: WaterType = { ...SILTY_LAKE, name: STREAM_WATER };
 
 /** Index of the named type in the climate's water palette, or -1. */
 export function getWaterTypeIndex(

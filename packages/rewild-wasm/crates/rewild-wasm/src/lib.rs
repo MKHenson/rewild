@@ -587,32 +587,44 @@ impl PourBuild {
 
 /// A chunk's stream map. Take each array once, then call `free()`.
 #[wasm_bindgen]
-pub struct StreamMapBuild(terrain::StreamMap);
+pub struct StreamMapBuild(terrain::stream::ChunkStreamMap);
 
 #[wasm_bindgen]
 impl StreamMapBuild {
     /// 0..255 per LOD-0 sample: how much of it is stream.
     #[wasm_bindgen(js_name = takeCoverage)]
     pub fn take_coverage(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.0.coverage)
+        std::mem::take(&mut self.0.map.coverage)
     }
 
     /// World height of the stream's surface per sample.
     #[wasm_bindgen(js_name = takeSurface)]
     pub fn take_surface(&mut self) -> Vec<f32> {
-        std::mem::take(&mut self.0.surface)
+        std::mem::take(&mut self.0.map.surface)
     }
 
     /// RG8 snorm flow direction in world (x, z) per sample.
     #[wasm_bindgen(js_name = takeFlow)]
     pub fn take_flow(&mut self) -> Vec<i8> {
-        std::mem::take(&mut self.0.flow)
+        std::mem::take(&mut self.0.map.flow)
     }
 
     /// 0..255 per sample: how wet the ground is by the stream.
     #[wasm_bindgen(js_name = takeWet)]
     pub fn take_wet(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.0.wet)
+        std::mem::take(&mut self.0.map.wet)
+    }
+
+    /// 0..255 per sample of the chunk and a one-sample apron around it.
+    #[wasm_bindgen(js_name = takeApronCoverage)]
+    pub fn take_apron_coverage(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.0.apron_coverage)
+    }
+
+    /// The stream's surface per sample of the chunk and its apron.
+    #[wasm_bindgen(js_name = takeApronSurface)]
+    pub fn take_apron_surface(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.0.apron_surface)
     }
 }
 

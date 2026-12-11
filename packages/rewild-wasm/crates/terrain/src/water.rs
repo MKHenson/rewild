@@ -65,6 +65,7 @@ const UNDER_SLACK: usize = 4;
 
 pub(crate) const OCEAN_WATER: &str = "ocean";
 const LAKE_WATER: &str = "lake";
+const STREAM_WATER: &str = "stream";
 
 /// A poured lake as a chunk's water reads it. Positions are samples on the
 /// world grid (see `pour`).
@@ -266,6 +267,7 @@ pub struct WaterSampler {
     origin: (f64, f64),
     ocean_type: Option<usize>,
     lake_type: Option<usize>,
+    stream_type: Option<usize>,
     /// The chunk's LOD-0 heights, where known.
     heights: Option<Vec<f32>>,
 }
@@ -289,6 +291,7 @@ impl WaterSampler {
             origin,
             ocean_type: water_type(&names, OCEAN_WATER),
             lake_type: water_type(&names, LAKE_WATER),
+            stream_type: water_type(&names, STREAM_WATER),
             heights: None,
         }
     }
@@ -411,7 +414,7 @@ impl WaterSampler {
         water.level = surface;
         water.ocean = 0.0;
         water.types = [0.0; MAX_WATER_TYPES];
-        if let Some(t) = self.lake_type {
+        if let Some(t) = self.stream_type {
             water.types[t] = 1.0;
         }
         water
