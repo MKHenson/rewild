@@ -264,6 +264,14 @@
       }
     },
     {
+      "name": "sardine-shoal",
+      "type": "asset",
+      "school": "sardine-shallows",
+      "resource": {
+        "geometryId": "sardine"
+      }
+    },
+    {
       "name": "minnow-school",
       "type": "asset",
       "school": "minnow",

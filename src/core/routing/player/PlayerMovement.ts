@@ -50,7 +50,7 @@ import {
   impactDamage,
   slideDamage,
 } from './Sliding';
-import { waterDrag } from './Swimming';
+import { CLIMB_SPEED, LEDGE_REACH, ledgeClimb, waterDrag } from './Swimming';
 import type { Player } from './Player';
 
 // How much faster than walking a player in god mode flies.
@@ -69,6 +69,15 @@ const DROP_AHEAD: f32 = 0.7;
 const DROP_SCATTER: f32 = 0.15;
 // Metres above the eye that the drop's ground ray starts, so it finds a ledge at chest height.
 const DROP_RAY_RISE: f32 = 0.5;
+// Metres above a swimmer's feet that the ray for what they could stand on
+// starts, inside their own capsule.
+const SUPPORT_RAY_RISE: f32 = 0.2;
+// Metres past the capsule's edge that a blocked swimmer looks for a ledge.
+const LEDGE_PROBE: f32 = 0.25;
+// Share of the push a swimmer must lose against something to try climbing it.
+const LEDGE_BLOCKED: f32 = 0.5;
+// Seconds a climb may take before the swimmer lets go.
+const CLIMB_MAX_TIME: f32 = 2;
 
 const _euler = new Euler(0, 0, 0, EulerRotationOrder.YXZ);
 // Reused so the per-frame update allocates nothing.
@@ -99,6 +108,10 @@ export class PlayerMovement {
   hurtSpeed: f32 = 0;
   // Whether the capsule rests on any ground, however steep.
   private _onGround: boolean = false;
+  // Height a swimmer's feet are climbing to onto a ledge; NaN when not.
+  private _climbTo: f32 = NaN;
+  // Seconds the climb has taken.
+  private _climbTime: f32 = 0;
   private _slide = new GroundSlide();
   // How slippery the ground underfoot is, 0..1.
   private _slip: f32 = 0;
@@ -203,6 +216,7 @@ export class PlayerMovement {
   /** Drops any slide and ground contact, e.g. after a teleport. */
   stopMotion(): void {
     this._onGround = false;
+    this._climbTo = NaN;
     this._slide.reset();
   }
 
@@ -300,11 +314,17 @@ export class PlayerMovement {
       body.y - (water.swimming ? SWIM_HALF_EXTENT : CAPSULE_HALF_EXTENT);
     water.sense(terrain, body.x, body.z, feet);
     const entryVelocity = this.verticalVelocity;
-    if (water.decide(gravityEnabled)) {
+    // A swimmer over a rock stands on it once it is shallow enough.
+    const support =
+      water.swimming && water.inWater
+        ? this.ground.heightUnder(body.x, body.z, feet + SUPPORT_RAY_RISE) ??
+          -Infinity
+        : -Infinity;
+    if (water.decide(gravityEnabled, support)) {
       this.resizeForSwimming(
         water.swimming,
         feet,
-        water.inWater ? water.sample.ground : feet
+        water.inWater ? water.bed(support) : feet
       );
       body = this.capsuleBody.translation();
     }
@@ -380,6 +400,23 @@ export class PlayerMovement {
       input.rising,
       delta
     );
+    // A climber rises to the ledge and holds there until they stand on it.
+    if (!Number.isNaN(this._climbTo)) {
+      this._climbTime += delta;
+      if (
+        !alive ||
+        !swimming ||
+        this._climbTime > CLIMB_MAX_TIME ||
+        (moveX === 0 && moveZ === 0)
+      )
+        this._climbTo = NaN;
+      else {
+        const bodyFeet = body.y - SWIM_HALF_EXTENT;
+        const left = this._climbTo - bodyFeet;
+        moveY = Math.max(0, Math.min(CLIMB_SPEED * delta, left));
+        this.verticalVelocity = 0.0;
+      }
+    }
 
     // Snapping keeps the player on the ground going downhill, where the step
     // would otherwise carry them off the slope into a fall. Rapier only snaps
@@ -412,6 +449,19 @@ export class PlayerMovement {
     if (impact > 0 && alive) {
       vitals.health -= impact;
       sounds?.impact();
+    }
+
+    if (swimming && alive && Number.isNaN(this._climbTo)) {
+      this._climbTime = 0;
+      this._climbTo = this.ledgeAhead(
+        body.x,
+        body.z,
+        feet,
+        moveX,
+        moveZ,
+        correctedMovement.x,
+        correctedMovement.z
+      );
     }
 
     const controllerGrounded = this.characterController.computedGrounded();
@@ -611,6 +661,33 @@ export class PlayerMovement {
     s.diving = false;
     s.rising = false;
     s.ground = terrain;
+  }
+
+  /**
+   * The height a swimmer at (`x`, `z`) with feet at `feet` climbs to, when
+   * their push (`moveX`, `moveZ`) was blocked down to (`madeX`, `madeZ`) by
+   * a ledge in reach above the water; NaN otherwise.
+   */
+  private ledgeAhead(
+    x: number,
+    z: number,
+    feet: number,
+    moveX: number,
+    moveZ: number,
+    madeX: number,
+    madeZ: number
+  ): number {
+    const wanted = Math.hypot(moveX, moveZ);
+    if (wanted < 1e-5 || Math.hypot(madeX, madeZ) > wanted * LEDGE_BLOCKED)
+      return NaN;
+    const surface = this.water.sample.surface;
+    const reach = CAPSULE_RADIUS + LEDGE_PROBE;
+    const top = this.ground.heightUnder(
+      x + (moveX / wanted) * reach,
+      z + (moveZ / wanted) * reach,
+      surface + LEDGE_REACH
+    );
+    return top === null ? NaN : ledgeClimb(top, feet, surface);
   }
 
   /**

@@ -2,11 +2,16 @@
 // ω × (time − seconds since leaving deep water), so crests roll in along the
 // wavefronts, turning toward the shallows and bunching up as the bed rises. A
 // breaker grows as the water shallows (Green's law, from SHORE_REF_DEPTH)
-// until it is BREAK_INDEX of the depth. They come in between SHORE_FADE_DEEP
+// until it is BREAK_INDEX of the depth. Once broken it runs on as a spent
+// bore, falling to SPENT_INDEX of the depth as its unbroken height grows from
+// SPENT_FROM to SPENT_TO times the limit. They come in between SHORE_FADE_DEEP
 // and SHORE_FADE_SHALLOW metres of depth. The host declares `waves : Waves`
 // (water-waves.wgsl) and samples the shore field itself.
 
 const BREAK_INDEX: f32 = 0.78;
+const SPENT_INDEX: f32 = 0.45;
+const SPENT_FROM: f32 = 1.5;
+const SPENT_TO: f32 = 3.0;
 const SHORE_REF_DEPTH: f32 = 14.0;
 const SHORE_FADE_DEEP: f32 = 24.0;
 const SHORE_FADE_SHALLOW: f32 = 12.0;
@@ -62,6 +67,8 @@ struct ShoreState {
   toCoast : vec2f,
   // 0..1: how near breaking.
   breaking : f32,
+  // 0..1: how long since it broke, from fresh to a spent bore.
+  spent : f32,
   // Metres crest to trough, faded and varied.
   height : f32,
   variation : f32,
@@ -77,6 +84,7 @@ fn shoreState(shore: vec4f, rest: vec2f, depth: f32) -> ShoreState {
   out.slowness = length(shore.yz);
   out.toCoast = vec2f(0.0);
   out.breaking = 0.0;
+  out.spent = 0.0;
   out.height = 0.0;
   out.variation = 0.0;
   out.wobble = vec3f(0.0);
@@ -87,8 +95,10 @@ fn shoreState(shore: vec4f, rest: vec2f, depth: f32) -> ShoreState {
   out.fade = fade;
   out.toCoast = shore.yz / out.slowness;
   let open = waves.shoreSize.x * pow(SHORE_REF_DEPTH / max(depth, 0.05), 0.25);
-  let limit = BREAK_INDEX * depth;
-  out.breaking = smoothstep(0.6, 1.0, open / max(limit, 1e-3));
+  let ratio = open / max(BREAK_INDEX * depth, 1e-3);
+  out.breaking = smoothstep(0.6, 1.0, ratio);
+  out.spent = smoothstep(SPENT_FROM, SPENT_TO, ratio);
+  let limit = mix(BREAK_INDEX, SPENT_INDEX, out.spent) * depth;
   out.variation = mix(SHORE_LOW, 1.0, shoreNoise(rest, SHORE_NOISE_CELL, SHORE_NOISE_CELLS, 1u).x * 0.5 + 0.5);
   out.height = min(open, limit) * fade * out.variation;
   out.wobble = shoreNoise(rest, SHORE_NOISE_CELL, SHORE_NOISE_CELLS, 0u) * SHORE_WOBBLE;

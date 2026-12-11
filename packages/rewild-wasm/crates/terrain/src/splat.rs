@@ -252,7 +252,7 @@ impl SplatGenerator {
     fn cover_with_sea(
         &self,
         resolver: &mut SeaResolver,
-        temperature: f64,
+        values: &ClimateSample,
         water: &SeaWater,
         layer_weights: &mut [f64],
         mut bed: impl FnMut(usize, &mut [f64]),
@@ -261,7 +261,7 @@ impl SplatGenerator {
         let Some(sea) = &self.climate.sea else {
             return;
         };
-        let share = resolver.resolve(sea, &self.climate.temperature, temperature, water);
+        let share = resolver.resolve(sea, &self.climate.temperature, values, water);
         if share <= 0.0 {
             return;
         }
@@ -343,7 +343,7 @@ impl SplatGenerator {
             };
             self.cover_with_sea(
                 resolver,
-                values.temperature,
+                values,
                 &water,
                 by_layer,
                 |b, weights| mean_layer_weights(&sea.biomes[b].layers, height, slope, &self.sea_mean_noise[b], weights),
@@ -424,7 +424,7 @@ impl SplatGenerator {
                         let water = SeaWater { depth, coverage: point.coverage, shore, types: &point.types };
                         self.cover_with_sea(
                             resolver,
-                            values.temperature,
+                            &values,
                             &water,
                             &mut by_layer,
                             |b, weights| {

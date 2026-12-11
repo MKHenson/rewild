@@ -608,6 +608,9 @@ export class School {
 
       const toHomeX = homeDistance > 1e-6 ? hx / homeDistance : 0;
       const toHomeZ = homeDistance > 1e-6 ? hz / homeDistance : 0;
+      // A frightened member flees through any water it can swim in, inside
+      // its habitat or not; a calm one keeps to the habitat.
+      const keep = fear[i] > 0 ? COLUMN_PASS : COLUMN_IN;
       const code = this.column(x, z);
       if (code !== COLUMN_DRY) {
         const pad = Math.min(BAND_PAD, (this.bandMax - this.bandMin) / 4);
@@ -618,12 +621,12 @@ export class School {
             fy -= (steering.habitat * (y - this.bandMax + pad)) / pad;
         }
       }
-      if (code !== COLUMN_IN) {
+      if (code < keep) {
         fx += toHomeX * steering.habitat;
         fz += toHomeZ * steering.habitat;
       } else {
         const ahead = steering.lookAhead;
-        if (this.column(x + vx[i] * ahead, z + vz[i] * ahead) !== COLUMN_IN) {
+        if (this.column(x + vx[i] * ahead, z + vz[i] * ahead) < keep) {
           fx += toHomeX * steering.habitat;
           fz += toHomeZ * steering.habitat;
         }
