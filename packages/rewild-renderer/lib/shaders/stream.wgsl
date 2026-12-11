@@ -226,12 +226,14 @@ const ROUGH_SPEED: f32 = 2.0;
 // Wakes: foam trailing downstream of what stands in the water. Each pixel
 // looks WAKE_TAPS times up to WAKE_LENGTH metres upstream in the refraction
 // capture for ground within WAKE_DEPTH metres of the surface at rest, or out
-// of it. What the capture shows more than WAKE_REACH metres along the surface
-// from where it looks is a bank or bump in the way, not ground there, and is
-// left out. A wake shows only while what makes it is on screen, weaker the
-// further upstream that is. Its strength times WAKE_FOAM is the cover of the
-// wake lines. Wakes fade from WAKE_BANK_START of the way to the bank, gone at
-// the bank.
+// of it. Whatever the capture shows there is placed over the surface, and its
+// distance upstream from the pixel sets the wake's strength, so a rock hiding
+// the water behind it still counts as the rock. What lies more than
+// WAKE_REACH metres to the side of the line upstream is left out, fading from
+// half of that. A wake shows only while what makes it is on screen, weaker
+// the further upstream that is. Its strength times WAKE_FOAM is the cover of
+// the wake lines. Wakes fade from WAKE_BANK_START of the way to the bank,
+// gone at the bank.
 const WAKE_FOAM: f32 = 0.6;
 const WAKE_DEPTH: f32 = 0.05;
 const WAKE_LENGTH: f32 = 3.0;
@@ -476,37 +478,32 @@ fn foamTexture(across: f32, along: f32) -> FoamTexture {
   return out;
 }
 
-// How near the surface `surfaceN` the ground seen through the surface point
-// `view` stands: 1 out of the water, 0 at WAKE_DEPTH or more under it, off
-// screen, or where what the capture shows lies more than WAKE_REACH metres
-// along the surface from the point, so is not the ground there but a bank
-// or bump in front of it or beyond.
-fn shallowAt(view: vec3f, surfaceN: vec3f) -> f32 {
-  if (view.z > -1e-3) {
-    return 0.0;
-  }
-  let uv = screenUV(view);
-  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) {
-    return 0.0;
-  }
-  let size = vec2f(textureDimensions(refraction));
-  let behind = textureLoad(refraction, vec2i(uv * (size - 1.0)), 0).a;
-  let hit = view * (behind / -view.z);
-  let offset = hit - view;
-  let across = offset - surfaceN * dot(offset, surfaceN);
-  if (dot(across, across) > WAKE_REACH * WAKE_REACH) {
-    return 0.0;
-  }
-  return 1.0 - smoothstep(0.0, WAKE_DEPTH, -dot(offset, surfaceN));
-}
-
-// The wake at the surface point `view`: the nearest ground standing near the
-// surface upstream along `upstream`, less by how far up it stands.
+// The wake at the surface point `view`: the nearest ground near or out of
+// the surface `surfaceN` that the capture shows upstream along `upstream`,
+// weaker the further upstream it stands and the deeper under the surface.
 fn wakeAt(view: vec3f, upstream: vec3f, surfaceN: vec3f) -> f32 {
+  let size = vec2f(textureDimensions(refraction));
+  let course = normalize(upstream - surfaceN * dot(upstream, surfaceN));
   var wake = 0.0;
   for (var i = 0; i < WAKE_TAPS; i++) {
-    let share = (f32(i) + 0.5) / f32(WAKE_TAPS);
-    wake = max(wake, shallowAt(view + upstream * (share * WAKE_LENGTH), surfaceN) * (1.0 - share));
+    let tap = view + upstream * ((f32(i) + 0.5) / f32(WAKE_TAPS) * WAKE_LENGTH);
+    if (tap.z > -1e-3) {
+      continue;
+    }
+    let uv = screenUV(tap);
+    if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) {
+      continue;
+    }
+    let behind = textureLoad(refraction, vec2i(uv * (size - 1.0)), 0).a;
+    let offset = tap * (behind / -tap.z) - view;
+    let height = dot(offset, surfaceN);
+    let level = offset - surfaceN * height;
+    let ahead = dot(level, course);
+    let side = length(level - course * ahead);
+    let shallow = 1.0 - smoothstep(0.0, WAKE_DEPTH, -height);
+    let near = 1.0 - smoothstep(0.5 * WAKE_REACH, WAKE_REACH, side);
+    let fade = saturate(1.0 - ahead / WAKE_LENGTH) * step(0.0, ahead);
+    wake = max(wake, shallow * near * fade);
   }
   return wake;
 }

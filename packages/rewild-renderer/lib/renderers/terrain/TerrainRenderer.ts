@@ -1297,6 +1297,7 @@ export class TerrainRenderer implements WaterQuerySource {
             seaLevel: chunk.seaLevel,
             pours: chunk.pours,
             shore: chunk.water?.shore ?? null,
+            stream: chunk.stream,
           },
           filter && {
             layers: filter.layers,

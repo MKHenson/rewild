@@ -1,5 +1,10 @@
 import type { BiomeParams } from './BiomeTypes';
-import { CROWS, REEDS } from './SharedRules';
+import {
+  CROWS,
+  GRANITE_STREAM_STONES,
+  REEDS,
+  TAN_LAKE_STONES,
+} from './SharedRules';
 
 // Biome parameter table. Rows are data — adding a biome is a table edit.
 //
@@ -36,6 +41,8 @@ export const PLAIN: BiomeParams = {
       underwater: true,
     },
     REEDS,
+    ...GRANITE_STREAM_STONES,
+    ...TAN_LAKE_STONES,
     {
       layer: 'plains_01',
       density: 0.7,
@@ -150,6 +157,8 @@ export const FOREST: BiomeParams = {
       underwater: true,
     },
     REEDS,
+    ...GRANITE_STREAM_STONES,
+    ...TAN_LAKE_STONES,
   ],
   creatures: [{ ...CROWS, density: 0.1, group: [1, 3] }],
 };
@@ -240,6 +249,8 @@ export const MOUNTAIN: BiomeParams = {
   // snowed one fades in across it, so the stones thin into the white rather
   // than stopping on a contour, and no bare cobble sits in the snowfield.
   scatter: [
+    ...GRANITE_STREAM_STONES,
+    ...TAN_LAKE_STONES,
     // Loose fragments hold steeper ground than a rounded cobble does.
     {
       layer: 'granite_scree_01',
