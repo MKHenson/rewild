@@ -86,9 +86,18 @@ pub fn pond_body_id(parent: u32, n: usize) -> u32 {
     1 + hash % 0x3fff_fffe
 }
 
+/// A chunk's stream map, and the coverage and surface of a one-sample apron
+/// around it, `(size + 2)`², so its edge samples are carved as its
+/// neighbours carve them.
+pub struct ChunkStreamMap {
+    pub map: StreamMap,
+    pub apron_coverage: Vec<u8>,
+    pub apron_surface: Vec<f32>,
+}
+
 /// The streams over chunk `lines` reach, at chunk offset (`offset_x`,
 /// `offset_y`), with its LOD-0 `heights`. None where no stream or wet bank
-/// reaches it.
+/// reaches it or its apron.
 pub fn chunk_stream_map(
     meters_per_sample: f64,
     chunk_size: usize,
@@ -96,14 +105,40 @@ pub fn chunk_stream_map(
     offset_y: f64,
     heights: &[f32],
     lines: &[StreamLine],
-) -> Option<StreamMap> {
+) -> Option<ChunkStreamMap> {
     if lines.is_empty() {
         return None;
     }
+    let side = chunk_size + 2;
     let origin = crate::lakes::field_origin(chunk_size, chunk_size, offset_x, offset_y);
-    let start = (origin.0 + 0.5, origin.1 + 0.5);
-    let map = StreamMap::build(lines, chunk_size, start, meters_per_sample, Some(heights));
-    map.any.then_some(map)
+    let start = (origin.0 - 0.5, origin.1 - 0.5);
+    let last = chunk_size - 1;
+    let mut padded = vec![0.0; side * side];
+    for y in 0..side {
+        let sy = y.saturating_sub(1).min(last);
+        for x in 0..side {
+            padded[x + y * side] = heights[x.saturating_sub(1).min(last) + sy * chunk_size];
+        }
+    }
+    let apron = StreamMap::build(lines, side, start, meters_per_sample, Some(&padded));
+    if !apron.any {
+        return None;
+    }
+    let map = StreamMap {
+        size: chunk_size,
+        coverage: crop_apron(&apron.coverage, side, 1),
+        surface: crop_apron(&apron.surface, side, 1),
+        flow: crop_apron(&apron.flow, side, 2),
+        wet: crop_apron(&apron.wet, side, 1),
+        any: true,
+    };
+    Some(ChunkStreamMap { map, apron_coverage: apron.coverage, apron_surface: apron.surface })
+}
+
+/// The inner `(side - 2)`² texels of a `side`² field of `per` values a texel.
+fn crop_apron<T: Copy>(field: &[T], side: usize, per: usize) -> Vec<T> {
+    let size = side - 2;
+    (1..=size).flat_map(|y| field[(1 + y * side) * per..(1 + size + y * side) * per].iter().copied()).collect()
 }
 
 /// What the stream ran into.
@@ -201,10 +236,10 @@ impl StreamLine {
     }
 
     /// (cx, cy) of every chunk of `chunk_size` samples the stream or its wet
-    /// banks reach.
+    /// banks reach, or reach within a sample of.
     pub fn chunks(&self, chunk_size: usize, meters_per_sample: f64) -> Vec<(i32, i32)> {
         let span = (chunk_size - 1) as f64 * meters_per_sample;
-        let reach = self.reach();
+        let reach = self.reach() + meters_per_sample;
         let mut chunks = Vec::new();
         for (a, b) in self.segments() {
             let (x0, x1) = (a.x.min(b.x) as f64 - reach, a.x.max(b.x) as f64 + reach);

@@ -306,7 +306,8 @@ export class WaterQuery {
     out.mapDepth = out.depth;
     out.coverage = stream.coverage;
     out.typeWeights.fill(0);
-    out.typeWeights[Math.max(this.source.streamType ?? 0, 0)] = 1;
+    const type = this.source.streamType ?? -1;
+    if (type >= 0) out.typeWeights[type] = 1;
     out.bodyId = STREAM_BODY;
     out.flowX = stream.flowX;
     out.flowZ = stream.flowZ;
