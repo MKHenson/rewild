@@ -3,7 +3,7 @@
 //! takes the place of moisture. Land biomes still shape the ground.
 
 use crate::climate::{resolve_axis, AxisBands};
-use crate::config::{ClimateAxis, ClimateConfig, SeaConfig};
+use crate::config::{Band, ClimateAxis, ClimateConfig, SeaConfig};
 use crate::splat::{band_coverage, selector_coverage};
 
 /// The water at one point, as the sea biomes read it.
@@ -52,11 +52,6 @@ impl SeaResolver {
         if water.depth <= 0.0 || water.coverage <= 0.0 {
             return 0.0;
         }
-        let share = water.coverage * band_coverage(&sea.handover, water.depth);
-        if share <= 0.0 {
-            return 0.0;
-        }
-
         let mut total = 0.0;
         for (z, zone) in sea.zones.iter().enumerate() {
             let typed = self.zone_types[z].map_or(1.0, |t| water.types.get(t).copied().unwrap_or(0.0));
@@ -71,12 +66,15 @@ impl SeaResolver {
         }
 
         let t = if axis.cuts.is_empty() { AxisBands::default() } else { resolve_axis(temperature, axis) };
-        let scale = share / total;
-        for z in 0..sea.zones.len() {
-            let weight = self.zones[z] * scale;
+        let scale = water.coverage / total;
+        let mut share = 0.0;
+        for (z, zone) in sea.zones.iter().enumerate() {
+            let handover = zone.handover.as_ref().unwrap_or(&sea.handover);
+            let weight = self.zones[z] * scale * band_coverage(handover, water.depth);
             if weight <= 0.0 {
                 continue;
             }
+            share += weight;
             self.weights[sea.cells[t.a][z] as usize] += weight * (1.0 - t.weight);
             if t.b != t.a {
                 self.weights[sea.cells[t.b][z] as usize] += weight * t.weight;
@@ -90,7 +88,8 @@ pub(crate) fn validate(climate: &ClimateConfig) -> Result<(), String> {
     let Some(sea) = &climate.sea else {
         return Ok(());
     };
-    if !(sea.handover.from >= 0.0 && sea.handover.to > sea.handover.from) {
+    let valid = |h: &Band| h.from >= 0.0 && h.to > h.from;
+    if !valid(&sea.handover) || sea.zones.iter().any(|z| z.handover.as_ref().is_some_and(|h| !valid(h))) {
         return Err("Sea handover must run from a depth of at least 0 to a deeper one.".into());
     }
     if sea.zones.is_empty() || sea.biomes.is_empty() {

@@ -1637,7 +1637,7 @@ mod sea {
     }
 
     fn zone(name: &str, water_type: Option<&str>, depth: Option<Band>) -> SeaZone {
-        SeaZone { name: name.into(), water_type: water_type.map(String::from), depth: depth.map(Selector::One), shore: None }
+        SeaZone { name: name.into(), water_type: water_type.map(String::from), depth: depth.map(Selector::One), shore: None, handover: None }
     }
 
     fn weed(density: f64) -> ScatterRule {
@@ -1707,6 +1707,16 @@ mod sea {
         assert!(share > 0.0 && share < 1.0);
         assert!((weights.iter().sum::<f64>() - share).abs() < 1e-12);
         assert_eq!(resolve(&c, 0.2, &water(2.0, &OCEAN)).0, 1.0);
+    }
+
+    #[test]
+    fn a_zone_handover_replaces_the_seas() {
+        let mut c = sea_climate(0.4);
+        c.sea.as_mut().unwrap().zones[2].handover = Some(Band { from: 0.0, to: 0.2 });
+        let (share, weights) = resolve(&c, 0.2, &water(0.3, &LAKE));
+        assert_eq!(share, 1.0);
+        assert_eq!(weights[3], 1.0);
+        assert!(resolve(&c, 0.2, &water(0.3, &OCEAN)).0 < 1.0);
     }
 
     #[test]

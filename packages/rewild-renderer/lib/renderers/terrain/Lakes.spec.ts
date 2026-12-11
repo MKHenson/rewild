@@ -235,7 +235,7 @@ describe('lake chunks', () => {
       const texel = centre + centre * SIZE;
       const plane = SIZE * SIZE * 4;
       let total = 0;
-      for (const material of ['forest_leaves_02', 'aerial_rocks_01']) {
+      for (const material of ['aerial_rocks_01']) {
         const c = palette.indexOf(material);
         if (c >= 0) total += splat[(c >> 2) * plane + texel * 4 + (c & 3)];
       }

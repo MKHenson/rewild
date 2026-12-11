@@ -55,6 +55,8 @@ pub struct SeaZone {
     pub depth: Option<Selector>,
     /// Metres to dry ground, up to `SHORE_CAP`.
     pub shore: Option<Selector>,
+    /// Replaces the sea's handover for this zone.
+    pub handover: Option<Band>,
 }
 
 #[derive(Deserialize, Clone, Debug)]

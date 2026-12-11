@@ -6,6 +6,7 @@ import type {
   BiomeScatter,
   ClimateConfig,
   SeaScatter,
+  SelectorBand,
 } from './BiomeTypes';
 import {
   MAX_SPLAT_LAYERS,
@@ -60,7 +61,11 @@ function validateScatterRules(
 export function validateSea(climate: ClimateConfig): void {
   const sea = climate.sea;
   if (!sea) return;
-  if (!(sea.handover.from >= 0 && sea.handover.to > sea.handover.from))
+  const valid = (h: SelectorBand) => h.from >= 0 && h.to > h.from;
+  if (
+    !valid(sea.handover) ||
+    sea.zones.some((z) => z.handover && !valid(z.handover))
+  )
     throw new Error(
       'Sea handover must run from a depth of at least 0 to a deeper one.'
     );
