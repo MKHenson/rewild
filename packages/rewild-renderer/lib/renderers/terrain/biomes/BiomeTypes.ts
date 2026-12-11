@@ -239,6 +239,7 @@ export interface SeaZone {
   waterType?: WaterType['name'];
   depth?: Selector; // metres of water from the bed to the surface
   shore?: Selector; // metres to dry ground, up to SHORE_CAP
+  handover?: SelectorBand; // replaces SeaConfig.handover for this zone
 }
 
 // The bed under the water. Land biomes still shape it.

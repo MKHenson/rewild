@@ -110,11 +110,16 @@ export const SEA_ZONES: SeaZone[] = [
     ],
   },
   { name: 'open', waterType: OCEAN_WATER, depth: { from: 28, to: 35 } },
-  { name: 'lake', waterType: LAKE_WATER },
+  {
+    name: 'lake',
+    waterType: LAKE_WATER,
+    handover: { from: 0, to: 0.15 },
+  },
 ];
 
 // Sea biomes take the bed over a metre and a half below the waterline, so the
-// beach's wet sand and the land's waterline rules keep the edge.
+// beach's wet sand and the land's waterline rules keep the edge. Lakes have no
+// beach, so their bed runs to the waterline.
 const HANDOVER = { from: 0.3, to: 1.5 };
 
 const SEAGRASS: SeaScatter = {
@@ -297,10 +302,11 @@ export function openOcean(bed: string): SeaBiomeParams {
   };
 }
 
-export function lakeBed(silt: string, stones: string): SeaBiomeParams {
+// One material, or stones through it in patches.
+export function lakeBed(bed: string, stones?: string): SeaBiomeParams {
   return {
     name: 'lake-bed',
-    layers: rockySand(silt, stones, 0.3),
+    layers: stones ? rockySand(bed, stones, 0.3) : [{ material: bed }],
     scatter: [...LAKE_WEED, BED_PEBBLES],
     creatures: [TROUT, MINNOWS, CRABS],
   };
@@ -317,7 +323,7 @@ export const DEFAULT_SEA: SeaConfig = {
     coralReef('aerial_beach_01', 'aerial_rocks_01'),
     sandFlats('aerial_beach_01'),
     openOcean('aerial_beach_01'),
-    lakeBed('forest_leaves_02', 'aerial_rocks_01'),
+    lakeBed('aerial_rocks_01'),
   ],
   // shallows, shelf, slope, open, lake
   cells: [
