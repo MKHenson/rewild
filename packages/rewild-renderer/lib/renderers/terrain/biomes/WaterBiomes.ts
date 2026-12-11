@@ -40,6 +40,14 @@ export const SARDINES: BiomeCreatures = {
   spread: 5,
 };
 
+// Small shoals of sardines over the sandy shallows.
+export const SARDINE_SHOALS: BiomeCreatures = {
+  creature: 'sardine-shoal',
+  density: 4,
+  school: [15, 40],
+  spread: 3,
+};
+
 // Minnows in small schools in the lake shallows.
 export const MINNOWS: BiomeCreatures = {
   creature: 'minnow-school',
@@ -88,14 +96,25 @@ export const ORCAS: BiomeCreatures = {
   travel: [90, 180],
 };
 
+// Kinds of the continent's shallows, each with a sea zone and biome.
+export const ROCK_POOLS = 'rock-pools';
+export const STRAND = 'strand';
+
 // Depth bands of the ocean, each handing over to the next across a few metres.
 // The shelf reaches past the shelf edge onto the top of the slope, where the
-// kelp still holds.
+// kelp still holds. Along the continent's shallows their own zones take over
+// from both, from the waterline.
 export const SEA_ZONES: SeaZone[] = [
-  { name: 'shallows', waterType: OCEAN_WATER, depth: { from: 3, to: 2 } },
+  {
+    name: 'shallows',
+    waterType: OCEAN_WATER,
+    depth: { from: 3, to: 2 },
+    shallows: { from: 1, to: 0 },
+  },
   {
     name: 'shelf',
     waterType: OCEAN_WATER,
+    shallows: { from: 1, to: 0 },
     depth: [
       { from: 2, to: 3 },
       { from: 20, to: 16 },
@@ -114,6 +133,20 @@ export const SEA_ZONES: SeaZone[] = [
     name: 'lake',
     waterType: LAKE_WATER,
     handover: { from: 0, to: 0.15 },
+  },
+  {
+    name: ROCK_POOLS,
+    waterType: OCEAN_WATER,
+    depth: { from: 20, to: 16 },
+    shallowsKind: ROCK_POOLS,
+    handover: { from: 0, to: 0.3 },
+  },
+  {
+    name: STRAND,
+    waterType: OCEAN_WATER,
+    depth: { from: 20, to: 16 },
+    shallowsKind: STRAND,
+    handover: { from: 0, to: 0.3 },
   },
 ];
 
@@ -302,6 +335,71 @@ export function openOcean(bed: string): SeaBiomeParams {
   };
 }
 
+// Sugar kelp in stands among the rock pools, and feather boa in the deeper
+// hollows.
+const POOL_KELP: SeaScatter[] = [
+  {
+    layer: 'kelp_01',
+    density: 0.45,
+    waterDepth: [
+      { from: 0.2, to: 0.4 },
+      { from: 4, to: 3 },
+    ],
+    noise: { scale: 14, seedSalt: 199, band: { from: 0.45, to: 0.6 } },
+  },
+  {
+    layer: 'kelp_boa_01',
+    density: 0.45,
+    waterDepth: [
+      { from: 1.5, to: 2.2 },
+      { from: 6, to: 5 },
+    ],
+    noise: { scale: 20, seedSalt: 211, band: { from: 0.5, to: 0.65 } },
+  },
+];
+
+// Sand over the shallows' hills, with round stones in clusters, the tallest
+// standing clear of the water, the odd boulder to climb and, in a cool sea,
+// kelp in stands.
+export function rockPools(
+  sand: string,
+  stones: string[],
+  kelp: boolean
+): SeaBiomeParams {
+  return {
+    name: ROCK_POOLS,
+    layers: [{ material: sand }],
+    scatter: [
+      ...stones.map((layer, i) => ({
+        layer,
+        density: 0.09,
+        slope: { from: 28, to: 14 },
+        waterDepth: { from: 3.5, to: 2.5 },
+        noise: { scale: 30, seedSalt: 193 + i, band: { from: 0.35, to: 0.55 } },
+      })),
+      {
+        layer: 'granite_01',
+        density: 0.18,
+        waterDepth: { from: 3, to: 2 },
+        noise: { scale: 60, seedSalt: 197, band: { from: 0.75, to: 0.85 } },
+      },
+      { ...SEAGRASS, density: 0.2 },
+      ...(kelp ? POOL_KELP : []),
+    ],
+    creatures: [CRABS, { ...SARDINE_SHOALS, density: 10 }],
+  };
+}
+
+// Bare sand on a long, even slope: a shell of pebbles here and there.
+export function strand(sand: string): SeaBiomeParams {
+  return {
+    name: STRAND,
+    layers: [{ material: sand }],
+    scatter: [{ ...BED_PEBBLES, density: 0.03 }],
+    creatures: [CRABS, SARDINE_SHOALS],
+  };
+}
+
 // One material, or stones through it in patches.
 export function lakeBed(bed: string, stones?: string): SeaBiomeParams {
   return {
@@ -324,12 +422,18 @@ export const DEFAULT_SEA: SeaConfig = {
     sandFlats('aerial_beach_01'),
     openOcean('aerial_beach_01'),
     lakeBed('aerial_rocks_01'),
+    rockPools(
+      'aerial_beach_01',
+      ['river_granite_01', 'river_granite_02'],
+      true
+    ),
+    strand('aerial_beach_01'),
   ],
-  // shallows, shelf, slope, open, lake
+  // shallows, shelf, slope, open, lake, rock pools, strand
   cells: [
-    [0, 1, 3, 4, 5],
-    [0, 1, 3, 4, 5],
-    [0, 2, 3, 4, 5],
+    [0, 1, 3, 4, 5, 6, 7],
+    [0, 1, 3, 4, 5, 6, 7],
+    [0, 2, 3, 4, 5, 6, 7],
   ],
 };
 
@@ -343,10 +447,12 @@ export const ARID_SEA: SeaConfig = {
     sandFlats('aerial_beach_02'),
     openOcean('aerial_beach_02'),
     lakeBed('sand_01', 'tiger_rock_1k'),
+    rockPools('aerial_beach_02', ['river_tan_01', 'river_tan_02'], false),
+    strand('aerial_beach_02'),
   ],
   cells: [
-    [0, 1, 2, 3, 4],
-    [0, 1, 2, 3, 4],
-    [0, 1, 2, 3, 4],
+    [0, 1, 2, 3, 4, 5, 6],
+    [0, 1, 2, 3, 4, 5, 6],
+    [0, 1, 2, 3, 4, 5, 6],
   ],
 };

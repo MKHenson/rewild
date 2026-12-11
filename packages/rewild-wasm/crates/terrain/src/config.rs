@@ -55,6 +55,10 @@ pub struct SeaZone {
     pub depth: Option<Selector>,
     /// Metres to dry ground, up to `SHORE_CAP`.
     pub shore: Option<Selector>,
+    /// The continent's shallows weight over every kind, 0..1.
+    pub shallows: Option<Selector>,
+    /// Weighted by this kind of shallows. Without it, any water.
+    pub shallows_kind: Option<String>,
     /// Replaces the sea's handover for this zone.
     pub handover: Option<Band>,
 }
@@ -93,6 +97,38 @@ pub struct ContinentConfig {
     pub ocean_depth: f64,
     pub coastal_moisture: Option<f64>,
     pub coastal_moisture_reach: Option<f64>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub shallows: Vec<Shallows>,
+}
+
+/// One kind of stretch of coast where the sea bed stays shallow far out, over
+/// gentle hills. Lengths in samples unless noted.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Shallows {
+    pub name: String,
+    pub scale: f64,
+    pub seed_salt: f64,
+    /// Over a 0..1 noise: where the coast is shallow.
+    pub band: Band,
+    /// Continent field units out from the coast the shallow bed runs before
+    /// it falls away to the shelf.
+    pub reach: f64,
+    /// Continent field units over which it falls away. Without it, the
+    /// continent's shelf width.
+    pub falloff: Option<f64>,
+    /// Metres below sea level of the shallow bed.
+    pub depth: f64,
+    /// Continent field units out from the coast over which the bed slopes
+    /// down to `depth`.
+    pub rise: f64,
+    /// Continent field units inland over which the land rises from the sea.
+    /// 0 leaves the land as its biomes shape it.
+    #[serde(default)]
+    pub inland: f64,
+    /// Metres the hills rise and fall about that depth.
+    pub hills: f64,
+    pub hill_scale: f64,
 }
 
 /// Beaches where the ocean is close. Materials come in the splat palette.

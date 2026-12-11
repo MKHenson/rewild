@@ -9,7 +9,7 @@
 //! point query and a chunk agree exactly.
 
 use crate::config::{ClimateAxis, ClimateConfig, ContinentConfig};
-use math::{fast_min, smoothstep01, F64x2, ParkMiller, Simplex};
+use math::{fast_max, fast_min, smoothstep01, F64x2, ParkMiller, Simplex};
 
 // Domain warp of the climate lookup, so biome borders meander. In samples.
 // WARP_AMPLITUDE / WARP_SAMPLE_SCALE must stay below 0.18, or the warp folds
@@ -99,6 +99,54 @@ pub fn continent_seabed_depth(continent: &ContinentConfig, c: f64) -> f64 {
     shelf + (continent.ocean_depth - continent.shelf_depth) * smoothstep01(t)
 }
 
+/// Kinds of shallows a continent may have.
+pub const MAX_SHALLOWS: usize = 4;
+
+/// The shallows' weights scaled to sum to at most 1.
+fn shallows_shares(weights: &[f64; MAX_SHALLOWS]) -> [f64; MAX_SHALLOWS] {
+    let total: f64 = weights.iter().sum();
+    if total <= 1.0 {
+        return *weights;
+    }
+    weights.map(|w| w / total)
+}
+
+/// `continent_seabed_depth` raised onto each kind of shallows by its weight.
+/// `hills` are their hill noise, -1..1.
+pub fn seabed_depth(continent: &ContinentConfig, c: f64, weights: &[f64; MAX_SHALLOWS], hills: &[f64; MAX_SHALLOWS]) -> f64 {
+    let deep = continent_seabed_depth(continent, c);
+    if deep <= 0.0 {
+        return deep;
+    }
+    let u = continent.coast - c;
+    let mut depth = deep;
+    for (i, (s, share)) in continent.shallows.iter().zip(shallows_shares(weights)).enumerate() {
+        if share <= 0.0 {
+            continue;
+        }
+        let hill = hills[i] * s.hills * smoothstep01(u / (s.reach * 0.25));
+        let shallow = fast_min(deep, s.depth * fast_min(u / s.rise, 1.0)) - hill;
+        let falloff = s.falloff.unwrap_or(continent.shelf_width);
+        let shallow = shallow + (deep - shallow) * smoothstep01((u - s.reach) / falloff);
+        depth += (shallow - deep) * share;
+    }
+    depth
+}
+
+/// How much of the land's height above the sea survives at continent value
+/// `c`: 1, but lowered toward the sea behind the shallows that rise inland.
+/// A kind flattens fully from half its weight, or the land's relief would show
+/// through at a fraction of its height as ripples.
+pub fn shallows_land_scale(continent: &ContinentConfig, c: f64, weights: &[f64; MAX_SHALLOWS]) -> f64 {
+    let mut scale = 1.0;
+    for (s, share) in continent.shallows.iter().zip(shallows_shares(weights)) {
+        if share > 0.0 && s.inland > 0.0 {
+            scale -= smoothstep01(share * 2.0) * (1.0 - smoothstep01((c - continent.coast) / s.inland));
+        }
+    }
+    fast_max(scale, 0.0)
+}
+
 /// How much ocean may stand at continent value `c`: all of it out to where the
 /// land is at full height, fading over one more blend width inland. Also how
 /// close the ocean is, for beaches.
@@ -122,6 +170,7 @@ pub struct ClimateField {
     moisture: (f64, f64),
     warp: (f64, f64),
     continent: [(f64, f64); CONTINENT_OCTAVES],
+    shallows: [(f64, f64); MAX_SHALLOWS],
 }
 
 fn offsets(seed: f64, salt: f64) -> (f64, f64) {
@@ -145,6 +194,15 @@ impl ClimateField {
             moisture: offsets(seed, climate.moisture.seed_salt),
             warp: offsets(seed, WARP_SALT),
             continent,
+            shallows: {
+                let mut out = [(0.0, 0.0); MAX_SHALLOWS];
+                if let Some(c) = &climate.continent {
+                    for (o, s) in out.iter_mut().zip(&c.shallows) {
+                        *o = offsets(seed, s.seed_salt);
+                    }
+                }
+                out
+            },
         }
     }
 
@@ -203,7 +261,21 @@ impl ClimateField {
             temperature: axis_value(sample_t, &climate.temperature, self.temperature),
             moisture: axis_value(sample_m, &climate.moisture, self.moisture),
             continent: self.continent(climate, simplex, x, y),
+            shallows: self.shallows(climate, simplex, x, y),
         }
+    }
+
+    /// Each kind of shallows' weight at (x, y), 0..1.
+    fn shallows(&self, climate: &ClimateConfig, simplex: &Simplex, x: f64, y: f64) -> [f64; MAX_SHALLOWS] {
+        let mut out = [0.0; MAX_SHALLOWS];
+        let Some(continent) = &climate.continent else {
+            return out;
+        };
+        for ((w, s), (ox, oy)) in out.iter_mut().zip(&continent.shallows).zip(self.shallows) {
+            let value = (simplex.noise((x + ox) / s.scale, (y - oy) / s.scale) + 1.0) * 0.5;
+            *w = smoothstep01((value - s.band.from) / (s.band.to - s.band.from));
+        }
+        out
     }
 
     /// The climate values at (x, y), interpolated from the grid nodes around
@@ -264,6 +336,8 @@ pub struct ClimateSample {
     pub moisture: f64,
     /// The continent field. 1 with no continent.
     pub continent: f64,
+    /// Where the coast is shallow, 0..1 per kind of shallows.
+    pub shallows: [f64; MAX_SHALLOWS],
 }
 
 impl ClimateSample {
@@ -277,6 +351,7 @@ impl ClimateSample {
             temperature: mix(a.temperature, b.temperature, c.temperature, d.temperature),
             moisture: mix(a.moisture, b.moisture, c.moisture, d.moisture),
             continent: mix(a.continent, b.continent, c.continent, d.continent),
+            shallows: std::array::from_fn(|i| mix(a.shallows[i], b.shallows[i], c.shallows[i], d.shallows[i])),
         }
     }
 }

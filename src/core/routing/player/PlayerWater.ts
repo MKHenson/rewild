@@ -79,18 +79,25 @@ export class PlayerWater {
     this.immersion = this.inWater ? Math.max(0, water.surface - feet) : 0;
   }
 
+  /** The highest of the bed and `support`, what a swimmer would stand on. */
+  bed(support: f32): f32 {
+    return Math.max(this.sample.ground, support);
+  }
+
   /**
-   * Decides whether the player swims, from the water last sensed. A player
-   * with no gravity never swims. Gives true when it changed.
+   * Decides whether the player swims, from the water last sensed. `support`
+   * is the height of anything under them that is not the bed, such as a rock,
+   * or -Infinity. A player with no gravity never swims. Gives true when it
+   * changed.
    */
-  decide(gravityEnabled: boolean): boolean {
+  decide(gravityEnabled: boolean, support: f32 = -Infinity): boolean {
     const water = this.sample;
     const was = this.swimming;
     this.swimming =
       gravityEnabled &&
       this.inWater &&
       (was
-        ? keepsSwimming(water.surface - water.ground, EYE_ABOVE_FEET)
+        ? keepsSwimming(water.surface - this.bed(support), EYE_ABOVE_FEET)
         : isSwimming(false, this.immersion, EYE_ABOVE_FEET));
     return this.swimming !== was;
   }

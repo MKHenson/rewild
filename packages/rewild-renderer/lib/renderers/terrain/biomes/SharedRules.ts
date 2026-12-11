@@ -21,7 +21,7 @@ export function streamStones(layers: string[]): BiomeScatter[] {
   return layers.map((layer) => ({
     layer,
     waterType: STREAM_WATER,
-    density: 0.8,
+    density: 0.4,
     slope: { from: 28, to: 14 },
     underwater: true,
     noise: { scale: 40, seedSalt: 181, band: { from: 0.15, to: 0.35 } },
@@ -35,7 +35,7 @@ export function lakeStones(layers: string[]): BiomeScatter[] {
   return layers.map((layer) => ({
     layer,
     waterType: LAKE_WATER,
-    density: 0.2,
+    density: 0.15,
     slope: { from: 28, to: 12 },
     waterDepth: [
       { from: -2, to: -1 },

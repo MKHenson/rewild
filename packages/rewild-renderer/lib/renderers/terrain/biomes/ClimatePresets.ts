@@ -14,7 +14,7 @@ import type {
   ContinentConfig,
   LakeConfig,
 } from './BiomeTypes';
-import { ARID_SEA, DEFAULT_SEA } from './WaterBiomes';
+import { ARID_SEA, DEFAULT_SEA, ROCK_POOLS, STRAND } from './WaterBiomes';
 import { FOREST, MOUNTAIN, PLAIN } from './TemperateBiomes';
 
 // Continents several times wider than a temperature band, so a coast runs past
@@ -30,6 +30,37 @@ export const DEFAULT_CONTINENT: ContinentConfig = {
   oceanDepth: 45,
   coastalMoisture: 0.15,
   coastalMoistureReach: 0.08,
+  shallows: [
+    // Rock pools: shallow a few hundred metres out, over hills that crest as
+    // sandbars.
+    {
+      name: ROCK_POOLS,
+      scale: 5000 / TERRAIN_METERS_PER_SAMPLE,
+      seedSalt: 60037,
+      band: { from: 0.5, to: 0.6 },
+      reach: 0.05,
+      depth: 1.2,
+      rise: 0.002,
+      hills: 2.5,
+      hillScale: 120 / TERRAIN_METERS_PER_SAMPLE,
+    },
+    // Strand: one long, even slope out to chest deep, with broad swells whose
+    // crests near the beach stand clear as sandbars, and a wide flat beach
+    // before the land rises.
+    {
+      name: STRAND,
+      scale: 5000 / TERRAIN_METERS_PER_SAMPLE,
+      seedSalt: 60041,
+      band: { from: 0.57, to: 0.73 },
+      reach: 0.02,
+      falloff: 0.1,
+      depth: 2,
+      rise: 0.02,
+      inland: 0.03,
+      hills: 1,
+      hillScale: 1000 / TERRAIN_METERS_PER_SAMPLE,
+    },
+  ],
 };
 
 // A pin about every couple of kilometres.

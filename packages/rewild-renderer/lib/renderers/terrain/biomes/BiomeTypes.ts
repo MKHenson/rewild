@@ -239,6 +239,8 @@ export interface SeaZone {
   waterType?: WaterType['name'];
   depth?: Selector; // metres of water from the bed to the surface
   shore?: Selector; // metres to dry ground, up to SHORE_CAP
+  shallows?: Selector; // the continent's shallows weight over every kind, 0..1
+  shallowsKind?: string; // weighted by this kind of the continent's shallows
   handover?: SelectorBand; // replaces SeaConfig.handover for this zone
 }
 
@@ -288,6 +290,26 @@ export interface ContinentConfig {
   // inland of it. Omitted ⇒ the coast is no wetter.
   coastalMoisture?: number;
   coastalMoistureReach?: number;
+  /** Kinds of shallow coast, at most 4. Omitted ⇒ the sea bed falls away
+   *  alike along every coast. */
+  shallows?: ShallowsConfig[];
+}
+
+// One kind of stretch of coast where the sea bed stays shallow far out, over
+// gentle hills. Where it lies is a band over its own 0..1 noise field; where
+// kinds overlap they blend.
+export interface ShallowsConfig {
+  name: string; // what SeaZone.shallowsKind names
+  scale: number; // feature size in samples
+  seedSalt: number;
+  band: SelectorBand;
+  reach: number; // continent field units out from the coast before the bed falls to the shelf
+  falloff?: number; // continent field units over which it falls. Omitted ⇒ the continent's shelfWidth
+  depth: number; // metres below sea level of the shallow bed
+  rise: number; // continent field units out from the coast over which the bed slopes down to `depth`
+  inland?: number; // continent field units inland over which the land rises from the sea. Omitted ⇒ as the biomes shape it
+  hills: number; // metres the hills rise and fall about that depth
+  hillScale: number; // hill size in samples
 }
 
 // Seeded pins: at most one per cell of a coarse grid, each with a flow picked

@@ -184,14 +184,18 @@ describe('BiomeProbe sea', () => {
     }
   });
 
-  it('grows kelp on cold shelves and coral on warm ones', () => {
+  it('grows kelp on cold shelves and coral on warm ones, or the shallows biomes along them', () => {
     const probe = new BiomeProbe();
     const seen = new Set<string>();
-    for (const [x, z] of POINTS) {
+    for (let i = 0; i < 200; i++) {
+      const x = ((i * 7919) % 60000) - 30000;
+      const z = ((i * 104729) % 60000) - 30000;
       probe.probeSea(makeTerrain(), x, z, water(8, OCEAN_WATER));
       const kelp = probe.seaWeightOf('kelp-forest');
       const coral = probe.seaWeightOf('coral-reef');
-      expect(kelp + coral).toBeCloseTo(1, 9);
+      const shallows =
+        probe.seaWeightOf('rock-pools') + probe.seaWeightOf('strand');
+      expect(kelp + coral + shallows).toBeCloseTo(1, 9);
       if (kelp > 0.99) seen.add('kelp');
       if (coral > 0.99) seen.add('coral');
     }

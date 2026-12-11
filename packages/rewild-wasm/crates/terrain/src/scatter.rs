@@ -615,7 +615,7 @@ impl ScatterGenerator {
                         let depth = point.level - height;
                         let shore = chunk.shore.map_or(0.0, |mask| mask.sample_channel(0, sx, sy) * 255.0);
                         let at = SeaWater { depth, coverage: point.coverage, shore, types: &point.types };
-                        if resolver.resolve(sea, &climate.temperature, values.temperature, &at) > 0.0 {
+                        if resolver.resolve(sea, &climate.temperature, &values, &at) > 0.0 {
                             for (b, biome) in sea.biomes.iter().enumerate() {
                                 let weight = resolver.weights[b];
                                 let Some(r) = rules.sea_rule[b].filter(|_| weight > 0.0) else {

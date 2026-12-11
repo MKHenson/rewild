@@ -1114,8 +1114,8 @@ impl TerrainGenerator {
             return 0.0;
         };
         let water = terrain::sea::SeaWater { depth, coverage, shore, types: type_weights };
-        let temperature = self.heights.climate_at(u, v).temperature;
-        let share = resolver.resolve(sea, &climate.temperature, temperature, &water);
+        let values = self.heights.climate_at(u, v);
+        let share = resolver.resolve(sea, &climate.temperature, &values, &water);
         for (out, &w) in weights.iter_mut().zip(&resolver.weights) {
             *out = w;
         }

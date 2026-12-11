@@ -62,6 +62,23 @@ export function keepsSwimming(depth: number, eyeAboveFeet: number): boolean {
   return depth >= swimDepth(eyeAboveFeet) - SWIM_LEAVE_MARGIN;
 }
 
+/** Metres above the water's surface a swimmer can pull themselves up onto. */
+export const LEDGE_REACH = 1;
+/** Metres a swimmer's feet clear a ledge's top by as they climb onto it. */
+export const LEDGE_CLEARANCE = 0.05;
+/** Metres a second a swimmer climbs out of the water. */
+export const CLIMB_SPEED = 1.5;
+
+/**
+ * The height a swimmer's feet climb to, to get onto a ledge whose top is at
+ * `top`, with their feet at `feet` and the water's surface at `surface`; NaN
+ * when the top is below their feet or out of reach.
+ */
+export function ledgeClimb(top: number, feet: number, surface: number): number {
+  if (top <= feet || top > surface + LEDGE_REACH) return NaN;
+  return top + LEDGE_CLEARANCE;
+}
+
 /** Share of the walking speed left wading `immersion` metres deep. */
 export function wadeSpeedShare(
   immersion: number,
