@@ -36,6 +36,8 @@ explains what runs in Rust, how to build it, and how to call it or add to it.
 | BVH                | Building and refitting the trees that raycasts use     | `buildBVHWasm`, `refitBVHWasm`, `new BVH()`                            |
 | Brush edits        | Sculpt stamps, and the water brush's bed, lip and bank | `applySculptStamp`, `applyCarveStamp`, `applyWaterLip`, `applyCutBank` |
 
+> **Now replaced.** Lakes and water edits are no longer generated or brushed this way. Water is poured from water pins over the terrain. See [Watershed](./watershed.md) for the new system.
+
 Compared with the JavaScript they replaced, these run about 3 to 16 times faster, and their timing
 varies much less from run to run, so frame times stay steady.
 
