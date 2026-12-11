@@ -18,6 +18,11 @@ export interface StreamMap {
   flow: Int8Array;
   /** 0..255: how wet the ground is beside the water. */
   wet: Uint8Array;
+  /** Coverage over the chunk and a one-sample apron, `(size + 2)`², so the
+   *  carve of an edge sample matches its neighbour's. */
+  apronCoverage: Uint8Array;
+  /** Surface over the chunk and its apron, as `apronCoverage`. */
+  apronSurface: Float32Array;
 }
 
 /**
@@ -48,6 +53,8 @@ export function buildStreamMap(
     surface: built.takeSurface(),
     flow: built.takeFlow(),
     wet: built.takeWet(),
+    apronCoverage: built.takeApronCoverage(),
+    apronSurface: built.takeApronSurface(),
   };
   built.free();
   return map;
@@ -96,36 +103,33 @@ export function streamCarve(
 }
 
 /**
- * Metres the ground sinks at sample (`x`, `y`) of a `size`² stream map's
- * `coverage` and `surface`, its height read by `height`. As streamCarve, and
- * a sample beside one cut fully sinks to that stream's water, by at most
- * STREAM_CUT_MOST: the mesh lies
- * in triangles between samples, so the ground rising from the cut sample to
- * it stays below the water's edge between them.
+ * Metres the ground at `height` sinks at sample (`x`, `y`) of a `size`²
+ * chunk, from its stream map's apron `coverage` and `surface`, `(size + 2)`².
+ * As streamCarve, and a sample beside one cut fully sinks to that stream's
+ * water, by at most STREAM_CUT_MOST: the mesh lies in triangles between
+ * samples, so the ground rising from the cut sample to it stays below the
+ * water's edge between them.
  */
 export function streamCarveSample(
   size: number,
   coverage: Uint8Array,
   surface: Float32Array,
-  height: (x: number, y: number) => number,
+  height: number,
   x: number,
   y: number
 ): number {
-  const i = x + y * size;
-  const h = height(x, y);
-  let carve = streamCarve(coverage[i], h, surface[i]);
+  const side = size + 2;
+  const i = x + 1 + (y + 1) * side;
+  let carve = streamCarve(coverage[i], height, surface[i]);
   const full = CUT_FULL * 255;
   if (coverage[i] >= full) return carve;
-  for (let dy = -1; dy <= 1; dy++)
+  for (let dy = -side; dy <= side; dy += side)
     for (let dx = -1; dx <= 1; dx++) {
-      const nx = x + dx;
-      const ny = y + dy;
-      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
-      const n = nx + ny * size;
+      const n = i + dx + dy;
       if (coverage[n] < full) continue;
       carve = Math.max(
         carve,
-        Math.min(h - (surface[n] - STREAM_SURFACE_SINK), STREAM_CUT_MOST)
+        Math.min(height - (surface[n] - STREAM_SURFACE_SINK), STREAM_CUT_MOST)
       );
     }
   return carve;
@@ -134,8 +138,8 @@ export function streamCarveSample(
 /**
  * A copy of `heights`, a `side`² field holding the chunk's `size`² samples
  * `inset` samples in from its edge, sunk under the streams of the chunk's
- * stream map (its `coverage` and `surface`). Only the mesh is carved: the
- * chunk's own heights stay as generated or edited.
+ * stream map (its apron `coverage` and `surface`). Only the mesh is carved:
+ * the chunk's own heights stay as generated or edited.
  */
 export function carveStreams(
   heights: Float32Array,
@@ -146,12 +150,18 @@ export function carveStreams(
   surface: Float32Array
 ): Float32Array {
   const carved = heights.slice();
-  const height = (x: number, y: number) =>
-    heights[x + inset + (y + inset) * side];
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
-      const carve = streamCarveSample(size, coverage, surface, height, x, y);
-      if (carve > 0) carved[x + inset + (y + inset) * side] -= carve;
+      const at = x + inset + (y + inset) * side;
+      const carve = streamCarveSample(
+        size,
+        coverage,
+        surface,
+        heights[at],
+        x,
+        y
+      );
+      if (carve > 0) carved[at] -= carve;
     }
   return carved;
 }
@@ -177,9 +187,15 @@ export function streamCarveAt(
   const y1 = Math.min(y0 + 1, last);
   const tx = x - x0;
   const ty = y - y0;
-  const height = (sx: number, sy: number) => heights[sx + sy * size];
   const at = (sx: number, sy: number) =>
-    streamCarveSample(size, map.coverage, map.surface, height, sx, sy);
+    streamCarveSample(
+      size,
+      map.apronCoverage,
+      map.apronSurface,
+      heights[sx + sy * size],
+      sx,
+      sy
+    );
   const a = at(x0, y0);
   const b = at(x1, y0);
   const d = at(x0, y1);
@@ -197,6 +213,8 @@ export function streamMapTransferables(map: StreamMap | null): ArrayBuffer[] {
     map.surface.buffer,
     map.flow.buffer,
     map.wet.buffer,
+    map.apronCoverage.buffer,
+    map.apronSurface.buffer,
   ] as ArrayBuffer[];
 }
 

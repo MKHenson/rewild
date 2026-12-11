@@ -174,6 +174,8 @@ Everything that reads the water map reads the stream map too:
 - **Habitats, scatter and spawning** read it in Rust, the same way.
 - **The terrain shader** reads it for the wet band along the banks.
 
+Streams are their own water type, `stream`, which looks like the climate's lake water. Lake biomes, plants and creatures do not live in them.
+
 The ribbon mesh draws the stream. The stream map is how everything else finds it.
 
 ---
@@ -309,7 +311,7 @@ Each TODO is one GitHub ticket in the Shoal milestone. The order follows the dep
   - Scope: the stream path from an outlet, ponds in dips, the ribbon mesh with flow. The stream map, read by water queries, habitats, scatter, spawning and the wet band.
   - Expect: cut a channel from a lake to the sea and a stream runs down it. A dip on the way becomes a pond. The player wades in the stream and hears it, and its banks are wet.
 
-- [ ] **5. Falls**
+- [x] **5. Falls**
 
   - Scope: a curtain over every steep stretch of a stream, flying and sliding as the ground lets it. Splash and mist at each curtain's foot and along steep water, scaled by flow. A sound at the foot of a tall curtain. The stream takes the colour of the climate's lake water. Wider ripples on the stream.
   - Expect: a pin on a cliff pours out as a sheet into a misty splash, and can be heard from a distance. A stream that leaves a lake over a steep edge falls from the lake as a sheet. Water down a steep face slides to its foot as a sheet. A flat outlet shows no sheet and no spray. A trickle over a cliff still splashes and mists at its foot. Steep water throws small splashes, more with more flow.

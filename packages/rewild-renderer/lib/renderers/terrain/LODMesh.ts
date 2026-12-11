@@ -278,9 +278,13 @@ export class LODMesh {
               ? this.chunk.water?.shore
               : undefined,
           streamCoverage:
-            skipWater && !meshCurrent ? this.chunk.stream?.coverage : undefined,
+            skipWater && !meshCurrent
+              ? this.chunk.stream?.apronCoverage
+              : undefined,
           streamSurface:
-            skipWater && !meshCurrent ? this.chunk.stream?.surface : undefined,
+            skipWater && !meshCurrent
+              ? this.chunk.stream?.apronSurface
+              : undefined,
         });
 
         // Cache the heightfield on the chunk so later LODs, snapshot writes,
