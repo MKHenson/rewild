@@ -149,6 +149,13 @@
       "license": "soundly"
     },
     {
+      "name": "drowning",
+      "files": ["audio/water/drowning.ogg"],
+      "loop": true,
+      "source": "Soundly",
+      "license": "soundly"
+    },
+    {
       "name": "surf-calm",
       "files": ["audio/water/surf-calm.ogg"],
       "loop": true,

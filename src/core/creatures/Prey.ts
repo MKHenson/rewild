@@ -1,4 +1,5 @@
 import { Vector3 } from 'rewild-common';
+import type { Captor } from './Grip';
 import { DamageSource } from './Health';
 import type { HeightRange } from './Habitat';
 
@@ -40,6 +41,13 @@ export interface Prey {
   /** Takes a bite of member `i`'s dead body: the share of the whole body it
    *  was, 0 once none is left. The last bite takes the body away. */
   eat?(i: number): number;
+  /** `captor` takes member `i` in its jaws; each struggle breaks it free by
+   *  the chance `struggle`. False when it cannot be held. */
+  grab?(i: number, captor: Captor, struggle: number): boolean;
+  /** Whether `captor` still holds member `i`. */
+  holds?(i: number, captor: Captor): boolean;
+  /** `captor` lets go of member `i`. */
+  letGo?(i: number, captor: Captor): void;
 }
 
 /** How keen a predator is on each kind: it notices prey within its reach ×

@@ -163,6 +163,12 @@ export class PlayerTools {
     this.spear.cancel();
   }
 
+  /** Jolts the view, `pitch` radians a second down and up to `yaw` either way. */
+  kick(pitch: number, yaw: number): void {
+    this.kickPitchSpeed -= pitch;
+    this.kickYawSpeed += (Math.random() * 2 - 1) * yaw;
+  }
+
   /**
    * The quick slot a taken stack of `id` should go to first: the selected
    * one, while it is empty and last held that item. −1 otherwise.
@@ -180,6 +186,8 @@ export class PlayerTools {
     this.time += delta;
     const { player } = this;
     const { input } = player;
+    const gripped = player.grip.held;
+    if (gripped) this.stowed = true;
     const item = this.armedItem();
     this.soundArming(item);
     held.hold(item);
@@ -190,6 +198,7 @@ export class PlayerTools {
       item?.tool === 'spear' && held.ready && input.locked && !player.dead;
     const thrust = input.thrustRequested;
     input.thrustRequested = false;
+    if (gripped && thrust && !player.dead) player.struggle();
     if (!canAct) spear.cancel();
     else if (thrust && spear.thrust()) {
       held.grip(this.lastTip);
@@ -230,7 +239,8 @@ export class PlayerTools {
     const stack = this.player.inventory.quick(j);
     const item = stack ? itemDef(stack.id) : null;
     if (stack) this.slotId = item?.held ? stack.id : null;
-    const held = item?.held && !this.stowed ? item : null;
+    const held =
+      item?.held && !this.stowed && !this.player.grip.held ? item : null;
     this.armed = held ? j : -1;
     return held;
   }

@@ -2,6 +2,7 @@ import { smoothstep } from 'rewild-common';
 import type { AudioEngine, AudioScope } from 'rewild-audio';
 import { BodySound } from './BodySound';
 import { DripSound } from './DripSound';
+import { DrownSound } from './DrownSound';
 import { FallSound } from './FallSound';
 import { Footsteps, FootstepsDef } from './Footsteps';
 import { ItemSound } from './ItemSound';
@@ -34,6 +35,10 @@ export interface PlayerSoundState extends SlideInput, VoiceInput {
   rising: boolean;
   /** 0..1: how wet the rain has left the ground. */
   wetness: number;
+  /** Out of air under water. */
+  drowning: boolean;
+  /** A creature holds the player. */
+  held: boolean;
 }
 
 /** Seconds the breathing and the heartbeat take to fade out on death. */
@@ -79,6 +84,8 @@ function createState(): PlayerSoundState {
     diving: false,
     rising: false,
     wetness: 0,
+    drowning: false,
+    held: false,
     ground: null,
     stamina: 1,
     bodyTemperature: 0,
@@ -106,6 +113,7 @@ export class PlayerSounds {
   private readonly _drips: DripSound;
   private readonly _slide: SlideSound;
   private readonly _fall: FallSound;
+  private readonly _drown: DrownSound;
   private readonly _voice: VoiceSound | null;
   private _wasOnGround = false;
   private _sinceThud = Infinity;
@@ -125,6 +133,7 @@ export class PlayerSounds {
     this._drips = new DripSound(scope);
     this._slide = new SlideSound(scope, this._footsteps);
     this._fall = new FallSound(scope);
+    this._drown = new DrownSound(scope);
     this.items = new ItemSound(scope);
     this._voice = voice ? createVoice(voice, scope) : null;
     VoiceSound.current = this._voice;
@@ -153,6 +162,7 @@ export class PlayerSounds {
     this._wasOnGround = s.onGround;
     this._slide.update(s, seconds);
     this._fall.update(s.freefall);
+    this._drown.update(s.drowning, s.held, s.cameraUnderWater);
 
     this._underWater.update(
       s.immersion,
@@ -187,6 +197,7 @@ export class PlayerSounds {
     else this._body.death(delay);
     this._slide.dispose();
     this._fall.dispose();
+    this._drown.dispose();
     this._drips.dispose();
     this._underWater.die();
   }
@@ -198,6 +209,7 @@ export class PlayerSounds {
     this._drips.dispose();
     this._slide.dispose();
     this._fall.dispose();
+    this._drown.dispose();
     this._voice?.dispose();
   }
 

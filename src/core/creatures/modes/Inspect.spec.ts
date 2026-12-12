@@ -5,6 +5,7 @@ import { WaterHabitat } from '../Habitat';
 import { MovementSystem } from '../MovementSystem';
 import { SpyHop } from '../actions/SpyHop';
 import { TestAnimator, TestWorld } from '../testWorld';
+import { PLAYER_GAP } from '../MovementSystem';
 import { groupCuriosity, Inspect, INSPECT_SCORE } from './Inspect';
 import { Wander } from './Wander';
 
@@ -41,7 +42,8 @@ function seeded(seed = 7) {
 function setup(
   settings: InspectSettings = INSPECT,
   depth: (x: number) => number = () => 20,
-  youth = 0.5
+  youth = 0.5,
+  swim: MovementSettings = SWIM
 ) {
   const world = new TestWorld();
   world.height = (x) => -depth(x);
@@ -61,7 +63,7 @@ function setup(
   const inspect = new Inspect(settings, youth);
   const animator = new TestAnimator();
   const system = new MovementSystem(
-    SWIM,
+    swim,
     habitat,
     world,
     [inspect, new Wander({ radius: 5, wait: [0, 0], actions: [] })],
@@ -131,7 +133,7 @@ describe('Inspect', () => {
       if (inspect.turn !== 'approach') farthest = Math.max(farthest, d);
     });
     expect(turns.has('circle') || turns.has('hang')).toBe(true);
-    expect(nearest).toBeLessThan(INSPECT.circle[0]);
+    expect(nearest).toBeLessThan(INSPECT.circle[0] + 1);
     expect(farthest).toBeLessThan(INSPECT.circle[1] + 5);
 
     run(2);
@@ -197,5 +199,67 @@ describe('Inspect', () => {
     expect(inspect.curiosity).toBe(after);
     run(INSPECT.rest[0]);
     expect(inspect.curiosity).toBeGreaterThan(after);
+  });
+
+  describe('with a cruise speed and a body', () => {
+    const BODY = { nose: 3, tail: 3, radius: 1 };
+    const CRUISING: MovementSettings = {
+      ...SWIM,
+      cruiseSpeed: 2.5,
+      glide: 3,
+      body: BODY,
+    };
+
+    /** Metres from the player's eye to the side of the body. */
+    function clearance(system: MovementSystem, p: Vector3): number {
+      const flat = Math.cos(system.pitch);
+      const ax = Math.sin(system.heading) * flat;
+      const ay = Math.sin(system.pitch);
+      const az = Math.cos(system.heading) * flat;
+      const px = p.x - system.x;
+      const py = p.y - system.y;
+      const pz = p.z - system.z;
+      const t = Math.max(
+        -BODY.tail,
+        Math.min(BODY.nose, px * ax + py * ay + pz * az)
+      );
+      return Math.hypot(px - ax * t, py - ay * t, pz - az * t) - BODY.radius;
+    }
+
+    it('keeps its body clear of the player through a visit', () => {
+      const long = { ...INSPECT, visit: [60, 60] as [number, number] };
+      const { world, inspect, system, run } = setup(
+        long,
+        undefined,
+        undefined,
+        CRUISING
+      );
+      inspect.provoke();
+      let nearest = Infinity;
+      run(58, () => {
+        nearest = Math.min(nearest, clearance(system, world.player!));
+      });
+      expect(nearest).toBeGreaterThan(PLAYER_GAP - 0.2);
+    });
+
+    it('stops still now and then to watch a player under the water', () => {
+      const long = { ...INSPECT, visit: [120, 120] as [number, number] };
+      const { inspect, system, run } = setup(
+        long,
+        undefined,
+        undefined,
+        CRUISING
+      );
+      inspect.provoke();
+      let watched = 0;
+      let slowest = Infinity;
+      run(118, () => {
+        if (inspect.turn !== 'watch') return;
+        watched += DT;
+        if (inspect.timer < 1) slowest = Math.min(slowest, system.speed);
+      });
+      expect(watched).toBeGreaterThan(5);
+      expect(slowest).toBeLessThan(0.5);
+    });
   });
 });

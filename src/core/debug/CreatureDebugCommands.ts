@@ -73,7 +73,7 @@ export function registerCreatureDebugCommands() {
   (window as any).watchedAct = (action = 'leap', index = 0) => {
     console.log(
       `watchedAct('${action}', ${index}) — ${CreatureWatch.act(action, index)}. ` +
-        "Actions: 'leap', 'slap', 'spyhop', 'play', 'inspect'. index is the " +
+        "Actions: 'leap', 'slap', 'spyhop', 'play', 'inspect', 'carry'. index is the " +
         "panel's # column."
     );
   };

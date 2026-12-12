@@ -102,6 +102,11 @@ export class PlayerWater {
     return this.swimming !== was;
   }
 
+  /** Holds a swimmer's eye at `eyeY`, as if they had dived there. */
+  holdAt(eyeY: f32): void {
+    if (this.swimming) this._hold = eyeY;
+  }
+
   /** Stops swimming at once, as god mode does. */
   leave(): void {
     this.swimming = false;

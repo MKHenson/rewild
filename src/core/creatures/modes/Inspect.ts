@@ -15,6 +15,10 @@ const APPROACH_LIMIT = 20;
 /** Seconds it circles for, and hangs still for, picked in these ranges. */
 export const CIRCLE_TIME: [number, number] = [4, 7];
 export const HANG_TIME: [number, number] = [3, 5];
+/** Chance a turn with the player under water is a watch, and seconds it
+ *  watches for, picked in this range. */
+export const WATCH_CHANCE = 0.3;
+export const WATCH_TIME: [number, number] = [5, 10];
 /** Body lengths off the player it hangs, picked in this range. */
 const HANG_BODIES: [number, number] = [1, 2];
 /** Metres off the player it hangs, at the least. */
@@ -44,7 +48,7 @@ const CIRCLE_WEIGHT = 1;
 const HANG_WEIGHT = 1;
 const SPY_HOP_WEIGHT = 1.2;
 
-export type InspectTurn = 'approach' | 'circle' | 'hang' | 'spyhop';
+export type InspectTurn = 'approach' | 'circle' | 'hang' | 'watch' | 'spyhop';
 
 /**
  * Visits a still player while it is curious. Its curiosity rises while it is
@@ -53,7 +57,8 @@ export type InspectTurn = 'approach' | 'circle' | 'hang' | 'spyhop';
  * average curiosity decides: the member that finds the player brings every
  * calm mate near along. Through a visit it circles the player, hangs a body
  * length or two off three-quarters on, opening its mouth now and then, and
- * spy hops while they are above the water.
+ * spy hops while they are above the water. While they are under it, it may
+ * stop still where it is and watch them. It keeps its body clear of them.
  */
 export class Inspect implements IMovementMode {
   readonly name = 'inspect';
@@ -153,18 +158,25 @@ export class Inspect implements IMovementMode {
     this.start(system);
   }
 
-  enter(): void {}
+  enter(system: MovementSystem): void {
+    system.keepClear = true;
+  }
 
-  exit(): void {}
+  exit(system: MovementSystem): void {
+    system.keepClear = false;
+    system.hover = false;
+  }
 
   update(dt: number, system: MovementSystem): void {
     this.timer -= dt;
     const { player } = this;
     const surface = system.habitat.surface?.(player.x, player.z, -1);
     system.aimAt(surface == null ? player.y : Math.min(player.y, surface));
+    system.hover = this.turn === 'hang' || this.turn === 'watch';
     if (this.turn === 'approach') this.approach(system);
     else if (this.turn === 'circle') this.circle(dt, system);
     else if (this.turn === 'hang') this.hang(system);
+    else if (this.turn === 'watch') this.watchPlayer(system);
     else this.next(system);
   }
 
@@ -239,6 +251,11 @@ export class Inspect implements IMovementMode {
 
   /** Picks its next turn by their weights, from those it can take. */
   private next(system: MovementSystem): void {
+    if (!this.playerAbove(system) && system.random() < WATCH_CHANCE) {
+      this.turn = 'watch';
+      this.timer = pick(WATCH_TIME, system.random());
+      return;
+    }
     const hop = system.spyHop && this.playerAbove(system) ? SPY_HOP_WEIGHT : 0;
     const roll = system.random() * (CIRCLE_WEIGHT + HANG_WEIGHT + hop);
     if (roll >= CIRCLE_WEIGHT + HANG_WEIGHT) {
@@ -354,6 +371,12 @@ export class Inspect implements IMovementMode {
       system.animator?.play('bite');
       this.mouthAt = NaN;
     }
+  }
+
+  /** Stops still where it is, its head turned to the player. */
+  private watchPlayer(system: MovementSystem): void {
+    if (this.timer <= 0) this.next(system);
+    else system.halt();
   }
 
   /** Finds the spot on a circle of `radius` round the player nearest it

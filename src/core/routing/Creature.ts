@@ -249,6 +249,7 @@ export class Creature extends SkinnedAsset implements Damageable {
       this.movement.threat = this.threat;
       this.movement.sounds = data.gameManager.creatureSounds;
       this.movement.length = this.skinned.chainLength * this.transform.scale.x;
+      this.movement.scale = this.transform.scale.x;
       if (this.preset.leap) this.movement.leap = new Leap(this.preset.leap);
       if (this.preset.spyHop)
         this.movement.spyHop = new SpyHop(this.preset.spyHop);
@@ -431,7 +432,8 @@ export class Creature extends SkinnedAsset implements Damageable {
       modes.push(new Seek('seek', movement.modes.seek, false));
     if (movement.modes.inspect)
       modes.push(new Inspect(movement.modes.inspect, this.youth()));
-    if (movement.modes.play) modes.push(new Play(movement.modes.play));
+    if (movement.modes.play)
+      modes.push(new Play(movement.modes.play, this.source));
     if (movement.modes.roam) modes.push(new Roam(movement.modes.roam));
     if (movement.modes.wander)
       modes.push(

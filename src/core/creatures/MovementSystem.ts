@@ -95,6 +95,10 @@ const _forward = new Vector3();
 const _range: HeightRange = { min: 0, max: 0 };
 const _player = new Vector3();
 
+/** Metres a body keeping clear keeps between its side and the player's eye. */
+export const PLAYER_GAP = 1;
+const _axis = new Vector3();
+
 /** Metres from the player within which it reads the waves at its surface. */
 export const PROBE_RANGE = 80;
 /** What it reads the waves for, as bits: breathing, and an action. */
@@ -153,6 +157,12 @@ export class MovementSystem {
   kind: string | null = null;
   /** Plays its splashes and bites. Null where nothing is heard. */
   sounds: CreatureSounds | null = null;
+  /** Scale it is drawn at, which sizes what its presets give in model metres. */
+  scale = 1;
+  /** Keeps its `body` PLAYER_GAP clear of the player, as a mode sets it. */
+  keepClear = false;
+  /** May slow below its cruise speed, to hang still, as a mode sets it. */
+  hover = false;
   /** Metres from nose to tail, which sizes its splashes. */
   length = 0;
   /** Metres under the water's surface it keeps its pivot at, in place of its
@@ -456,7 +466,7 @@ export class MovementSystem {
   private step(dt: number): void {
     const { settings } = this;
     const before = this.heading;
-    const cruise = this.stranded ? 0 : settings.cruiseSpeed ?? 0;
+    const cruise = this.stranded || this.hover ? 0 : settings.cruiseSpeed ?? 0;
     const glide = this.stranded ? 0 : settings.glide ?? 0;
     const dx = this.goalX - this.x;
     const dz = this.goalZ - this.z;
@@ -503,6 +513,7 @@ export class MovementSystem {
     if (this.blocked) this.speed = 0;
     else if (this.speed > 0) this.move(this.speed * dt, desired);
     this.keepApart(dt);
+    this.clearPlayer();
     this.tire(dt);
 
     this.updateRoll(before, dt);
@@ -753,6 +764,45 @@ export class MovementSystem {
       turn -= (side < 0 ? -1 : 1) * (1 - d / look);
     }
     return direction + Math.max(-1, Math.min(1, turn)) * AVOID_TURN;
+  }
+
+  /** Pushes its body out to PLAYER_GAP from the player's eye while
+   *  `keepClear` is set, as far as its habitat allows. */
+  private clearPlayer(): void {
+    const body = this.settings.body;
+    if (!this.keepClear || !body || !this.world.playerPosition(_player)) return;
+    const { scale } = this;
+    const flat = Math.cos(this.pitch);
+    _axis.set(
+      Math.sin(this.heading) * flat,
+      Math.sin(this.pitch),
+      Math.cos(this.heading) * flat
+    );
+    const px = _player.x - this.x;
+    const py = _player.y - this.y;
+    const pz = _player.z - this.z;
+    const along = Math.max(
+      -body.tail * scale,
+      Math.min(body.nose * scale, px * _axis.x + py * _axis.y + pz * _axis.z)
+    );
+    let ox = px - _axis.x * along;
+    const oy = py - _axis.y * along;
+    let oz = pz - _axis.z * along;
+    let gap = Math.hypot(ox, oy, oz);
+    const need = body.radius * scale + PLAYER_GAP;
+    if (gap >= need) return;
+    if (gap < 1e-4) {
+      ox = _axis.z;
+      oz = -_axis.x;
+      gap = 1;
+    }
+    const push = (need - gap) / gap;
+    const x = this.x - ox * push;
+    const z = this.z - oz * push;
+    if (!this.habitat.canBe(x, z)) return;
+    this.x = x;
+    this.z = z;
+    if (this.habitat.swims) this.y -= oy * push;
   }
 
   /** Eases it out of any group mate it overlaps, as far as its habitat allows. */
