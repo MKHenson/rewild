@@ -3,6 +3,7 @@ import { Vector3 } from 'rewild-common';
 import { WaterQuerySample } from 'rewild-renderer';
 import { CreatureSounds } from './CreatureSounds';
 import { CreatureWorld } from './Habitat';
+import type { Captor } from './Grip';
 import { DamageSource } from './Health';
 import { Appetite, Prey, PreyField, PreyRange, PreySample } from './Prey';
 import { Threat, ThreatField, ThreatSample } from './Threats';
@@ -200,6 +201,33 @@ export class TestPrey implements Prey {
 }
 
 /** Records what movement modes ask the animation controller for. */
+/** Prey that can be held: `follow` carries it at the captor's mouth. */
+export class TestHeldPrey extends TestPrey {
+  captor: Captor | null = null;
+  /** Chance each struggle breaks it free. */
+  chance = 0;
+
+  grab(_i: number, captor: Captor, struggle: number): boolean {
+    if (this.captor) return false;
+    this.captor = captor;
+    this.chance = struggle;
+    return true;
+  }
+
+  holds(_i: number, captor: Captor): boolean {
+    return this.captor === captor;
+  }
+
+  letGo(_i: number, captor: Captor): void {
+    if (this.captor === captor) this.captor = null;
+  }
+
+  /** Moves to the captor's mouth, and lets go once it has. */
+  follow(): void {
+    if (this.captor && !this.captor.mouth(this.members[0])) this.captor = null;
+  }
+}
+
 export class TestAnimator implements ICreatureAnimator {
   calls: string[] = [];
   locomotion: LocomotionSetName = 'normal';

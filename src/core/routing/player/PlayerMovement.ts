@@ -80,6 +80,9 @@ const LEDGE_BLOCKED: f32 = 0.5;
 const CLIMB_MAX_TIME: f32 = 2;
 
 const _euler = new Euler(0, 0, 0, EulerRotationOrder.YXZ);
+const _mouth = new Vector3();
+/** m/s a held player is pulled to a captor's mouth at, at most. */
+const GRIP_CATCH = 20;
 // Reused so the per-frame update allocates nothing.
 const _translation = { x: 0, y: 0, z: 0 };
 
@@ -418,6 +421,23 @@ export class PlayerMovement {
       }
     }
 
+    // A held player is pulled with the eye to the captor's mouth.
+    const held = alive && this.player.grip.mouth(_mouth);
+    if (held) {
+      const dx = _mouth.x - body.x;
+      const dy = _mouth.y - eyeHeight - body.y;
+      const dz = _mouth.z - body.z;
+      const gap = Math.hypot(dx, dy, dz);
+      const most = GRIP_CATCH * delta;
+      const pull = gap > most ? most / gap : 1;
+      moveX = dx * pull;
+      moveY = dy * pull;
+      moveZ = dz * pull;
+      water.holdAt(body.y + eyeHeight + moveY);
+      this.verticalVelocity = 0.0;
+      this._climbTo = NaN;
+    }
+
     // Snapping keeps the player on the ground going downhill, where the step
     // would otherwise carry them off the slope into a fall. Rapier only snaps
     // from a grounded start, so jumps and falls are unaffected.
@@ -446,12 +466,12 @@ export class PlayerMovement {
         dt
       )
     );
-    if (impact > 0 && alive) {
+    if (impact > 0 && alive && !held) {
       vitals.health -= impact;
       sounds?.impact();
     }
 
-    if (swimming && alive && Number.isNaN(this._climbTo)) {
+    if (swimming && alive && !held && Number.isNaN(this._climbTo)) {
       this._climbTime = 0;
       this._climbTo = this.ledgeAhead(
         body.x,

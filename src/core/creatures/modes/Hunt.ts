@@ -3,6 +3,7 @@ import { BehaviourState } from 'rewild-routing';
 import { DEFAULT_SET } from '../../animation/AnimationController';
 import { Attack } from '../Attack';
 import { AttackSettings, HuntSettings } from '../CreaturePresets';
+import { Jaws } from '../Grip';
 import { DamageSource } from '../Health';
 import { IMovementMode, MovementSystem, wrapAngle } from '../MovementSystem';
 import type { CreatureGroup } from '../CreatureGroup';
@@ -60,7 +61,7 @@ export class PackHunt {
   ) {}
 }
 
-export type HuntPhase = 'rest' | 'place' | 'turn' | 'run' | 'feed';
+export type HuntPhase = 'rest' | 'place' | 'turn' | 'run' | 'feed' | 'drag';
 
 /**
  * Hunts prey from the world's prey: after a rest it picks the prey it wants
@@ -89,6 +90,11 @@ export type HuntPhase = 'rest' | 'place' | 'turn' | 'run' | 'feed';
  * One out of reach of the pack does not hunt, and rejoins its group first.
  * While the group is fed, a hungry member may snatch prey within
  * SNATCH_RADIUS with a single run.
+ *
+ * With the attack's `grab`, a blow that does not kill may take prey that can
+ * be held in its jaws. It drags it down toward a spot away from where it took
+ * it, shaking its head as it goes without further harm, until it lets go on time or at the spot, or the
+ * prey struggles free. Then it runs at it again.
  */
 export class Hunt implements IMovementMode {
   readonly name = 'hunt';
@@ -123,6 +129,13 @@ export class Hunt implements IMovementMode {
   private lastDistance = Infinity;
   private readonly sample = createPreySample();
   private readonly centre = new Vector3();
+  private jaws: Jaws | null = null;
+  /** Seconds until the next shake of what it holds. */
+  private shakeTimer = 0;
+  /** Seconds until it may grab again. */
+  private grabCooling = 0;
+  private dragX = 0;
+  private dragZ = 0;
 
   constructor(
     readonly settings: HuntSettings,
@@ -173,6 +186,7 @@ export class Hunt implements IMovementMode {
 
   score(system: MovementSystem): number {
     const dt = system.dt;
+    this.grabCooling = Math.max(0, this.grabCooling - dt);
     if (Number.isNaN(this.fullness)) this.fullness = system.random();
     this.fullness = Math.max(0, this.fullness - dt / this.settings.digest);
     const group = this.packGroup(system);
@@ -224,6 +238,7 @@ export class Hunt implements IMovementMode {
   }
 
   exit(system: MovementSystem): void {
+    if (this.phase === 'drag') this.letGo(system, false);
     system.dive = 0;
     system.steep = false;
     if (this.settings.locomotion) system.animator?.setLocomotion(DEFAULT_SET);
@@ -238,6 +253,7 @@ export class Hunt implements IMovementMode {
     else if (this.phase === 'turn') this.turn(system);
     else if (this.phase === 'run') this.run(system);
     else if (this.phase === 'feed') this.feed(system);
+    else if (this.phase === 'drag') this.drag(system);
   }
 
   serialize(): BehaviourState {
@@ -249,6 +265,7 @@ export class Hunt implements IMovementMode {
   }
 
   restore(state: BehaviourState): void {
+    if (this.jaws) this.jaws.holding = false;
     this.phase = 'rest';
     this.prey = null;
     this.pack = null;
@@ -451,7 +468,73 @@ export class Hunt implements IMovementMode {
     else if (prey.damage(index, damage, this.source)) {
       this.kills++;
       this.eat(system, prey, index);
-    } else this.startPlace(system);
+    } else if (!this.grab(system, prey, index)) this.startPlace(system);
+  }
+
+  /** Takes member `i` in its jaws by its `grab` chance, and starts to drag
+   *  it off. False when it does not. */
+  private grab(system: MovementSystem, prey: Prey, i: number): boolean {
+    const grab = this.attack.settings.grab;
+    if (!grab || this.grabCooling > 0 || !prey.grab) return false;
+    if (system.random() >= grab.chance) return false;
+    const jaws = (this.jaws ??= new Jaws(
+      system,
+      grab.mouth,
+      grab.drop ?? 0,
+      this.name
+    ));
+    if (!prey.grab(i, jaws, grab.struggle)) return false;
+    jaws.holding = true;
+    const [near, far] = grab.distance;
+    for (let t = 0; t < SPOT_TRIES; t++) {
+      const angle = system.random() * Math.PI * 2;
+      const distance = near + system.random() * (far - near);
+      this.dragX = system.x + Math.sin(angle) * distance;
+      this.dragZ = system.z + Math.cos(angle) * distance;
+      if (system.habitat.canBe(this.dragX, this.dragZ)) break;
+    }
+    this.phase = 'drag';
+    this.timer = pick(system, grab.hold);
+    this.shakeTimer = pick(system, grab.every);
+    return true;
+  }
+
+  /** Drags what it holds down toward its spot, shaking it, and lets go on
+   *  time, at the spot, or once it struggles free. */
+  private drag(system: MovementSystem): void {
+    const { prey, jaws, sample } = this;
+    const grab = this.attack.settings.grab!;
+    if (!prey || !jaws || !prey.holds?.(0, jaws)) {
+      this.letGo(system, true);
+      return;
+    }
+    const { dragX, dragZ } = this;
+    const there = Math.hypot(system.x - dragX, system.z - dragZ) < AT_SPOT;
+    if (this.timer <= 0 || there) {
+      this.letGo(system, true);
+      return;
+    }
+    system.aimAt(-Infinity);
+    this.head(system, this.bearing(system, dragX, dragZ), grab.speed);
+    this.shakeTimer -= system.dt;
+    if (this.shakeTimer > 0) return;
+    this.shakeTimer = pick(system, grab.every);
+    system.animator?.play(this.attack.settings.meaning);
+    if (closestMember(prey, system.x, system.y, system.z, sample))
+      system.sounds?.bite(sample.x, sample.y, sample.z);
+  }
+
+  /** Lets go of what it holds. With `again`, it runs at it again once its
+   *  grab has cooled. */
+  private letGo(system: MovementSystem, again: boolean): void {
+    const { jaws, prey } = this;
+    if (jaws?.holding) {
+      jaws.holding = false;
+      if (prey) prey.letGo?.(0, jaws);
+    }
+    this.grabCooling = this.attack.settings.grab?.cooldown ?? 0;
+    if (this.phase === 'drag') this.phase = 'run';
+    if (again) this.startPlace(system);
   }
 
   /** Takes a bite of member `i`'s body, the whole of it for prey that leaves
@@ -564,6 +647,7 @@ export class Hunt implements IMovementMode {
   }
 
   private end(system: MovementSystem): void {
+    if (this.phase === 'drag') this.letGo(system, false);
     if (this.phase === 'run' && this.settings.locomotion)
       system.animator?.setLocomotion(DEFAULT_SET);
     this.prey = null;
@@ -578,6 +662,10 @@ export class Hunt implements IMovementMode {
     this.timer = min + system.random() * (max - min);
     this.search = 0;
   }
+}
+
+function pick(system: MovementSystem, [min, max]: [number, number]): number {
+  return min + system.random() * (max - min);
 }
 
 /** The hunt mode of a movement system, if it has one. */

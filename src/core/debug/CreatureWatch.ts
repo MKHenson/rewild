@@ -137,6 +137,13 @@ export class CreatureWatch {
     const creature = this.members()[index];
     const movement = creature?.movement;
     if (!movement) return `no watched member ${index}`;
+    if (action === 'carry') {
+      const play = playOf(movement);
+      const prey = Player.current?.prey;
+      if (!play?.settings.carry || !prey) return `member ${index} cannot carry`;
+      play.carryNext(prey);
+      return `member ${index} swims at you to carry you at its next turn, if it is calm and fed`;
+    }
     if (action === 'play') {
       const play = playOf(movement);
       if (!play) return `member ${index} has no play`;

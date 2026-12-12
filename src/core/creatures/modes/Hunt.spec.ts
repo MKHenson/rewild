@@ -8,7 +8,13 @@ import {
 import { Habitat, HeightRange } from '../Habitat';
 import { WORLD_DAMAGE } from '../Health';
 import { MovementSystem } from '../MovementSystem';
-import { TestAnimator, TestPrey, TestSounds, TestWorld } from '../testWorld';
+import {
+  TestAnimator,
+  TestHeldPrey,
+  TestPrey,
+  TestSounds,
+  TestWorld,
+} from '../testWorld';
 import { ThreatField } from '../Threats';
 import {
   GROUP_FULL,
@@ -492,6 +498,94 @@ describe('Hunt', () => {
     const diver = new TestPrey('diver', [[10, 0, 0]], 100);
     expect(mode.retaliate(system, diver)).toBe(false);
     expect(mode.prey).toBeNull();
+  });
+});
+
+describe('Hunt with a grab', () => {
+  const GRAB: AttackSettings = {
+    ...BITE,
+    grab: {
+      chance: 1,
+      mouth: 1,
+      hold: [4, 4],
+      distance: [30, 30],
+      speed: 3,
+      every: [1, 1],
+      struggle: 0.1,
+      cooldown: 30,
+    },
+  };
+
+  function grabSetup() {
+    const world = new TestWorld();
+    const animator = new TestAnimator();
+    const mode = new Hunt({ ...HUNT, runs: 4 }, GRAB, WORLD_DAMAGE);
+    const system = new MovementSystem(
+      SETTINGS,
+      { swims: true, canBe: () => true },
+      world,
+      [mode],
+      animator,
+      () => 0.5
+    );
+    system.place(0, 0, 0, 0);
+    mode.fullness = 0;
+    const prey = new TestHeldPrey('fish', [[10, 0, 0]], 100);
+    world.prey.add(prey);
+    const run = (seconds: number, until?: () => boolean) => {
+      for (let t = 0; t < seconds; t += 0.05) {
+        system.update(0.05);
+        prey.follow();
+        if (until?.()) return;
+      }
+    };
+    return { mode, system, prey, run, animator };
+  }
+
+  it('holds what a blow does not kill, drags it off and shakes it unharmed', () => {
+    const { mode, system, prey, run, animator } = grabSetup();
+    run(15, () => mode.phase === 'drag');
+    expect(mode.phase).toBe('drag');
+    expect(prey.captor).not.toBeNull();
+    const fromX = system.x;
+    const fromZ = system.z;
+    run(3.5);
+    expect(mode.phase).toBe('drag');
+    expect(prey.blows).toEqual([10]);
+    expect(animator.calls.filter((c) => c === 'play bite').length).toBe(4);
+    expect(Math.hypot(system.x - fromX, system.z - fromZ)).toBeGreaterThan(5);
+    const mouth = new Vector3();
+    expect(prey.captor!.mouth(mouth)).toBe(true);
+    expect(prey.distance(0, mouth.x, mouth.y, mouth.z)).toBeLessThan(0.01);
+  });
+
+  it('lets go on time, runs again and does not grab until its grab cools', () => {
+    const { mode, prey, run } = grabSetup();
+    run(15, () => mode.phase === 'drag');
+    run(5, () => mode.phase !== 'drag');
+    expect(mode.phase).toBe('place');
+    expect(prey.captor).toBeNull();
+    let dragged = false;
+    run(20, () => (dragged = mode.phase === 'drag'));
+    expect(dragged).toBe(false);
+    expect(prey.blows.length).toBeGreaterThan(5);
+  });
+
+  it('lets go once its prey struggles free', () => {
+    const { mode, prey, run } = grabSetup();
+    run(15, () => mode.phase === 'drag');
+    prey.captor = null;
+    run(0.1);
+    expect(mode.phase).toBe('place');
+  });
+
+  it('lets go as another mode takes its body', () => {
+    const { mode, system, prey, run } = grabSetup();
+    run(15, () => mode.phase === 'drag');
+    const captor = prey.captor!;
+    mode.exit(system);
+    expect(prey.captor).toBeNull();
+    expect(captor.mouth(new Vector3())).toBe(false);
   });
 });
 

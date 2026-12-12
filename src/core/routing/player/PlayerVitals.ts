@@ -59,6 +59,11 @@ export class PlayerVitals implements ItemUser {
     return this._health.value;
   }
 
+  /** 0..1: the share of full health left. */
+  get healthShare(): f32 {
+    return this._health.share;
+  }
+
   /** Lowering it counts as damage from the world. */
   set health(value: f32) {
     const health = this._health;

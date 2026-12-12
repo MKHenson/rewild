@@ -9,6 +9,7 @@ import { PlayerSounds } from '../../audio/PlayerSounds';
 import { DamageSource } from '../../creatures/Health';
 import { Prey, gamePrey } from '../../creatures/Prey';
 import { Threat, gameThreats } from '../../creatures/Threats';
+import { PARTICLE_EFFECTS } from '../../effects/ParticleEffects';
 import { Inventory, ItemStack } from '../../inventory/Inventory';
 import { WorldItem } from '../../inventory/WorldItems';
 import { Asset3D } from '../Asset3D';
@@ -16,7 +17,9 @@ import { StateMachineData } from '../Types';
 import { BodyTemperature } from './BodyTemperature';
 import { Hud } from './Hud';
 import { OXYGEN_FULL, Oxygen } from './Oxygen';
+import { PlayerBleeding } from './PlayerBleeding';
 import { PlayerFlashlight } from './PlayerFlashlight';
+import { PlayerGrip } from './PlayerGrip';
 import { PlayerInput, lockPointer } from './PlayerInput';
 import { PlayerItems } from './PlayerItems';
 import { PlayerMovement } from './PlayerMovement';
@@ -24,6 +27,17 @@ import { PlayerPrey } from './PlayerPrey';
 import { PlayerTools } from './PlayerTools';
 import { PlayerVitals } from './PlayerVitals';
 import { STAMINA_FULL, Stamina } from './Stamina';
+
+/** Oxygen each struggle against a hold uses. */
+const STRUGGLE_OXYGEN = 1.5;
+/** Radians a second a creature's blow jolts the view by, down and either way. */
+const BLOW_KICK_PITCH = 2.5;
+const BLOW_KICK_YAW = 1.5;
+/** Radians a second a struggle jolts the view by, down and either way. */
+const STRUGGLE_KICK_PITCH = 0.6;
+const STRUGGLE_KICK_YAW = 0.8;
+/** Metres above the feet a swimmer bleeds from. */
+const BLEED_ABOVE_FEET = 0.5;
 
 /**
  * The player in a running game. It joins the parts that each own one job:
@@ -43,6 +57,9 @@ export class Player extends Node {
   readonly movement = new PlayerMovement(this);
   readonly items = new PlayerItems(this);
   readonly tools = new PlayerTools(this);
+  /** A creature's hold on the player. */
+  readonly grip = new PlayerGrip();
+  readonly bleeding = new PlayerBleeding();
   /** How creatures see the player as a threat. A thrust jolts it. */
   readonly threat: Threat = {
     fright: 1,
@@ -134,6 +151,27 @@ export class Player extends Node {
   damage(amount: number, source: DamageSource): void {
     if (this._dead) return;
     this.vitals.damage(amount, source);
+    if (source.kind !== 'creature') return;
+    this.tools.kick(BLOW_KICK_PITCH, BLOW_KICK_YAW);
+    if (this.movement.water.swimming) this.bleed(1);
+  }
+
+  /** Struggles once against a hold, which uses some breath. */
+  struggle(): void {
+    if (!this.grip.held) return;
+    const oxygen = this.vitals.oxygen;
+    oxygen.value = Math.max(0, oxygen.value - STRUGGLE_OXYGEN);
+    this.tools.kick(STRUGGLE_KICK_PITCH, STRUGGLE_KICK_YAW);
+    this.grip.struggle();
+  }
+
+  /** Bleeds a cloud of `size` into the water at the player's body. */
+  bleed(size: number): void {
+    const particles = this.data?.renderer?.particles;
+    const effect = PARTICLE_EFFECTS.blood;
+    if (!particles || !effect || !this.asset) return;
+    const { x, z } = this.asset.transform.position;
+    particles.burst(effect, x, this.feetY + BLEED_ABOVE_FEET, z, size);
   }
 
   /** Moves the capsule's centre to (`x`, `y`, `z`) at rest. False before the capsule exists. */
@@ -286,6 +324,8 @@ export class Player extends Node {
 
     this.vitals.attach(this._hud);
     this.vitals.reset();
+    this.grip.letGo();
+    this.bleeding.reset();
     this._hud.reset();
     this._dead = false;
     this.input.release();
@@ -348,6 +388,12 @@ export class Player extends Node {
     if (live) {
       vitals.digest(delta);
       vitals.breathe(movement.water.cameraUnderWater, delta);
+      const cloud = this.bleeding.update(
+        delta,
+        vitals.healthShare,
+        movement.water.swimming
+      );
+      if (cloud > 0) this.bleed(cloud);
     }
     const sky = data?.renderer?.sky?.skyRenderer;
     if (!flying && sky) vitals.weather(sky, movement.water.swimming, delta);
@@ -363,6 +409,8 @@ export class Player extends Node {
       s.oxygen = vitals.oxygen.value / OXYGEN_FULL;
       s.health = vitals.health;
       s.hunger = vitals.hunger;
+      s.drowning = vitals.oxygen.drowning;
+      s.held = this.grip.held;
       sounds.update(delta);
     }
 
@@ -388,6 +436,7 @@ export class Player extends Node {
   /** Kills the player, the head already falling at `speed` metres a second. */
   private _die(speed: f32): void {
     this._dead = true;
+    this.grip.letGo();
     this.movement.collapse(speed);
     this._sounds?.die();
     this.input.release();

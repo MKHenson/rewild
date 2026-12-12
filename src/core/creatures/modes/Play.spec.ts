@@ -1,8 +1,15 @@
-import { MovementSettings, PlaySettings } from '../CreaturePresets';
+import { Vector3 } from 'rewild-common';
+import type { Leap } from '../actions/Leap';
+import {
+  CarrySettings,
+  MovementSettings,
+  PlaySettings,
+} from '../CreaturePresets';
+import { Toss } from '../Grip';
 import { CreatureGroup } from '../CreatureGroup';
 import { WaterHabitat } from '../Habitat';
 import { BodyAction, MovementSystem } from '../MovementSystem';
-import { TestPrey, TestWorld } from '../testWorld';
+import { TestHeldPrey, TestPrey, TestWorld } from '../testWorld';
 import { Hunt } from './Hunt';
 import { PLAY_ANSWER, Play } from './Play';
 import { WORLD_DAMAGE } from '../Health';
@@ -206,3 +213,157 @@ function seededRandom() {
     return seed / 2147483647;
   };
 }
+
+describe('Play with a carry', () => {
+  const CARRY: CarrySettings = {
+    chance: 1,
+    reach: 2,
+    approach: 15,
+    mouth: 3,
+    drop: -0.5,
+    nip: 5,
+    hold: [30, 30],
+    under: [5, 5],
+    top: [5, 5],
+    depth: [5, 5],
+    ride: 0.4,
+    speed: 4,
+    toss: 0,
+    struggle: 0.1,
+    cooldown: 300,
+  };
+
+  function carrySetup(carry: CarrySettings = CARRY) {
+    const world = new TestWorld();
+    world.height = () => -20;
+    world.depth = () => 20;
+    const play = new Play(
+      { ...PLAY, follows: { player: 1 }, length: [10, 10], carry },
+      WORLD_DAMAGE
+    );
+    const system = new MovementSystem(
+      SWIM,
+      new WaterHabitat(
+        {
+          type: 'water',
+          bedMargin: 1,
+          surfaceMargin: 1,
+          swim: { from: 'surface', band: [1, 10] },
+        },
+        world
+      ),
+      world,
+      [play],
+      null,
+      () => 0.3
+    );
+    system.length = 5;
+    system.place(0, -3, 0, 0);
+    const player = new TestHeldPrey('player', [[10, -0.5, 0]], 100);
+    world.prey.add(player);
+    play.wait = 0;
+    const run = (seconds: number, until?: () => boolean) => {
+      for (let t = 0; t < seconds; t += DT) {
+        system.update(DT);
+        player.follow();
+        if (until?.()) return;
+      }
+    };
+    return { system, play, player, run };
+  }
+
+  it('swims at the player and takes them on its nose with a nip', () => {
+    const { play, player, run } = carrySetup();
+    run(1);
+    expect(play.turn).toBe('approach');
+    run(15, () => play.turn === 'carry');
+    expect(play.turn).toBe('carry');
+    expect(player.captor).not.toBeNull();
+    expect(player.blows).toEqual([5]);
+  });
+
+  it('carries them off past its leash, under the water and at the top', () => {
+    const { system, play, player, run } = carrySetup();
+    run(16, () => play.turn === 'carry');
+    let low = Infinity;
+    let high = -Infinity;
+    run(25, () => {
+      low = Math.min(low, player.members[0].y);
+      high = Math.max(high, player.members[0].y);
+      return false;
+    });
+    expect(play.turn).toBe('carry');
+    expect(play.playing).toBe(false);
+    expect(Math.hypot(system.x, system.z)).toBeGreaterThan(PLAY.leash);
+    expect(low).toBeLessThan(-3);
+    expect(high).toBeGreaterThan(-0.5);
+  });
+
+  it('lets go once its hold ends, and does not carry again as it cools', () => {
+    const { play, player, run } = carrySetup({ ...CARRY, hold: [5, 5] });
+    run(16, () => play.turn === 'carry');
+    run(6, () => player.captor === null);
+    expect(player.captor).toBeNull();
+    expect(play.carrying).toBe(false);
+    let again = false;
+    play.wait = 0;
+    run(60, () => (again = play.turn === 'approach'));
+    expect(again).toBe(false);
+  });
+
+  it('lets go once the player struggles free, or it takes fright', () => {
+    const { system, play, player, run } = carrySetup();
+    run(16, () => play.turn === 'carry');
+    player.captor = null;
+    run(0.1);
+    expect(play.carrying).toBe(false);
+
+    const second = carrySetup();
+    second.run(16, () => second.play.turn === 'carry');
+    second.system.alarm(0, 0, 0, 5);
+    second.run(0.1);
+    expect(second.player.captor).toBeNull();
+    expect(system.activeMode).toBe('play');
+  });
+});
+
+describe('Toss', () => {
+  function fakeLeap(ys: number[]) {
+    let i = 0;
+    const leap = {
+      phase: 'rise',
+      start: () => true,
+      end: jest.fn(),
+      update: (_dt: number, system: MovementSystem) => {
+        system.y = ys[i];
+        leap.phase = ys[i] > 0 ? 'air' : 'rise';
+        return ++i < ys.length;
+      },
+    };
+    return leap;
+  }
+
+  it('lets go at the top of the arc, once', () => {
+    const leap = fakeLeap([-1, 0.5, 1.5, 2, 1.8, 1, -0.5]);
+    const onTop = jest.fn();
+    const toss = new Toss(leap as unknown as Leap, onTop);
+    const system = { y: -2 } as MovementSystem;
+    toss.start(system);
+    const tops: number[] = [];
+    while (toss.update(0.05, system))
+      if (onTop.mock.calls.length && !tops.length) tops.push(system.y);
+    toss.end(system);
+    expect(onTop).toHaveBeenCalledTimes(1);
+    expect(tops).toEqual([1.8]);
+  });
+
+  it('lets go as the leap ends short of the top', () => {
+    const onTop = jest.fn();
+    const toss = new Toss(fakeLeap([-1]) as unknown as Leap, onTop);
+    const system = { y: -2 } as MovementSystem;
+    toss.start(system);
+    toss.update(0.05, system);
+    toss.end(system);
+    expect(onTop).toHaveBeenCalledTimes(1);
+  });
+});

@@ -27,7 +27,7 @@ what they catch goes in a backpack. This page explains what the system does and 
 - **Health and death.** Creatures and the player share one health model. The dead roll belly up,
   go limp and sink or float. A fish on land flails and dies.
 - **Predators and prey.** Sharks and orcas hunt, alone or as a pack, tire, feed on bodies and turn
-  on whoever hurt them.
+  on whoever hurt them. A shark can grab the player and drag them down.
 - **Orcas.** Pods that breathe, leap, spy hop, tail slap, play together and come to look at you.
 - **Inventory and spear.** A backpack with slots, weight and stacks, a quick bar, and a spear you
   can thrust or throw.
@@ -266,6 +266,11 @@ crab's does.
 attack: { meaning: 'bite', reach: 1.5, damage: 30, hitAt: 0.25, cooldown: 3 }
 ```
 
+- **A creature's blow** jolts the view.
+- **The player bleeds in the water.** Each blow leaves a cloud of blood. Under 90% health they
+  keep bleeding while swimming, and the lower their health, the more often and the larger the
+  clouds: one every 3 s just under, four a second near death.
+
 At zero health the player dies and the game ends through the usual game over flow.
 
 **Files to look at:** `Health.ts`, `Vitals.ts`, `Bleeding.ts`, `Attack.ts`, `Sting.ts`.
@@ -300,6 +305,36 @@ A small food chain, not a full ecology.
 
 **Files to look at:** `Threats.ts`, `Prey.ts`, `modes/Hunt.ts`.
 
+### Grabs
+
+An attack's `grab` lets a predator take prey in its jaws and drag it off. Sharks grab the player.
+Orcas carry the player in play (see [Carrying the player](#carrying-the-player)).
+
+```ts
+grab: { chance: 0.5, mouth: 2, drop: 0.6, hold: [8, 12], distance: [20, 40], speed: 6,
+        every: [1.2, 2.2], struggle: 0.08, cooldown: 60 }
+```
+
+- **The grab.** A bite that does not kill grabs by `chance`. Only prey that can be held is grabbed:
+  today, the player.
+- **The drag.** The shark picks a spot `distance` away and heads for it as deep as it can go,
+  holding the player `mouth` metres ahead of its pivot and `drop` under its nose line, clear of
+  its nose so the view is outside the body. Every `every` seconds it shakes its head with a bite,
+  which does no harm.
+- **Held.** The player is pulled with their eye to the jaws. They can look round freely, but
+  cannot hold an item: what was held is put away and stays away. Air runs out as usual, so the
+  danger is drowning.
+- **Struggling.** Each click (or right trigger) is a struggle. It jolts the view, uses a little
+  air, and breaks free by the chance `struggle`. Nothing is sure: a shark gives about one in 12.
+- **Letting go.** The shark lets go once `hold` seconds have passed, at its spot, when the player
+  struggles free, or when something else takes its body over, as fleeing an orca does. Then it
+  runs at the player again, and cannot grab for `cooldown` seconds. The player stays at the depth
+  they were let go, as if they had dived there, and must swim up.
+- **Death.** Only the first bite hurts. A held player can still drown.
+
+**Files to look at:** `Grip.ts`, `modes/Hunt.ts`, `src/core/routing/player`: `PlayerGrip.ts`,
+`PlayerBleeding.ts`.
+
 ---
 
 ## Orcas
@@ -331,12 +366,38 @@ seconds through `MovementSystem.perform`, then hands it back.
   and fright takes it all. A pod visits as one once its average curiosity is high enough.
 - **Inspect.** A curious orca comes to a player within 40 m who is keeping still. For 20 to 30 s it
   circles, hangs a body length or two off, spy hops toward the player and opens its mouth, then
-  goes back to its pod.
+  goes back to its pod. With the player under water, three turns in ten it stops still where it
+  is and watches them.
+- **Room.** While it inspects or plays, an orca keeps its body clear of the player, so it never
+  swims through them. Its preset's `body` gives the capsule it keeps clear, in model metres. Hanging
+  and watching let it slow below its cruise speed.
 - **Play.** A calm, fed orca plays for 20 to 40 s, and pod mates may join: leaps, following a mate
   or a swimming player, nosing at jellyfish and schools, and tail slaps.
 
+### Carrying the player
+
+Now and then a playing orca carries the player off. It means no harm, but it can still hurt them.
+
+- **Taking them.** A turn following the player becomes a carry by `chance`. The orca swims at them
+  and takes them on its nose, with a nip.
+- **The carry.** For 20 to 35 s it swims off on a heading of its own, past its leash, by turns
+  under the water, 3 to 7 m down, and at the top, where the player can breathe. Coast turns it
+  aside.
+- **Letting go.** It lets go at the end, or by `toss` it leaps with the player and lets go at the
+  top of the arc, so they fall back into the sea. It can leave them far out.
+- **As with a grab,** the player can struggle free, though an orca holds on harder, about one
+  click in 33. They cannot hold an item, and can drown. Fright,
+  hunger or a hunt makes the orca let go. It does not carry again for `cooldown` seconds.
+- **Size.** The hold is in model metres, so it fits orcas of every size.
+
+```ts
+carry: { chance: 0.3, reach: 2, approach: 15, mouth: 4.2, drop: -0.7, nip: 8, hold: [20, 35],
+         under: [4, 8], top: [4, 8], depth: [3, 7], ride: 0.4, speed: 4, toss: 0.4,
+         struggle: 0.03, cooldown: 900 }
+```
+
 **Files to look at:** `actions/Leap.ts`, `actions/SpyHop.ts`, `actions/TailSlap.ts`,
-`modes/Inspect.ts`, `modes/Play.ts`, `modes/Roam.ts`.
+`modes/Inspect.ts`, `modes/Play.ts`, `modes/Roam.ts`, `Grip.ts`.
 
 ---
 
@@ -453,10 +514,15 @@ Creature sounds play in 3D on the effects bus, through `CreatureSoundPlayer`:
   60 s.
 - **Bites** (`creature-bite`) and **stings** (`jelly-sting`).
 
+`DrownSound` loops `drowning` on the player bus while the player is out of air, or held under by
+a creature. The player bus skips the world's muffle, so it muffles itself with the camera under
+water.
+
 `ItemSound` plays the bag and the spear on the player bus: opening and closing the bag, picking up,
 holding and putting away, the thrust, the throw and the hit.
 
-**Files to look at:** `CreatureSounds.ts`, `SurfaceSplash.ts`, `Calls.ts`, `Breathing.ts`.
+**Files to look at:** `CreatureSounds.ts`, `SurfaceSplash.ts`, `Calls.ts`, `Breathing.ts`,
+`DrownSound.ts`.
 
 ---
 
@@ -483,7 +549,7 @@ holding and putting away, the thrust, the throw and the hit.
 | `showSchools(limit)`, `goToSchool(i)`    | Lists the live schools, and moves to one.                               |
 | `refillCreatures()`                      | Refills empty slots now.                                                |
 | `watchCreatures(kind)`                   | A live panel on the nearest group of a kind: mode, hunt, health and more. |
-| `watchedAct(action, i)`                  | Makes a watched orca `leap`, `slap`, `spyhop`, `play` or `inspect`.     |
+| `watchedAct(action, i)`                  | Makes a watched orca `leap`, `slap`, `spyhop`, `play`, `inspect` or `carry`. |
 | `showHunts()`, `startHunt(i)`            | Lists the predators' hunts, and starts one.                             |
 | `setFullness(value, i)`                  | Sets a predator's fullness.                                             |
 | `hurtCreature(amount, i)`, `killCreature(i)`, `strandCreature(i)` | Hurts, kills or strands a creature near the player. |

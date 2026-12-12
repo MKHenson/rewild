@@ -1,4 +1,5 @@
 import { Vector3 } from 'rewild-common';
+import type { Captor } from '../../creatures/Grip';
 import { DamageSource } from '../../creatures/Health';
 import { PLAYER_PREY, Prey } from '../../creatures/Prey';
 import { CAPSULE_RADIUS } from './PlayerBody';
@@ -35,5 +36,19 @@ export class PlayerPrey implements Prey {
   damage(_i: number, amount: number, source: DamageSource): boolean {
     this.player.damage(amount, source);
     return this.player.dead || this.player.health <= 0;
+  }
+
+  grab(_i: number, captor: Captor, struggle: number): boolean {
+    const { player } = this;
+    if (player.dead || player.godMode) return false;
+    return player.grip.hold(captor, struggle);
+  }
+
+  holds(_i: number, captor: Captor): boolean {
+    return this.player.grip.holds(captor);
+  }
+
+  letGo(_i: number, captor: Captor): void {
+    this.player.grip.letGo(captor);
   }
 }

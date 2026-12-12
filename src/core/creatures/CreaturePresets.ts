@@ -221,6 +221,40 @@ export interface AttackSettings {
   hitAt: number;
   /** Seconds after one attack before the next may start. */
   cooldown: number;
+  /** Holds prey that can be held and drags it off after the blow. */
+  grab?: GrabSettings;
+}
+
+/** A body as a capsule along its nose, in model metres from its pivot. */
+export interface BodySettings {
+  /** Metres from its pivot to its nose, and to its tail. */
+  nose: number;
+  tail: number;
+  /** Metres from its middle line to its side. */
+  radius: number;
+}
+
+/** Takes prey in its jaws and drags it down and away, shaking it. */
+export interface GrabSettings {
+  /** Chance a blow that does not kill grabs its prey. */
+  chance: number;
+  /** Metres ahead of its pivot it holds its prey: past its nose, so a held
+   *  player's eye is clear of the body. */
+  mouth: number;
+  /** Metres under its nose line it holds its prey. Left out, 0. */
+  drop?: number;
+  /** Seconds it holds on, picked in this range. */
+  hold: [number, number];
+  /** Metres away the spot it drags to lies, picked in this range. */
+  distance: [number, number];
+  /** m/s it drags at. */
+  speed: number;
+  /** Seconds between shakes of its head, picked in this range. */
+  every: [number, number];
+  /** Chance each struggle breaks the prey free. */
+  struggle: number;
+  /** Seconds after it lets go before it grabs again. */
+  cooldown: number;
 }
 
 /** Hurts the player on touch, as a jellyfish does. */
@@ -257,6 +291,8 @@ export interface MovementSettings {
   /** Body lengths it keeps between itself and a group mate, steering round
    *  and easing out of them. Left out, it keeps none. */
   space?: number;
+  /** Its body, which it keeps clear of the player while a mode asks it to. */
+  body?: BodySettings;
   modes: {
     wander?: WanderSettings;
     evade?: SeekSettings;
@@ -322,6 +358,47 @@ export interface PlaySettings {
   /** Metres from its home it strays, at most, while it plays, so it keeps
    *  near its group. */
   leash: number;
+  /** Now and then takes the player on its nose and carries them off. */
+  carry?: CarrySettings;
+}
+
+/**
+ * Play with the player: it swims up, takes them on its nose and carries them
+ * off, now under the water and now at the top, then lets go or leaps with
+ * them and lets go at the top of the arc. It means no harm, but takes their
+ * breath and leaves them far from where it found them.
+ */
+export interface CarrySettings {
+  /** Chance a turn following the player becomes a carry. */
+  chance: number;
+  /** Metres from its hold to the player within which it takes them. */
+  reach: number;
+  /** Seconds it swims at the player before it gives up. */
+  approach: number;
+  /** Model metres ahead of its pivot it holds the player. */
+  mouth: number;
+  /** Model metres under its nose line it holds them; negative is over it. */
+  drop: number;
+  /** Damage it does as it takes them. */
+  nip: number;
+  /** Seconds it carries them, picked in this range. */
+  hold: [number, number];
+  /** Seconds of each stretch under the water, and at the top, picked in
+   *  these ranges. */
+  under: [number, number];
+  top: [number, number];
+  /** Metres under the surface it takes them, picked in this range. */
+  depth: [number, number];
+  /** Model metres under the surface its pivot keeps at the top. */
+  ride: number;
+  /** m/s it carries them at. */
+  speed: number;
+  /** Chance it ends with a leap, letting go at the top of the arc. */
+  toss: number;
+  /** Chance each struggle breaks the player free. */
+  struggle: number;
+  /** Seconds after a carry before it carries again. */
+  cooldown: number;
 }
 
 /** A ballistic arc out of the water and back. */
@@ -909,6 +986,17 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
       damage: 30,
       hitAt: 0.42,
       cooldown: 3,
+      grab: {
+        chance: 0.5,
+        mouth: 2,
+        drop: 0.6,
+        hold: [8, 12],
+        distance: [20, 40],
+        speed: 6,
+        every: [1.2, 2.2],
+        struggle: 0.08,
+        cooldown: 60,
+      },
     },
     retaliate: { chance: 0.5, below: 0.3, against: ['player'] },
   },
@@ -937,6 +1025,7 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
       climbSpeed: 1.5,
       pitch: 0.45,
       space: 1.1,
+      body: { nose: 3.6, tail: 5.1, radius: 1.3 },
       stamina: { easy: 4.5, sprint: 6, recover: 8 },
       modes: {
         wander: { radius: 30, wait: [0, 0], actions: [] },
@@ -950,6 +1039,23 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           followRadius: 30,
           speed: 5,
           leash: 30,
+          carry: {
+            chance: 0.3,
+            reach: 2,
+            approach: 15,
+            mouth: 4.2,
+            drop: -0.7,
+            nip: 8,
+            hold: [20, 35],
+            under: [4, 8],
+            top: [4, 8],
+            depth: [3, 7],
+            ride: 0.4,
+            speed: 4,
+            toss: 0.4,
+            struggle: 0.03,
+            cooldown: 900,
+          },
         },
         inspect: {
           level: [0.3, 1],
