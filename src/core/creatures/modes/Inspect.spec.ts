@@ -6,7 +6,7 @@ import { MovementSystem } from '../MovementSystem';
 import { SpyHop } from '../actions/SpyHop';
 import { TestAnimator, TestWorld } from '../testWorld';
 import { PLAYER_GAP } from '../MovementSystem';
-import { groupCuriosity, Inspect, INSPECT_SCORE } from './Inspect';
+import { groupCuriosity, Inspect, INSPECT_SCORE, MOUTH_EVERY } from './Inspect';
 import { Wander } from './Wander';
 
 const INSPECT: InspectSettings = {
@@ -226,6 +226,24 @@ describe('Inspect', () => {
       return Math.hypot(px - ax * t, py - ay * t, pz - az * t) - BODY.radius;
     }
 
+    it('keeps swimming through a visit without hover', () => {
+      const long = { ...INSPECT, visit: [120, 120] as [number, number] };
+      const { inspect, system, run } = setup(
+        long,
+        undefined,
+        undefined,
+        CRUISING
+      );
+      inspect.provoke();
+      let slowest = Infinity;
+      run(3);
+      run(115, () => {
+        expect(inspect.turn).not.toBe('watch');
+        slowest = Math.min(slowest, system.speed);
+      });
+      expect(slowest).toBeGreaterThanOrEqual(2.4);
+    });
+
     it('keeps its body clear of the player through a visit', () => {
       const long = { ...INSPECT, visit: [60, 60] as [number, number] };
       const { world, inspect, system, run } = setup(
@@ -243,8 +261,12 @@ describe('Inspect', () => {
     });
 
     it('stops still now and then to watch a player under the water', () => {
-      const long = { ...INSPECT, visit: [120, 120] as [number, number] };
-      const { inspect, system, run } = setup(
+      const long = {
+        ...INSPECT,
+        hover: true,
+        visit: [120, 120] as [number, number],
+      };
+      const { inspect, system, animator, run } = setup(
         long,
         undefined,
         undefined,
@@ -253,13 +275,20 @@ describe('Inspect', () => {
       inspect.provoke();
       let watched = 0;
       let slowest = Infinity;
+      let bites = 0;
       run(118, () => {
         if (inspect.turn !== 'watch') return;
         watched += DT;
         if (inspect.timer < 1) slowest = Math.min(slowest, system.speed);
+        if (animator.calls[animator.calls.length - 1] === 'play bite') {
+          bites++;
+          animator.calls.push('seen');
+        }
       });
       expect(watched).toBeGreaterThan(5);
       expect(slowest).toBeLessThan(0.5);
+      expect(bites).toBeGreaterThanOrEqual(watched / MOUTH_EVERY[1] - 1);
+      expect(bites).toBeGreaterThan(0);
     });
   });
 });

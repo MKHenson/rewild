@@ -2,6 +2,7 @@ import { Vector3 } from 'rewild-common';
 import { BehaviourState } from 'rewild-routing';
 import { InspectSettings } from '../CreaturePresets';
 import { IMovementMode, MovementSystem, wrapAngle } from '../MovementSystem';
+import { Appetite, PLAYER_PREY, createPreySample } from '../Prey';
 import { huntOf } from './Hunt';
 
 /** Outscores play and roam, and loses to hunt, seek, evade and an alarm. */
@@ -31,8 +32,12 @@ export const HANG_DRIFT = 0.3;
 const AT_SPOT = 2;
 /** Metres ahead it steers at as it hangs. */
 const AHEAD = 5;
-/** Chance it opens its mouth as it hangs. */
+/** Chance it opens its mouth as it hangs, without `hover`. */
 const MOUTH_CHANCE = 0.5;
+/** Seconds between its bites at the player while it hovers still. */
+export const MOUTH_EVERY: [number, number] = [2, 4];
+/** m/s under which a hovering creature counts as still. */
+const MOUTH_STILL = 1;
 /** Radians ahead of itself on the circle it steers at. */
 const CIRCLE_LEAD = 0.3;
 /** Places round the player it tries for a spot. */
@@ -48,6 +53,9 @@ const CIRCLE_WEIGHT = 1;
 const HANG_WEIGHT = 1;
 const SPY_HOP_WEIGHT = 1.2;
 
+const PLAYER_ONLY: Appetite = { [PLAYER_PREY]: 1 };
+const _sample = createPreySample();
+
 export type InspectTurn = 'approach' | 'circle' | 'hang' | 'watch' | 'spyhop';
 
 /**
@@ -57,8 +65,10 @@ export type InspectTurn = 'approach' | 'circle' | 'hang' | 'watch' | 'spyhop';
  * average curiosity decides: the member that finds the player brings every
  * calm mate near along. Through a visit it circles the player, hangs a body
  * length or two off three-quarters on, opening its mouth now and then, and
- * spy hops while they are above the water. While they are under it, it may
- * stop still where it is and watch them. It keeps its body clear of them.
+ * spy hops while they are above the water. With `hover`, while they are
+ * under it, it may stop still where it is and watch them; without, it keeps
+ * swimming and its hang is a slow pass. It keeps its body clear of them. By
+ * its `strike` chance, a visit it sees through ends with it hunting them.
  */
 export class Inspect implements IMovementMode {
   readonly name = 'inspect';
@@ -89,6 +99,8 @@ export class Inspect implements IMovementMode {
   private spotZ = 0;
   /** Seconds into its hang it opens its mouth at. NaN when it does not. */
   private mouthAt = NaN;
+  /** Seconds until it next bites at the player while it hovers still. */
+  private mouthTimer = 0;
 
   /** `youth` is 0 for the largest of its kind to 1 for the smallest. */
   constructor(
@@ -121,7 +133,9 @@ export class Inspect implements IMovementMode {
       this.visit -= dt;
       const far = settings.radius * LEAVE_FAR;
       if (this.visit <= 0 || !seen || !calm || this.distance(system) > far) {
+        const done = this.visit <= 0 && seen && calm;
         this.end(system, true);
+        if (done) this.strike(system);
         return 0;
       }
       return INSPECT_SCORE;
@@ -172,12 +186,22 @@ export class Inspect implements IMovementMode {
     const { player } = this;
     const surface = system.habitat.surface?.(player.x, player.z, -1);
     system.aimAt(surface == null ? player.y : Math.min(player.y, surface));
-    system.hover = this.turn === 'hang' || this.turn === 'watch';
+    system.hover =
+      !!this.settings.hover && (this.turn === 'hang' || this.turn === 'watch');
     if (this.turn === 'approach') this.approach(system);
     else if (this.turn === 'circle') this.circle(dt, system);
     else if (this.turn === 'hang') this.hang(system);
     else if (this.turn === 'watch') this.watchPlayer(system);
     else this.next(system);
+    if (system.hover && system.speed < MOUTH_STILL) this.mouth(dt, system);
+  }
+
+  /** Bites at the player now and then, so a still look is not a gape. */
+  private mouth(dt: number, system: MovementSystem): void {
+    this.mouthTimer -= dt;
+    if (this.mouthTimer > 0) return;
+    this.mouthTimer = pick(MOUTH_EVERY, system.random());
+    system.animator?.play('bite');
   }
 
   serialize(): BehaviourState {
@@ -249,9 +273,25 @@ export class Inspect implements IMovementMode {
     this.rest = pick(this.settings.rest, system.random());
   }
 
+  /** Turns on the player by its `strike` chance, whatever its hunger. */
+  private strike(system: MovementSystem): void {
+    const { strike, radius } = this.settings;
+    if (!strike || system.random() >= strike) return;
+    const hunt = huntOf(system);
+    if (!hunt) return;
+    const { x, y, z } = system;
+    const reach = radius * LEAVE_FAR;
+    if (!system.world.nearestPrey(x, y, z, PLAYER_ONLY, reach, _sample)) return;
+    hunt.retaliate(system, _sample.prey!);
+  }
+
   /** Picks its next turn by their weights, from those it can take. */
   private next(system: MovementSystem): void {
-    if (!this.playerAbove(system) && system.random() < WATCH_CHANCE) {
+    if (
+      this.settings.hover &&
+      !this.playerAbove(system) &&
+      system.random() < WATCH_CHANCE
+    ) {
       this.turn = 'watch';
       this.timer = pick(WATCH_TIME, system.random());
       return;
@@ -343,7 +383,9 @@ export class Inspect implements IMovementMode {
     this.turn = 'hang';
     this.timer = pick(HANG_TIME, system.random());
     this.mouthAt =
-      system.random() < MOUTH_CHANCE ? this.timer * system.random() : NaN;
+      !this.settings.hover && system.random() < MOUTH_CHANCE
+        ? this.timer * system.random()
+        : NaN;
   }
 
   /** Goes to its spot, then drifts there three-quarters on to the player,

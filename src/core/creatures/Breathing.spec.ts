@@ -1,4 +1,5 @@
 import { Vector3 } from 'rewild-common';
+import type { Leap } from './actions/Leap';
 import { Breathing } from './Breathing';
 import { BreathSettings, MovementSettings } from './CreaturePresets';
 import { WaterHabitat } from './Habitat';
@@ -41,7 +42,7 @@ class NamedMode implements IMovementMode {
   restore(): void {}
 }
 
-function setup(mode = 'wander') {
+function setup(mode = 'wander', breath: BreathSettings = BREATH) {
   const world = new TestWorld();
   world.height = () => -20;
   world.depth = () => 20;
@@ -58,7 +59,7 @@ function setup(mode = 'wander') {
     new NamedMode(mode),
   ]);
   system.place(0, -8, 0, Math.PI / 2);
-  const breathing = new Breathing(BREATH, 1, () => 0);
+  const breathing = new Breathing(breath, 1, () => 0);
   const blows: number[][] = [];
   const run = (seconds: number) => {
     for (let t = 0; t < seconds; t += 0.05) {
@@ -178,5 +179,35 @@ describe('MovementSystem after a breath', () => {
     expect(system.y).toBeLessThan(-1);
     expect(fastest).toBeLessThanOrEqual(SWIM.climbSpeed! + 0.01);
     expect(sounds.named('hitWater')).toEqual([]);
+  });
+
+  it('goes up out of air while it hunts, and a blow fills it', () => {
+    const { system, breathing, blows, run, until } = setup('hunt', {
+      ...BREATH,
+      every: [1000, 1000],
+      hold: 20,
+    });
+    run(19);
+    expect(breathing.phase).toBe('under');
+    until(() => breathing.phase === 'up', 40);
+    expect(breathing.phase).toBe('up');
+    expect(system.y).toBeGreaterThan(-1);
+    until(() => blows.length > 0, 5);
+    expect(breathing.air).toBe(1);
+  });
+
+  it('fills its breath as it leaps', () => {
+    const { system, breathing, run } = setup('wander', {
+      ...BREATH,
+      every: [1000, 1000],
+      hold: 20,
+    });
+    breathing.timer = 1000;
+    run(10);
+    expect(breathing.air).toBeLessThan(0.6);
+    system.leap = { phase: 'air' } as unknown as Leap;
+    system.action = { start: () => true, update: () => true };
+    breathing.update(0.05, system);
+    expect(breathing.air).toBe(1);
   });
 });

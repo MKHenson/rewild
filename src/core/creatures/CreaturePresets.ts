@@ -176,6 +176,9 @@ export interface HuntSettings {
   /** Kinds it hunts, by template name or 'player', each with its appetite: it
    *  notices prey of that kind within `radius` × appetite. */
   prey: Appetite;
+  /** Its appetite at its largest size: `prey` holds at its smallest, and each
+   *  kind eases between the two as it grows. Left out, `prey` at every size. */
+  grown?: Appetite;
   /** Metres it notices prey of appetite 1 within, all but full. */
   radius: number;
   /** Metres it notices prey of appetite 1 within, empty. Left out, `radius`. */
@@ -208,6 +211,53 @@ export interface HuntSettings {
   pack?: number;
   /** Metres under its swim band it dives to while it hunts. Left out, 0. */
   dive?: number;
+  /** Its appetite for prey hurt under a share of its health, in place of its
+   *  appetite when greater. */
+  wounded?: WoundedSettings;
+  /** Its taste for any dead body with bites left, whatever its kind. */
+  carrion?: CarrionSettings;
+  /** Its nerve against the player, from its smallest to its largest: the
+   *  chance it goes through with each run at them. Their hurt adds to it.
+   *  Failing, it bolts. Left out, it always goes through. */
+  nerve?: [number, number];
+  /** How a run it loses its nerve on ends. Needs `nerve`. */
+  bolt?: BoltSettings;
+  /** How prey gets away from it, and its pack. */
+  lose?: LoseSettings;
+}
+
+/** A taste for hurt prey. */
+export interface WoundedSettings {
+  /** Share of its health hurt prey has under. */
+  below: number;
+  appetite: Appetite;
+}
+
+/**
+ * Prey further than `distance` from it and every hunter of its pack gets away
+ * by `chance` a second. The whole pack lets it go together, and leaves it be
+ * for `forget` seconds.
+ */
+export interface LoseSettings {
+  distance: number;
+  chance: number;
+  forget: number;
+}
+
+/** A taste for bodies. */
+export interface CarrionSettings {
+  /** Appetite for a body. */
+  appetite: number;
+  /** Share of a full belly a body of a kind `meals` leaves out gives. */
+  meal: number;
+}
+
+/** It turns tail from the player, and maybe comes back. */
+export interface BoltSettings {
+  /** Seconds it swims off and down for, picked in this range. */
+  time: [number, number];
+  /** Chance it comes back to run again, else its hunt ends. */
+  back: number;
 }
 
 /** A blow a creature deals by playing an action clip, such as a bite. */
@@ -221,6 +271,8 @@ export interface AttackSettings {
   hitAt: number;
   /** Seconds after one attack before the next may start. */
   cooldown: number;
+  /** Its reach and damage grow with its scale. */
+  scaled?: boolean;
   /** Holds prey that can be held and drags it off after the blow. */
   grab?: GrabSettings;
 }
@@ -236,6 +288,8 @@ export interface BodySettings {
 
 /** Takes prey in its jaws and drags it down and away, shaking it. */
 export interface GrabSettings {
+  /** Scale it must be drawn at, at the least, to grab. Left out, any. */
+  size?: number;
   /** Chance a blow that does not kill grabs its prey. */
   chance: number;
   /** Metres ahead of its pivot it holds its prey: past its nose, so a held
@@ -266,6 +320,16 @@ export interface StingSettings {
   cooldown: number;
 }
 
+export interface SkittishSettings {
+  /** Metres from the player within which it may take fright. */
+  distance: number;
+  /** Chance it takes fright each time the player comes within `distance`, at
+   *  its smallest size, falling to none at its largest. */
+  chance: number;
+  /** Seconds it flees for. */
+  time: [number, number];
+}
+
 export interface MovementSettings {
   /** m/s. */
   walkSpeed: number;
@@ -293,6 +357,15 @@ export interface MovementSettings {
   space?: number;
   /** Its body, which it keeps clear of the player while a mode asks it to. */
   body?: BodySettings;
+  /** Times its turn rate and acceleration at its smallest size, easing to 1
+   *  at its largest. Left out, 1. */
+  nimble?: number;
+  /** Share of its speeds it swims at its smallest size, easing to all of them
+   *  at its largest. Left out, 1. */
+  smallSpeed?: number;
+  /** A fright the player gives it as they come close, the smaller it is the
+   *  likelier. */
+  skittish?: SkittishSettings;
   modes: {
     wander?: WanderSettings;
     evade?: SeekSettings;
@@ -326,6 +399,12 @@ export interface InspectSettings {
   radius: number;
   /** m/s the player must move under to be visited. */
   still: number;
+  /** It may slow below its cruise speed to hang still, and stops to watch a
+   *  player under the water. Left out, it keeps swimming and passes by. */
+  hover?: boolean;
+  /** Chance a visit it sees through ends with it hunting the player, whatever
+   *  its hunger. Needs a hunt. */
+  strike?: number;
   /** Seconds a visit lasts, picked in this range. */
   visit: [number, number];
   /** Metres from the player it circles at, picked in this range. */
@@ -479,6 +558,8 @@ export interface SwimSettings extends ChainShape {
   stride: number;
   /** Tail beats a second while it hovers. */
   hoverBeat: number;
+  /** Share of its stroke it beats while it hovers. Left out, HOVER_SHARE. */
+  hoverShare?: number;
   /** Tail beats a second at most, bursts and escapes included. */
   maxBeat: number;
   /** Radians the spine curves from front to back, at most. It curves to lie
@@ -555,6 +636,10 @@ export interface BreathSettings {
   blowhole: number;
   /** Size of its blow, as a share of the sea spray's blow at scale 1. */
   spout: number;
+  /** Seconds a full breath lasts under water. Out of air, it goes up
+   *  whatever it is doing. A blow or a leap fills it. Left out, it never
+   *  runs out. */
+  hold?: number;
 }
 
 /** How a creature calls, as a pod of orcas does. */
@@ -595,6 +680,8 @@ export interface StaminaSettings {
   sprint: number;
   /** Seconds it takes to recover from spent, below `easy`. */
   recover: number;
+  /** Share of its stamina each wound gives back, as fright does. */
+  surge?: number;
 }
 
 /** How a hurt creature turns on what hurt it in place of fleeing, by
@@ -646,8 +733,9 @@ export interface CreaturePreset {
   /** Left out, it makes no calls. */
   calls?: CallSettings;
   bleed?: BleedSettings;
-  /** Bites a hunter can take of its body, the kill's included, each a share
-   *  of the meal it makes. Left out, 1: the killer eats it whole. */
+  /** Bites a hunter can take of its body at full size, the kill's included,
+   *  each a share of the meal it makes. Its bites and its meal grow with its
+   *  scale. Left out, 1: the killer eats it whole. */
   food?: number;
 }
 
@@ -929,7 +1017,11 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
       glide: 2,
       climbSpeed: 3,
       pitch: 0.5,
-      stamina: { easy: 5, sprint: 3, recover: 8 },
+      stamina: { easy: 5, sprint: 3, recover: 8, surge: 0.6 },
+      body: { nose: 1.45, tail: 4.9, radius: 0.7 },
+      nimble: 2,
+      smallSpeed: 0.4,
+      skittish: { distance: 6, chance: 0.4, time: [2, 4] },
       modes: {
         wander: {
           radius: 25,
@@ -939,7 +1031,13 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           rise: 0.4,
         },
         hunt: {
-          prey: { 'sardine-school': 1, tuna: 1, player: 0.6 },
+          prey: { 'sardine-school': 1, tuna: 1, player: 0.15 },
+          grown: { 'sardine-school': 0, tuna: 1, player: 1.5 },
+          wounded: { below: 0.8, appetite: { player: 3 } },
+          carrion: { appetite: 2, meal: 0.5 },
+          dive: 30,
+          nerve: [0.4, 0.9],
+          bolt: { time: [2, 4], back: 0.75 },
           radius: 25,
           starvingRadius: 100,
           meals: { tuna: 1 / 3, 'sardine-school': 0.05, player: 0.5 },
@@ -952,6 +1050,19 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           runs: 4,
           rest: [10, 20],
           locomotion: 'flee',
+        },
+        inspect: {
+          level: [0.3, 1],
+          rise: 60,
+          threshold: 0.4,
+          after: 0.3,
+          rest: [90, 180],
+          radius: 35,
+          still: 100,
+          visit: [10, 20],
+          strike: 0.5,
+          circle: [6, 12],
+          speed: 2.5,
         },
         evade: { radius: 5, release: 15, locomotion: 'flee', player: false },
       },
@@ -969,7 +1080,8 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
       },
     ],
     health: 150,
-    food: 6,
+    size: [0.25, 1],
+    food: 20,
     bleed: {
       effect: 'blood',
       size: 1.2,
@@ -986,7 +1098,9 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
       damage: 30,
       hitAt: 0.42,
       cooldown: 3,
+      scaled: true,
       grab: {
+        size: 0.6,
         chance: 0.5,
         mouth: 2,
         drop: 0.6,
@@ -1008,8 +1122,9 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
       head: 0.15,
       vertical: true,
       amplitude: 0.35,
-      stride: 3,
-      hoverBeat: 0.5,
+      stride: 5,
+      hoverBeat: 0.3,
+      hoverShare: 0.4,
       maxBeat: 2.6,
       turnCurve: 0.6,
       burst: { beats: [3, 6], coast: [0.6, 1.2] },
@@ -1068,6 +1183,7 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           visit: [20, 30],
           circle: [10, 15],
           speed: 3,
+          hover: true,
         },
         roam: {
           cruiseSpeed: 3,
@@ -1087,7 +1203,7 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           prey: { tuna: 1, 'great-white-shark': 1, player: 0.05 },
           radius: 30,
           starvingRadius: 120,
-          meals: { tuna: 0.6, 'great-white-shark': 0.85, player: 0.3 },
+          meals: { tuna: 0.6, 'great-white-shark': 2.5, player: 0.3 },
           digest: 1200,
           eagerness: 0.1,
           release: 100,
@@ -1098,6 +1214,7 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           rest: [30, 60],
           pack: 40,
           dive: 30,
+          lose: { distance: 35, chance: 0.25, forget: 90 },
         },
       },
     },
@@ -1124,6 +1241,7 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
       depth: 0.5,
       blowhole: 1.8,
       spout: 1,
+      hold: 60,
     },
     calls: { sound: 'orca-call', every: [20, 60] },
     bleed: {

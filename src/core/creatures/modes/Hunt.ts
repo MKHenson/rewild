@@ -7,7 +7,14 @@ import { Jaws } from '../Grip';
 import { DamageSource } from '../Health';
 import { IMovementMode, MovementSystem, wrapAngle } from '../MovementSystem';
 import type { CreatureGroup } from '../CreatureGroup';
-import { Prey, closestMember, createPreySample, inRange } from '../Prey';
+import {
+  Appetite,
+  PLAYER_PREY,
+  Prey,
+  closestMember,
+  createPreySample,
+  inRange,
+} from '../Prey';
 
 /** Outscores roam and wander, and loses to seek, evade and an alarm, so a
  *  hunter that is itself hunted flees. */
@@ -46,11 +53,18 @@ export const GROUP_FULL = 0.85;
  *  fed, and metres past which it lets the snatch go. */
 export const SNATCH_RADIUS = 10;
 const SNATCH_RELEASE = 20;
+/** Share of its speed a blow it lands knocks the prey on at, and m/s at the
+ *  least. */
+const KNOCK_SHARE = 0.5;
+const KNOCK_MIN = 1;
 
 /** A hunt members of one group share: the prey, and the side each takes. */
 export class PackHunt {
   /** Members that have joined, so the next takes the next side. */
   size = 0;
+
+  /** The prey got away, and every member lets it go. */
+  lost = false;
 
   constructor(
     readonly prey: Prey,
@@ -61,7 +75,14 @@ export class PackHunt {
   ) {}
 }
 
-export type HuntPhase = 'rest' | 'place' | 'turn' | 'run' | 'feed' | 'drag';
+export type HuntPhase =
+  | 'rest'
+  | 'place'
+  | 'turn'
+  | 'run'
+  | 'feed'
+  | 'drag'
+  | 'bolt';
 
 /**
  * Hunts prey from the world's prey: after a rest it picks the prey it wants
@@ -95,6 +116,16 @@ export type HuntPhase = 'rest' | 'place' | 'turn' | 'run' | 'feed' | 'drag';
  * be held in its jaws. It drags it down toward a spot away from where it took
  * it, shaking its head as it goes without further harm, until it lets go on time or at the spot, or the
  * prey struggles free. Then it runs at it again.
+ *
+ * A blow it lands on a creature bumps both: it loses most of its speed, and
+ * knocks its prey aside.
+ *
+ * With `nerve`, each run at the player may fail it, more likely the smaller
+ * it is and the less hurt the player: it bolts off and down instead, and then
+ * comes back to run again by its `bolt.back` chance, or ends its hunt. With
+ * `lose`, prey far enough from it and every hunter of its pack may get away:
+ * the whole pack lets it go and leaves it be a while. `wounded` and
+ * `carrion` add to its appetite for hurt prey and for bodies.
  */
 export class Hunt implements IMovementMode {
   readonly name = 'hunt';
@@ -136,6 +167,16 @@ export class Hunt implements IMovementMode {
   private grabCooling = 0;
   private dragX = 0;
   private dragZ = 0;
+  /** It is on its way back after a bolt, as far off as it went. */
+  private returning = false;
+  /** It or its pack has closed within `lose.distance` of its prey. */
+  private closed = false;
+  /** Prey that got away, and seconds it leaves it be for. */
+  private ignored: Prey | null = null;
+  private ignoreTime = 0;
+  /** Its appetite at the growth it was last worked out for. */
+  private sized: Appetite | null = null;
+  private sizedGrowth = NaN;
 
   constructor(
     readonly settings: HuntSettings,
@@ -148,6 +189,23 @@ export class Hunt implements IMovementMode {
   /** 1 empty to 0 full. */
   get hunger(): number {
     return Number.isNaN(this.fullness) ? 0 : 1 - this.fullness;
+  }
+
+  /** Its appetite at its size, eased from `prey` to `grown`. */
+  appetite(system: MovementSystem): Appetite {
+    const { prey, grown } = this.settings;
+    if (!grown) return prey;
+    const growth = system.growth;
+    if (this.sized && growth === this.sizedGrowth) return this.sized;
+    const sized: Appetite = {};
+    for (const kind in prey) sized[kind] = prey[kind];
+    for (const kind in grown) {
+      const small = prey[kind] ?? 0;
+      sized[kind] = small + (grown[kind] - small) * growth;
+    }
+    this.sized = sized;
+    this.sizedGrowth = growth;
+    return sized;
   }
 
   /** Whether it is hunting `prey` now. */
@@ -187,6 +245,7 @@ export class Hunt implements IMovementMode {
   score(system: MovementSystem): number {
     const dt = system.dt;
     this.grabCooling = Math.max(0, this.grabCooling - dt);
+    this.ignoreTime = Math.max(0, this.ignoreTime - dt);
     if (Number.isNaN(this.fullness)) this.fullness = system.random();
     this.fullness = Math.max(0, this.fullness - dt / this.settings.digest);
     const group = this.packGroup(system);
@@ -228,6 +287,12 @@ export class Hunt implements IMovementMode {
       this.end(system);
       return 0;
     }
+    if (this.escaped(system)) {
+      this.ignored = this.prey;
+      this.ignoreTime = this.settings.lose!.forget;
+      this.end(system);
+      return 0;
+    }
     if (this.phase !== 'feed' && this.onBody()) this.startFeed(system);
     return HUNT_SCORE;
   }
@@ -254,6 +319,7 @@ export class Hunt implements IMovementMode {
     else if (this.phase === 'run') this.run(system);
     else if (this.phase === 'feed') this.feed(system);
     else if (this.phase === 'drag') this.drag(system);
+    else if (this.phase === 'bolt') this.bolt(system);
   }
 
   serialize(): BehaviourState {
@@ -310,14 +376,16 @@ export class Hunt implements IMovementMode {
         system.x,
         system.y,
         system.z,
-        settings.prey,
+        this.appetite(system),
         radius,
         sample,
         system.habitat,
-        this.settings.dive
+        this.settings.dive,
+        this.settings
       )
     )
       return false;
+    if (this.ignores(sample.prey)) return false;
     this.prey = sample.prey;
     this.centre.set(sample.x, sample.y, sample.z);
     this.snatch = snatch;
@@ -360,7 +428,7 @@ export class Hunt implements IMovementMode {
       const hunt = huntOf(member);
       if (!hunt || hunt.phase !== 'rest' || hunt.called) continue;
       if (member.distanceTo(system.x, system.y, system.z) > reach) continue;
-      const appetite = hunt.settings.prey[pack.prey.kind] ?? 0;
+      const appetite = hunt.appetite(member)[pack.prey.kind] ?? 0;
       if (!defend && member.random() >= Math.min(1, appetite)) continue;
       hunt.call(member, pack);
     }
@@ -376,6 +444,7 @@ export class Hunt implements IMovementMode {
   /** Answers a pack mate's call: hunts its prey from the next side. False
    *  once the prey is gone. */
   join(system: MovementSystem, pack: PackHunt): boolean {
+    if (this.ignores(pack.prey)) return false;
     if (pack.prey.count <= 0 || !pack.prey.centre(this.centre)) return false;
     this.prey = pack.prey;
     this.runsLeft = this.settings.runs;
@@ -400,6 +469,7 @@ export class Hunt implements IMovementMode {
       !inRange(system.habitat, centre.x, centre.y, centre.z, this.settings.dive)
     )
       return false;
+    if (this.phase === 'bolt' || this.returning) return true;
     const distance =
       prey.count === 1
         ? prey.distance(0, system.x, system.y, system.z)
@@ -447,28 +517,92 @@ export class Hunt implements IMovementMode {
     const bearing = this.bearing(system, sample.x, sample.z);
     system.aimAt(sample.y);
     this.head(system, bearing, system.settings.runSpeed);
-    const { reach, hitAt } = attack.settings;
-    if (attack.ready && sample.distance - closing * hitAt <= reach)
+    const reach = this.reach(system);
+    if (
+      attack.ready &&
+      sample.distance - closing * attack.settings.hitAt <= reach
+    )
       attack.start(system.animator);
     const passed = Math.abs(bearing) > Math.PI / 2 && sample.distance > reach;
     if ((passed || this.timer <= 0) && !attack.attacking)
       this.startPlace(system);
   }
 
+  /** Whether its prey has got away: once closed on, further than
+   *  `lose.distance` from it and every hunter of its pack, by `lose.chance` a
+   *  second. It and its pack let it go together. */
+  private escaped(system: MovementSystem): boolean {
+    const { lose } = this.settings;
+    const { prey, pack, phase } = this;
+    if (!lose || !prey || phase === 'feed' || phase === 'drag') return false;
+    if (pack?.lost) return true;
+    if (this.gap(system, prey) < lose.distance) {
+      this.closed = true;
+      return false;
+    }
+    if (!this.closed) return false;
+    if (system.random() >= 1 - Math.exp(-lose.chance * system.dt)) return false;
+    if (pack) pack.lost = true;
+    return true;
+  }
+
+  /** Metres from `prey` to the nearest of it and its pack's hunters. */
+  private gap(system: MovementSystem, prey: Prey): number {
+    let best = preyDistance(prey, system, this.centre);
+    const { pack } = this;
+    const members = system.group?.members;
+    if (!pack || !members) return best;
+    for (let i = 0; i < members.length; i++) {
+      const member = members[i];
+      if (member === system || huntOf(member)?.pack !== pack) continue;
+      best = Math.min(best, preyDistance(prey, member, this.centre));
+    }
+    return best;
+  }
+
+  private ignores(prey: Prey | null): boolean {
+    return !!prey && prey === this.ignored && this.ignoreTime > 0;
+  }
+
+  /** Metres its blow reaches, grown with its scale if `scaled`. */
+  private reach(system: MovementSystem): number {
+    const { reach, scaled } = this.attack.settings;
+    return scaled ? reach * system.scale : reach;
+  }
+
   /** The blow lands on the member nearest, if it is still within reach. */
   private strike(system: MovementSystem): void {
     const { prey, sample } = this;
     if (!prey) return;
-    const { reach, damage } = this.attack.settings;
+    const { damage, scaled } = this.attack.settings;
     if (!closestMember(prey, system.x, system.y, system.z, sample)) return;
-    if (sample.distance > reach) return;
+    if (sample.distance > this.reach(system)) return;
     system.sounds?.bite(sample.x, sample.y, sample.z);
     const { index } = sample;
-    if ((prey.bites?.(index) ?? 0) > 0) this.eat(system, prey, index);
-    else if (prey.damage(index, damage, this.source)) {
+    if ((prey.bites?.(index) ?? 0) > 0) {
+      this.eat(system, prey, index);
+      return;
+    }
+    this.bump(system, prey, index);
+    if (
+      prey.damage(index, scaled ? damage * system.scale : damage, this.source)
+    ) {
       this.kills++;
       this.eat(system, prey, index);
     } else if (!this.grab(system, prey, index)) this.startPlace(system);
+  }
+
+  /** Its blow lands: it loses most of its speed and knocks member `i` on
+   *  from it. */
+  private bump(system: MovementSystem, prey: Prey, i: number): void {
+    const { sample } = this;
+    prey.knock?.(
+      i,
+      sample.x - system.x,
+      sample.z - system.z,
+      Math.max(KNOCK_MIN, system.speed * KNOCK_SHARE)
+    );
+    system.bump();
   }
 
   /** Takes member `i` in its jaws by its `grab` chance, and starts to drag
@@ -476,6 +610,7 @@ export class Hunt implements IMovementMode {
   private grab(system: MovementSystem, prey: Prey, i: number): boolean {
     const grab = this.attack.settings.grab;
     if (!grab || this.grabCooling > 0 || !prey.grab) return false;
+    if (grab.size && system.scale < grab.size) return false;
     if (system.random() >= grab.chance) return false;
     const jaws = (this.jaws ??= new Jaws(
       system,
@@ -541,7 +676,8 @@ export class Hunt implements IMovementMode {
    *  none, and feeds on what is left unless it is full. */
   private eat(system: MovementSystem, prey: Prey, i: number): void {
     const share = (prey.bites?.(i) ?? 0) > 0 ? prey.eat!(i) : 1;
-    const meal = this.settings.meals[prey.kind] ?? 0;
+    const meal =
+      this.settings.meals[prey.kind] ?? this.settings.carrion?.meal ?? 0;
     this.fullness = Math.min(1, this.fullness + meal * share);
     if (
       this.fullness >= 1 ||
@@ -577,7 +713,7 @@ export class Hunt implements IMovementMode {
       this.bearing(system, sample.x, sample.z),
       this.settings.speed
     );
-    if (attack.ready && sample.distance <= attack.settings.reach)
+    if (attack.ready && sample.distance <= this.reach(system))
       attack.start(system.animator);
   }
 
@@ -638,17 +774,63 @@ export class Hunt implements IMovementMode {
   }
 
   private startRun(system: MovementSystem): void {
+    this.runsLeft--;
+    this.returning = false;
+    if (this.settings.locomotion)
+      system.animator?.setLocomotion(this.settings.locomotion);
+    if (this.losesNerve(system)) {
+      this.phase = 'bolt';
+      this.timer = pick(system, this.settings.bolt?.time ?? [2, 4]);
+      return;
+    }
     this.phase = 'run';
     this.timer = this.settings.runTime;
     this.lastDistance = Infinity;
-    this.runsLeft--;
-    if (this.settings.locomotion)
-      system.animator?.setLocomotion(this.settings.locomotion);
+  }
+
+  /** Whether its nerve fails it on this run at the player: the larger it is
+   *  and the more hurt they are, the less likely. */
+  private losesNerve(system: MovementSystem): boolean {
+    const { nerve } = this.settings;
+    const { prey } = this;
+    if (!nerve || !prey || prey.kind !== PLAYER_PREY) return false;
+    const [small, large] = nerve;
+    const base = small + (large - small) * system.growth;
+    const hurt = prey.hurt?.(0) ?? 0;
+    return system.random() >= base + (1 - base) * hurt;
+  }
+
+  /** Swims off from its prey flat out and down, then comes back by its
+   *  `bolt.back` chance or ends its hunt. */
+  private bolt(system: MovementSystem): void {
+    const { centre } = this;
+    if (this.timer > 0) {
+      const away = Math.atan2(system.x - centre.x, system.z - centre.z);
+      system.aimAt(-Infinity);
+      this.head(
+        system,
+        wrapAngle(away - system.heading),
+        system.settings.runSpeed
+      );
+      return;
+    }
+    if (system.random() >= (this.settings.bolt?.back ?? 0)) {
+      this.end(system);
+      return;
+    }
+    this.returning = true;
+    this.runsLeft++;
+    this.startPlace(system);
   }
 
   private end(system: MovementSystem): void {
     if (this.phase === 'drag') this.letGo(system, false);
-    if (this.phase === 'run' && this.settings.locomotion)
+    this.returning = false;
+    this.closed = false;
+    if (
+      (this.phase === 'run' || this.phase === 'bolt') &&
+      this.settings.locomotion
+    )
       system.animator?.setLocomotion(DEFAULT_SET);
     this.prey = null;
     this.pack = null;
@@ -662,6 +844,17 @@ export class Hunt implements IMovementMode {
     this.timer = min + system.random() * (max - min);
     this.search = 0;
   }
+}
+
+/** Metres from `system` to a lone prey's body, or to a group's `centre`. */
+function preyDistance(
+  prey: Prey,
+  system: MovementSystem,
+  centre: Vector3
+): number {
+  return prey.count === 1
+    ? prey.distance(0, system.x, system.y, system.z)
+    : system.distanceTo(centre.x, centre.y, centre.z);
 }
 
 function pick(system: MovementSystem, [min, max]: [number, number]): number {

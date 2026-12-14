@@ -94,6 +94,20 @@ const RIDE_SMOOTHING = 0.15;
 const _forward = new Vector3();
 const _range: HeightRange = { min: 0, max: 0 };
 const _player = new Vector3();
+/** Multiples of its `skittish` distance the player must go out to before
+ *  coming close can fright it again. */
+const SKITTISH_RESET = 1.5;
+/** Radians a cruising creature with no way on toward its goal turns back by. */
+const TURN_BACK_ANGLES = [(Math.PI * 3) / 4, Math.PI];
+
+/** Share of its speed a body keeps as it lands a blow or takes one. */
+export const BUMP_KEEP = 0.3;
+/** Seconds a knock takes to die away by about two thirds. */
+const KNOCK_FADE = 0.35;
+/** Radians a knock rolls it by, at a knock of 1 m/s. */
+const KNOCK_ROLL = 0.15;
+/** Radians a knock rolls it by, at the most. */
+const KNOCK_ROLL_MAX = 0.6;
 
 /** Metres a body keeping clear keeps between its side and the player's eye. */
 export const PLAYER_GAP = 1;
@@ -159,8 +173,12 @@ export class MovementSystem {
   sounds: CreatureSounds | null = null;
   /** Scale it is drawn at, which sizes what its presets give in model metres. */
   scale = 1;
+  /** 0 for the smallest of its kind to 1 for the largest. */
+  growth = 0.5;
   /** Keeps its `body` PLAYER_GAP clear of the player, as a mode sets it. */
   keepClear = false;
+  /** The player is within its `skittish` distance. */
+  private nearPlayer = false;
   /** May slow below its cruise speed, to hang still, as a mode sets it. */
   hover = false;
   /** Metres from nose to tail, which sizes its splashes. */
@@ -199,6 +217,9 @@ export class MovementSystem {
   beat = NaN;
   /** Hears an action's splashes. */
   onSplash: SplashListener | null = null;
+  /** m/s it is knocked along by a blow, dying away. */
+  knockX = 0;
+  knockZ = 0;
 
   readonly settings: MovementSettings;
   readonly habitat: Habitat;
@@ -258,6 +279,8 @@ export class MovementSystem {
     this.speed = 0;
     this.verticalSpeed = 0;
     this.roll = 0;
+    this.knockX = 0;
+    this.knockZ = 0;
     this.pitch = 0;
     this.lie = 0;
     this.stamina = 1;
@@ -320,6 +343,26 @@ export class MovementSystem {
     const span = _range.max - _range.min;
     this.goalLevel =
       span > 0 ? Math.max(0, Math.min(1, (y - _range.min) / span)) : 0.5;
+  }
+
+  /** A blow knocks it along (dirX, dirZ) at `speed` m/s: it loses most of
+   *  its own speed, slides with the blow, and rolls from it. */
+  knock(dirX: number, dirZ: number, speed: number): void {
+    const length = Math.hypot(dirX, dirZ);
+    if (length <= 0 || speed <= 0) return;
+    this.knockX += (dirX / length) * speed;
+    this.knockZ += (dirZ / length) * speed;
+    this.speed *= BUMP_KEEP;
+    const side =
+      Math.cos(this.heading) * dirX - Math.sin(this.heading) * dirZ > 0
+        ? 1
+        : -1;
+    this.roll += side * Math.min(KNOCK_ROLL_MAX, KNOCK_ROLL * speed);
+  }
+
+  /** Lands a blow: it loses most of its speed. */
+  bump(): void {
+    this.speed *= BUMP_KEEP;
   }
 
   /** Makes it flee from a point for `seconds`, if it has a mode that flees. */
@@ -388,6 +431,7 @@ export class MovementSystem {
       if (!this.action.update(dt, this)) this.endAction();
       return;
     } else {
+      this.startle();
       this.arbitrate();
       if (this.active) this.active.update(dt, this);
       else this.halt();
@@ -513,6 +557,7 @@ export class MovementSystem {
     if (this.blocked) this.speed = 0;
     else if (this.speed > 0) this.move(this.speed * dt, desired);
     this.keepApart(dt);
+    this.slide(dt);
     this.clearPlayer();
     this.tire(dt);
 
@@ -556,9 +601,9 @@ export class MovementSystem {
 
   private updateRoll(before: number, dt: number): void {
     const { bank, turnRate } = this.settings;
-    if (!bank) return;
+    if (!bank && (this.roll === 0 || this.habitat.tilts)) return;
     const turn = wrapAngle(this.heading - before) / (turnRate * dt);
-    const target = -bank * Math.max(-1, Math.min(1, turn));
+    const target = bank ? -bank * Math.max(-1, Math.min(1, turn)) : 0;
     this.roll += (target - this.roll) * (1 - Math.exp(-dt / ROLL_SMOOTHING));
   }
 
@@ -732,8 +777,41 @@ export class MovementSystem {
         return direction;
       }
 
+    // One that cannot stop turns back rather than stalling.
+    if (!this.hover && (this.settings.cruiseSpeed ?? 0) > 0)
+      for (let i = 0; i < TURN_BACK_ANGLES.length; i++)
+        for (let side = 0; side < 2; side++) {
+          const sign = side === 0 ? this.detourSign : -this.detourSign;
+          const direction = toGoal + TURN_BACK_ANGLES[i] * sign;
+          if (!this.canStep(direction, probe)) continue;
+          this.detourSign = sign;
+          return direction;
+        }
+
     this.blocked = true;
     return this.heading;
+  }
+
+  /** Alarms it at the player by its `skittish` chance as they come close. */
+  private startle(): void {
+    const { skittish } = this.settings;
+    if (!skittish || !this.world.playerPosition(_player)) return;
+    const distance = this.distanceTo(_player.x, _player.y, _player.z);
+    if (distance > skittish.distance) {
+      if (distance > skittish.distance * SKITTISH_RESET)
+        this.nearPlayer = false;
+      return;
+    }
+    if (this.nearPlayer) return;
+    this.nearPlayer = true;
+    if (this.random() >= skittish.chance * (1 - this.growth)) return;
+    const [least, most] = skittish.time;
+    this.alarm(
+      _player.x,
+      _player.y,
+      _player.z,
+      least + (most - least) * this.random()
+    );
   }
 
   /** Metres it keeps from a group mate of length `length`. 0 keeps none. */
@@ -764,6 +842,22 @@ export class MovementSystem {
       turn -= (side < 0 ? -1 : 1) * (1 - d / look);
     }
     return direction + Math.max(-1, Math.min(1, turn)) * AVOID_TURN;
+  }
+
+  /** Moves it with its knock, as far as its habitat allows, and lets the
+   *  knock die away. */
+  private slide(dt: number): void {
+    const { knockX, knockZ } = this;
+    if (knockX === 0 && knockZ === 0) return;
+    const x = this.x + knockX * dt;
+    const z = this.z + knockZ * dt;
+    if (this.habitat.canBe(x, z)) {
+      this.x = x;
+      this.z = z;
+    }
+    const fade = Math.exp(-dt / KNOCK_FADE);
+    this.knockX = Math.abs(knockX * fade) < 0.01 ? 0 : knockX * fade;
+    this.knockZ = Math.abs(knockZ * fade) < 0.01 ? 0 : knockZ * fade;
   }
 
   /** Pushes its body out to PLAYER_GAP from the player's eye while

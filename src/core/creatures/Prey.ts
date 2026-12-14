@@ -38,8 +38,8 @@ export interface Prey {
   /** Bites left on member `i`'s dead body; 0 while it lives, and for prey
    *  that leaves none. A body with bites left still counts in `count`. */
   bites?(i: number): number;
-  /** Takes a bite of member `i`'s dead body: the share of the whole body it
-   *  was, 0 once none is left. The last bite takes the body away. */
+  /** Takes a bite of member `i`'s dead body: the share of a full-size body
+   *  it was, 0 once none is left. The last bite takes the body away. */
   eat?(i: number): number;
   /** `captor` takes member `i` in its jaws; each struggle breaks it free by
    *  the chance `struggle`. False when it cannot be held. */
@@ -48,6 +48,35 @@ export interface Prey {
   holds?(i: number, captor: Captor): boolean;
   /** `captor` lets go of member `i`. */
   letGo?(i: number, captor: Captor): void;
+  /** 0 unhurt to 1 at no health, for member `i`. Left out, 0. */
+  hurt?(i: number): number;
+  /** A blow from a body moving along (dirX, dirZ) knocks member `i` that
+   *  way at `speed` m/s. */
+  knock?(i: number, dirX: number, dirZ: number, speed: number): void;
+}
+
+/** What a predator wants besides its appetite: hurt prey, and bodies. */
+export interface Taste {
+  wounded?: { below: number; appetite: Appetite };
+  carrion?: { appetite: number };
+}
+
+/** How keen a predator is on `prey`, by its appetite and taste. */
+export function keenness(
+  prey: Prey,
+  appetite: Appetite,
+  taste: Taste | null
+): number {
+  let keen = appetite[prey.kind] ?? 0;
+  if (!taste) return keen;
+  const { wounded } = taste;
+  const bloodied = wounded?.appetite[prey.kind];
+  if (bloodied && prey.hurt && 1 - prey.hurt(0) < wounded!.below)
+    keen = Math.max(keen, bloodied);
+  const { carrion } = taste;
+  if (carrion && (prey.bites?.(0) ?? 0) > 0)
+    keen = Math.max(keen, carrion.appetite);
+  return keen;
 }
 
 /** How keen a predator is on each kind: it notices prey within its reach ×
@@ -162,7 +191,7 @@ export class PreyField {
    * The prey at (x, y, z) a predator wants most, into `out`: the nearest for
    * its appetite, within `reach` × its appetite. A lone one is measured to its
    * body, a group to its middle, which `out` holds. With `range`, only prey
-   * whose middle is inside it.
+   * whose middle is inside it. `taste` adds to its appetite.
    */
   nearest(
     x: number,
@@ -172,13 +201,15 @@ export class PreyField {
     reach: number,
     out: PreySample,
     range: PreyRange | null = null,
-    dive = 0
+    dive = 0,
+    taste: Taste | null = null
   ): boolean {
     let best = Infinity;
     for (let i = 0; i < this.prey.length; i++) {
       const prey = this.prey[i];
-      const keen = appetite[prey.kind];
-      if (!keen || keen <= 0 || prey.count <= 0) continue;
+      if (prey.count <= 0) continue;
+      const keen = keenness(prey, appetite, taste);
+      if (keen <= 0) continue;
       if (!prey.centre(_position)) continue;
       if (range && !inRange(range, _position.x, _position.y, _position.z, dive))
         continue;
