@@ -19,6 +19,10 @@ export type BreathPhase = 'under' | 'rising' | 'up';
  * and down again. It does not go up while it hunts, flees or lies stranded,
  * and turns back down if it starts to on the way. It
  * asks for the waves while up, so it rides them near the player.
+ *
+ * With `hold`, it has a breath that runs down under water, filled by each
+ * blow and by each leap. Out of air, it goes up whatever it is doing, blows,
+ * and goes on with it; a hunt keeps steering it as it goes.
  */
 export class Breathing {
   phase: BreathPhase = 'under';
@@ -27,6 +31,8 @@ export class Breathing {
   /** Where the last blow rose from. */
   readonly blowAt = new Vector3();
   private blowsLeft = 0;
+  /** 0 to 1: the breath it holds. */
+  air = 1;
 
   constructor(
     readonly settings: BreathSettings,
@@ -40,9 +46,10 @@ export class Breathing {
   /** Steps it, steering `system`'s height. True when it blows. Waits while
    *  an action has its body. */
   update(dt: number, system: MovementSystem): boolean {
+    this.breathe(dt, system);
     if (system.action) return false;
     this.timer -= dt;
-    const busy = this.busy(system);
+    const busy = this.busy(system) && this.air > 0;
     if (this.phase === 'under') {
       if (this.timer > 0 || busy) return false;
       this.phase = 'rising';
@@ -69,7 +76,7 @@ export class Breathing {
         this.phase = 'up';
         this.timer = FIRST_BLOW;
         this.blowsLeft = Math.round(this.pick(this.settings.breaths));
-      } else if (this.timer <= 0) this.dive(system, RETRY);
+      } else if (this.timer <= 0 && this.air > 0) this.dive(system, RETRY);
       return false;
     }
 
@@ -79,6 +86,19 @@ export class Breathing {
       this.dive(system, this.pick(this.settings.every));
     else this.timer = this.pick(this.settings.gap);
     return true;
+  }
+
+  /** Runs its breath down under water until it blows; a leap fills it. */
+  private breathe(dt: number, system: MovementSystem): void {
+    const { hold } = this.settings;
+    if (!hold) return;
+    if (system.stranded || (system.action && system.leap?.phase === 'air')) {
+      this.air = 1;
+      return;
+    }
+    if (this.phase === 'up') return;
+    this.air = Math.max(0, this.air - dt / hold);
+    if (this.air <= 0 && this.phase === 'under') this.timer = 0;
   }
 
   /** Hunting, fleeing or stranded, when it does not go up to breathe. */
@@ -100,6 +120,7 @@ export class Breathing {
   }
 
   private blow(system: MovementSystem): void {
+    this.air = 1;
     const forward = this.settings.blowhole * this.scale;
     const surface = system.habitat.surface?.(system.x, system.z, system.probe);
     this.blowAt.set(

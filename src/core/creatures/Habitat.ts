@@ -13,7 +13,7 @@ import {
   LandHabitatSettings,
   WaterHabitatSettings,
 } from './CreaturePresets';
-import { Appetite, PreyRange, PreySample } from './Prey';
+import { Appetite, PreyRange, PreySample, Taste } from './Prey';
 import { Threat, ThreatSample } from './Threats';
 
 /** What creatures read the world through. */
@@ -62,7 +62,8 @@ export interface CreatureWorld {
     reach: number,
     out: PreySample,
     range?: PreyRange | null,
-    dive?: number
+    dive?: number,
+    taste?: Taste | null
   ): boolean;
 }
 
@@ -95,6 +96,9 @@ export interface Habitat {
    *  out, the creature stands on the ground. `dive` is metres a swimmer may go
    *  under its band, as far as its bed margin. */
   heightRange?(x: number, z: number, out: HeightRange, dive?: number): boolean;
+  /** World height a body comes to rest at over (x, z) in the water, its bed
+   *  margin above the bed. Null over dry ground. */
+  floor?(x: number, z: number): number | null;
   /** World height of the water surface at (x, z), with the waves `probe`
    *  reads, or at rest with -1. Null over dry ground. */
   surface?(x: number, z: number, probe: number): number | null;
@@ -289,6 +293,12 @@ export class WaterHabitat implements Habitat {
       }
     }
     return out.min < out.max;
+  }
+
+  floor(x: number, z: number): number | null {
+    const { water } = this;
+    if (!this.world.sampleWater(x, z, water) || !water.wet) return null;
+    return water.ground + this.settings.bedMargin;
   }
 }
 

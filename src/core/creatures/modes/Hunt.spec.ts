@@ -61,11 +61,12 @@ const SETTINGS: MovementSettings = {
 
 function setup(
   habitat: Habitat = { swims: true, canBe: () => true },
-  hunt: HuntSettings = HUNT
+  hunt: HuntSettings = HUNT,
+  attack: AttackSettings = BITE
 ) {
   const world = new TestWorld();
   const animator = new TestAnimator();
-  const mode = new Hunt(hunt, BITE, WORLD_DAMAGE);
+  const mode = new Hunt(hunt, attack, WORLD_DAMAGE);
   const system = new MovementSystem(
     SETTINGS,
     habitat,
@@ -501,6 +502,175 @@ describe('Hunt', () => {
   });
 });
 
+describe('Hunt growing up', () => {
+  it('eases its appetite from its smallest to its largest', () => {
+    const settings: HuntSettings = {
+      ...HUNT,
+      prey: { fish: 1, player: 0.2 },
+      grown: { fish: 0, player: 2 },
+    };
+    const young = setup(undefined, settings);
+    young.system.growth = 0;
+    young.world.prey.add(new TestPrey('fish', [[10, 0, 0]], 100));
+    young.run(3);
+    expect(young.mode.prey?.kind).toBe('fish');
+
+    const grown = setup(undefined, settings);
+    grown.system.growth = 1;
+    grown.world.prey.add(new TestPrey('fish', [[10, 0, 0]], 100));
+    grown.run(3);
+    expect(grown.mode.prey).toBeNull();
+    expect(grown.mode.appetite(grown.system)).toEqual({ fish: 0, player: 2 });
+    grown.system.growth = 0.5;
+    expect(grown.mode.appetite(grown.system)).toEqual({
+      fish: 0.5,
+      player: 1.1,
+    });
+  });
+});
+
+describe('Hunt with a temper', () => {
+  it('bolts off and down from the player as its nerve fails, then comes back', () => {
+    const { world, mode, system, run } = setup(undefined, {
+      ...HUNT,
+      prey: { player: 1 },
+      nerve: [0, 0],
+      bolt: { time: [2, 2], back: 1 },
+    });
+    world.prey.add(new TestPrey('player', [[10, 0, 0]], 100));
+    run(15, () => mode.phase === 'bolt');
+    expect(mode.phase).toBe('bolt');
+    const near = Math.hypot(system.x - 10, system.z);
+    run(1.9);
+    expect(Math.hypot(system.x - 10, system.z)).toBeGreaterThan(near + 3);
+    run(0.2);
+    expect(mode.phase).toBe('place');
+    expect(mode.prey).not.toBeNull();
+  });
+
+  it('ends its hunt after a bolt by chance', () => {
+    const { world, mode, run } = setup(undefined, {
+      ...HUNT,
+      prey: { player: 1 },
+      nerve: [0, 0],
+      bolt: { time: [1, 1], back: 0 },
+    });
+    world.prey.add(new TestPrey('player', [[10, 0, 0]], 100));
+    run(15, () => mode.phase === 'bolt');
+    run(1.1);
+    expect(mode.phase).toBe('rest');
+  });
+
+  it('keeps its nerve the more its prey is hurt, and on any other prey', () => {
+    const hurt = setup(undefined, {
+      ...HUNT,
+      prey: { player: 1 },
+      nerve: [0, 0],
+    });
+    const player = new TestPrey('player', [[10, 0, 0]], 100);
+    player.health[0] = 10;
+    hurt.world.prey.add(player);
+    hurt.run(15, () => hurt.mode.phase === 'run');
+    expect(hurt.mode.phase).toBe('run');
+
+    const fish = setup(undefined, { ...HUNT, nerve: [0, 0] });
+    fish.world.prey.add(new TestPrey('fish', [[10, 0, 0]], 100));
+    fish.run(15, () => fish.mode.phase === 'run');
+    expect(fish.mode.phase).toBe('run');
+  });
+
+  it('loses prey that gets far off once closed on, and leaves it be a while', () => {
+    const { world, mode, system, run } = setup(undefined, {
+      ...HUNT,
+      radius: 40,
+      release: 200,
+      lose: { distance: 8, chance: 1000, forget: 30 },
+    });
+    const fish = new TestPrey('fish', [[20, 0, 0]], 1000);
+    world.prey.add(fish);
+    run(3);
+    expect(mode.prey).toBe(fish);
+    run(15, () => fish.distance(0, system.x, system.y, system.z) < 4);
+    fish.members[0].set(system.x + 30, 0, system.z);
+    run(0.2);
+    expect(mode.phase).toBe('rest');
+    expect(mode.prey).toBeNull();
+    let hunted = false;
+    run(25, () => (hunted = mode.phase !== 'rest'));
+    expect(hunted).toBe(false);
+    run(10, () => (hunted = mode.phase !== 'rest'));
+    expect(hunted).toBe(true);
+  });
+
+  it('slows as its blow lands and knocks its prey on', () => {
+    const { world, mode, system, run } = setup();
+    const tuna = new TestPrey('fish', [[10, 0, 0]], 100);
+    world.prey.add(tuna);
+    let before = 0;
+    run(15, () => {
+      if (!tuna.blows.length) before = system.speed;
+      return tuna.blows.length > 0;
+    });
+    expect(tuna.knocks.length).toBe(1);
+    const [dirX, , speed] = tuna.knocks[0];
+    expect(dirX).toBeGreaterThan(0);
+    expect(speed).toBeGreaterThanOrEqual(1);
+    expect(system.speed).toBeLessThan(before * 0.5);
+    expect(mode.kills).toBe(0);
+  });
+
+  it('bites harder and further the larger it is, when its attack is scaled', () => {
+    const { world, system, run } = setup(undefined, HUNT, {
+      ...BITE,
+      scaled: true,
+    });
+    system.scale = 0.5;
+    const tuna = new TestPrey('fish', [[10, 0, 0]], 100);
+    world.prey.add(tuna);
+    run(15, () => tuna.blows.length > 0);
+    expect(tuna.blows).toEqual([BITE.damage * 0.5]);
+  });
+
+  it('wants prey hurt under its wounded share above all', () => {
+    const settings = {
+      ...HUNT,
+      prey: { player: 0.1, fish: 1 },
+      wounded: { below: 0.8, appetite: { player: 3 } },
+    };
+    const lightly = setup(undefined, settings);
+    const scratched = new TestPrey('player', [[5, 0, 0]], 100);
+    scratched.health[0] = 90;
+    lightly.world.prey.add(scratched);
+    lightly.world.prey.add(new TestPrey('fish', [[8, 0, 0]], 100));
+    lightly.run(3);
+    expect(lightly.mode.prey?.kind).toBe('fish');
+
+    const badly = setup(undefined, settings);
+    const bleeding = new TestPrey('player', [[15, 0, 0]], 100);
+    bleeding.health[0] = 70;
+    badly.world.prey.add(bleeding);
+    badly.world.prey.add(new TestPrey('fish', [[8, 0, 0]], 100));
+    badly.run(3);
+    expect(badly.mode.prey).toBe(bleeding);
+  });
+
+  it('goes for a body of any kind first, by its taste for carrion', () => {
+    const { world, mode, run } = setup(undefined, {
+      ...HUNT,
+      carrion: { appetite: 3, meal: 0.5 },
+    });
+    const fish = new TestPrey('fish', [[8, 0, 0]], 100);
+    const whale = new TestPrey('whale', [[15, 0, 0]], 1, 4);
+    whale.health[0] = 0;
+    world.prey.add(fish);
+    world.prey.add(whale);
+    run(5);
+    expect(mode.prey).toBe(whale);
+    run(30, () => whale.eaten.length > 0);
+    expect(mode.fullness).toBeCloseTo(0.5 / 4);
+  });
+});
+
 describe('Hunt with a grab', () => {
   const GRAB: AttackSettings = {
     ...BITE,
@@ -763,6 +933,34 @@ describe('Hunt in a pack', () => {
     expect(members[0].mode.kills + members[1].mode.kills).toBe(1);
     expect(members[0].mode.fullness).toBeGreaterThan(0);
     expect(members[1].mode.fullness).toBeGreaterThan(0);
+  });
+
+  it('lets prey go together once it is far from every hunter of the pack', () => {
+    const settings: HuntSettings = {
+      ...PACK,
+      pack: 40,
+      prey: { fish: 1 },
+      radius: 40,
+      release: 200,
+      lose: { distance: 10, chance: 1000, forget: 60 },
+    };
+    const { world, members, step } = pack(
+      [
+        [0, 0, 0],
+        [27, 0, 0],
+      ],
+      [0, 0],
+      settings
+    );
+    const fish = new TestPrey('fish', [[30, 0, 0]], 1000);
+    world.prey.add(fish);
+    for (let t = 0; t < 10; t += 0.05) step();
+    expect(members.every(({ mode }) => mode.prey === fish)).toBe(true);
+    fish.members[0].set(120, 0, 0);
+    for (let t = 0; t < 0.2; t += 0.05) step();
+    expect(members.every(({ mode }) => mode.phase === 'rest')).toBe(true);
+    for (let t = 0; t < 20; t += 0.05) step();
+    expect(members.every(({ mode }) => mode.prey === null)).toBe(true);
   });
 
   it('spreads its members round the prey', () => {

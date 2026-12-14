@@ -1,4 +1,3 @@
-import { Vector3 } from 'rewild-common';
 import type { Leap } from '../actions/Leap';
 import {
   CarrySettings,

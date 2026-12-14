@@ -69,7 +69,10 @@ export function describeMember(
         (hunt.prey ? ` ${hunt.prey.kind}` : '') +
         (hunt.pack ? ` pack ${hunt.pack.size}` : ''),
     breathing
-      ? `${breathing.phase} ${Math.max(0, breathing.timer).toFixed(0)}s`
+      ? `${breathing.phase} ${Math.max(0, breathing.timer).toFixed(0)}s` +
+        (breathing.settings.hold
+          ? ` air ${Math.round(breathing.air * 100)}%`
+          : '')
       : '-',
     health ? `${health.value.toFixed(0)}/${health.max}` : '-',
     movement.speed.toFixed(1),

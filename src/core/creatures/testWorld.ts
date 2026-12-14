@@ -5,7 +5,14 @@ import { CreatureSounds } from './CreatureSounds';
 import { CreatureWorld } from './Habitat';
 import type { Captor } from './Grip';
 import { DamageSource } from './Health';
-import { Appetite, Prey, PreyField, PreyRange, PreySample } from './Prey';
+import {
+  Appetite,
+  Prey,
+  PreyField,
+  PreyRange,
+  PreySample,
+  Taste,
+} from './Prey';
 import { Threat, ThreatField, ThreatSample } from './Threats';
 import { ICreatureAnimator } from './MovementSystem';
 
@@ -123,9 +130,10 @@ export class TestWorld implements CreatureWorld {
     reach: number,
     out: PreySample,
     range: PreyRange | null = null,
-    dive = 0
+    dive = 0,
+    taste: Taste | null = null
   ): boolean {
-    return this.prey.nearest(x, y, z, appetite, reach, out, range, dive);
+    return this.prey.nearest(x, y, z, appetite, reach, out, range, dive, taste);
   }
 }
 
@@ -139,14 +147,17 @@ export class TestPrey implements Prey {
   readonly blows: number[] = [];
   /** Shares of a body each bite took. */
   readonly eaten: number[] = [];
+  /** Knocks taken, as [dirX, dirZ, speed]. */
+  readonly knocks: number[][] = [];
 
   /** With `food`, a killed member leaves a body of that many bites. */
   constructor(
     readonly kind: string,
     points: number[][],
-    health = 1,
+    readonly full = 1,
     readonly bodyFood = 0
   ) {
+    const health = full;
     this.members = points.map(([x, y, z]) => new Vector3(x, y, z));
     this.health = points.map(() => health);
     this.food = points.map(() => bodyFood);
@@ -180,6 +191,14 @@ export class TestPrey implements Prey {
     if (this.health[i] > 0) return false;
     if (!this.bodyFood) this.remove(i);
     return true;
+  }
+
+  hurt(i: number): number {
+    return 1 - Math.max(0, this.health[i]) / this.full;
+  }
+
+  knock(_i: number, dirX: number, dirZ: number, speed: number): void {
+    this.knocks.push([dirX, dirZ, speed]);
   }
 
   bites(i: number): number {

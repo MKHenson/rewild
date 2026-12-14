@@ -38,6 +38,10 @@ export class PlayerPrey implements Prey {
     return this.player.dead || this.player.health <= 0;
   }
 
+  hurt(): number {
+    return 1 - this.player.vitals.healthShare;
+  }
+
   grab(_i: number, captor: Captor, struggle: number): boolean {
     const { player } = this;
     if (player.dead || player.godMode) return false;

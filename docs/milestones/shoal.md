@@ -285,25 +285,75 @@ A small food chain, not a full ecology.
   and prey reacts to both the same way.
 - **Hunt mode.** A predator picks a near school or creature and makes runs at it from fresh spots
   around it: out to a spot, sweep round, charge and bite.
-- **Who hunts what.** Sharks hunt sardines and tuna, and may hunt the player. Orcas hunt tuna and
-  sharks, and the player only when starving and very close. Sharks flee orcas.
+- **Who hunts what.** Sharks hunt sardines and tuna, and bodies of any kind before either. The
+  player is their last choice, unless hurt (see [Sharks](#sharks)). Orcas hunt tuna and sharks,
+  and the player only when starving and very close. Sharks flee orcas.
 - **Out of reach.** A hunter only takes prey inside its habitat. A swimmer takes nothing more than
   1.5 m above the surface, so the player is safe on the shore or on a rock. A hunt's `dive` lets
-  it go deeper than it cruises.
+  it go deeper than it cruises: 30 m for sharks and orcas, so they follow a body that sinks to the
+  bed.
 - **Stamina.** A preset's `stamina` sets the speed it can keep up, how long it lasts flat out and
   how long it takes to recover. Sharks sprint and tire; orcas last, so a pod wears a shark down.
+  Its `surge` gives stamina back with each wound, so a bitten shark can break away.
+- **Losing prey.** A hunt's `lose` lets prey slip away. Once a hunter has closed within
+  `distance`, prey that gets that far from every hunter of the pack has a `chance` each second of
+  being lost. The whole pack then leaves it be for `forget` seconds and will not answer a call to
+  hunt it, so a pod stays together. Orcas lose a shark 35 m clear a quarter of the time each
+  second.
+- **Bumps.** A blow that lands slows the biter to a third of its speed and knocks the bitten aside,
+  rolling it. The knock dies away in about a second.
 - **Fleeing up or down.** A fleeing swimmer heads for the depth furthest from the threat, or for
   the surface by chance. Tuna flee up half the time, so a hunt can be seen from above.
 - **Pack hunts.** A hunt's `pack` makes a group hunt together, as tuna and orcas do. A hungry group
   hunts until it is fed, runs at the prey from spread sides, and its home follows the hunters.
-- **Bodies are food.** A preset's `food` is how many bites its body makes. The killer feeds, and
-  others of its kind come to feed too, circling and biting as they pass. Tuna make 2 bites and
-  sharks 6.
+- **Bodies are food.** A preset's `food` is how many bites its body makes at full size, scaled by
+  its size. The killer feeds, and others of its kind come to feed too, circling and biting as they
+  pass. Tuna make 2 bites and an adult great white 20; a whole shark is 2.5 meals to an orca. A
+  hunt's `carrion` gives an appetite for any body, whatever its kind, and the meal a
+  body of a kind `meals` leaves out makes.
+- **Wounded prey.** A hunt's `wounded` gives prey of a kind a new appetite once its health is
+  below `below`.
 - **Fighting back.** A preset's `retaliate` gives a hurt creature a chance to turn on what hurt it.
   A pack hunter calls its group in, so a pod turns on the player together. Badly hurt, it always
   flees.
 
 **Files to look at:** `Threats.ts`, `Prey.ts`, `modes/Hunt.ts`.
+
+### Sharks
+
+A shark is not a simple killing machine. It is curious about the player, wary of them while they
+are well, and bolder the bigger it is and the more they bleed.
+
+- **Size.** Sharks spawn at a quarter of full size to full. Their attack is `scaled`, so a bite's
+  reach and damage grow with size. Only one of at least 0.6 grabs.
+- **Agility.** A preset's `nimble` multiplies turn rate and acceleration at the smallest size,
+  easing to 1 at the largest. A small shark darts; a big one sweeps.
+- **Speed.** A preset's `smallSpeed` is the share of its speeds it swims at the smallest size,
+  easing to all of them at the largest. The smallest sharks swim at 0.4 of an adult's speed.
+- **Skittish.** A preset's `skittish` gives a chance of a fright each time the player comes within
+  `distance`, the smaller the likelier, none at full size. The shark flees for a few seconds,
+  then goes back to what it was doing.
+- **Interest.** Sharks inspect the player as orcas do, circling at 6 to 12 m and passing close.
+  Without `hover` they never stop: a hang is a slow pass. They keep their `body` clear of the
+  player while they look. A visit lasts 10 to 20 s, and one that runs its course ends in a hunt
+  half the time (`strike`). Between visits a shark rests 90 to 180 s.
+- **Appetite.** A hunt's `grown` is its appetite at the largest size, and each kind eases to it
+  from `prey` as it grows. A small shark hunts sardines and leaves the player last; an adult
+  leaves sardines and wants the player before tuna, though bodies still come first. Below 80%
+  health the player comes first for any shark (`wounded`). A bleeding player also clouds the
+  water.
+- **Nerve.** Each run at the player tests the shark's `nerve`: 40% at the smallest to 90% at the
+  largest, raised toward certain by the player's hurt. Failing, it bolts off and down for 2 to
+  4 s, then comes back to run again three times in four, or breaks off its hunt. Either way it may
+  return, to hunt or to circle.
+
+```ts
+hunt: { prey: { 'sardine-school': 1, tuna: 1, player: 0.15 },
+        grown: { 'sardine-school': 0, tuna: 1, player: 1.5 },
+        wounded: { below: 0.8, appetite: { player: 3 } },
+        carrion: { appetite: 2, meal: 0.5 }, nerve: [0.4, 0.9],
+        bolt: { time: [2, 4], back: 0.75 } }
+```
 
 ### Grabs
 
@@ -345,7 +395,9 @@ grab: { chance: 0.5, mouth: 2, drop: 0.6, hold: [8, 12], distance: [20, 40], spe
 - **Looking.** Look-at turns the head toward the player with small limits, since an orca has little
   neck.
 - **Breathing.** A preset's `breath` brings it up every so often. It blows a spout from the sea
-  spray and dives again.
+  spray and dives again. It holds a breath for `hold` seconds (60 for an orca), filled at once by
+  each blow and by any leap. Out of air, it goes up whatever it is doing; a hunt keeps steering it
+  on the way, so it stays with its pod. The watch panel shows its air.
 - **Foam.** A swimmer near the surface churns foam (`SurfaceChurn`), more the faster it moves, so a
   breach leaves a thick patch.
 
@@ -367,10 +419,11 @@ seconds through `MovementSystem.perform`, then hands it back.
 - **Inspect.** A curious orca comes to a player within 40 m who is keeping still. For 20 to 30 s it
   circles, hangs a body length or two off, spy hops toward the player and opens its mouth, then
   goes back to its pod. With the player under water, three turns in ten it stops still where it
-  is and watches them.
+  is and watches them. While it hangs or watches still, it bites at them every 2 to 4 s.
 - **Room.** While it inspects or plays, an orca keeps its body clear of the player, so it never
   swims through them. Its preset's `body` gives the capsule it keeps clear, in model metres. Hanging
-  and watching let it slow below its cruise speed.
+  and watching let it slow below its cruise speed. Its swim's `hoverShare` keeps its tail
+  beating while it is still.
 - **Play.** A calm, fed orca plays for 20 to 40 s, and pod mates may join: leaps, following a mate
   or a swimming player, nosing at jellyfish and schools, and tail slaps.
 
@@ -381,8 +434,7 @@ Now and then a playing orca carries the player off. It means no harm, but it can
 - **Taking them.** A turn following the player becomes a carry by `chance`. The orca swims at them
   and takes them on its nose, with a nip.
 - **The carry.** For 20 to 35 s it swims off on a heading of its own, past its leash, by turns
-  under the water, 3 to 7 m down, and at the top, where the player can breathe. Coast turns it
-  aside.
+  under the water, 3 to 7 m down, and at the top, where the player can breathe. Coast turns it aside.
 - **Letting go.** It lets go at the end, or by `toss` it leaps with the player and lets go at the
   top of the arc, so they fall back into the sea. It can leave them far out.
 - **As with a grab,** the player can struggle free, though an orca holds on harder, about one

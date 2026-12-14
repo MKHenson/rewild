@@ -64,12 +64,21 @@ class Animator implements VitalsAnimator {
   }
 }
 
-function setup(preset: CreaturePreset = FISH, hunts = false) {
+function setup(
+  preset: CreaturePreset = FISH,
+  hunts = false,
+  band?: [number, number]
+) {
   const world = new TestWorld();
   world.height = () => -2;
   world.depth = (x) => (x < 10 ? 2 : 0);
   const habitat = new WaterHabitat(
-    { type: 'water', bedMargin: 0.1, surfaceMargin: 0.1 },
+    {
+      type: 'water',
+      bedMargin: 0.1,
+      surfaceMargin: 0.1,
+      swim: band && { from: 'surface', band },
+    },
     world
   );
   const seek = new Seek('evade', preset.movement.modes.evade!, true);
@@ -339,6 +348,18 @@ describe('Vitals', () => {
     expect(movement.y).toBeCloseTo(-1.9, 1);
   });
 
+  it('sinks past the bottom of its swim band to the bed', () => {
+    const { vitals, movement, run } = setup(
+      { ...FISH, death: { drift: 'sink', despawn: 30 } },
+      false,
+      [0.1, 0.5]
+    );
+    vitals.damage(100, atOrigin);
+    run(10);
+
+    expect(movement.y).toBeCloseTo(-1.9, 1);
+  });
+
   it('falls through the air to the water before it sinks', () => {
     const { vitals, movement, run } = setup({
       ...FISH,
@@ -473,5 +494,21 @@ describe('hurtPace', () => {
     expect(hurtPace(0.5, false)).toBeCloseTo(1 - HURT_SLOW / 2);
     expect(hurtPace(0.5, true)).toBeCloseTo((1 - HURT_SLOW / 2) * BLEED_PACE);
     expect(hurtPace(0, true)).toBeCloseTo((1 - HURT_SLOW) * BLEED_PACE);
+  });
+
+  it('gets a surge of stamina from a wound, by its preset', () => {
+    const preset: CreaturePreset = {
+      ...FISH,
+      movement: {
+        ...FISH.movement,
+        stamina: { easy: 1, sprint: 2, recover: 10, surge: 0.5 },
+      },
+    };
+    const { vitals, movement } = setup(preset);
+    movement.stamina = 0.2;
+    vitals.damage(1, atOrigin);
+    expect(movement.stamina).toBeCloseTo(0.7);
+    vitals.damage(1, WORLD_DAMAGE);
+    expect(movement.stamina).toBeCloseTo(0.7);
   });
 });

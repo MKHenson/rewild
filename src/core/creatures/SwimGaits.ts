@@ -230,10 +230,16 @@ export class SwimGaits {
       }
     } else if (speed < HOVER_SPEED) {
       this.gait[i] = GAIT_HOVER;
-      amplitude *= HOVER_SHARE;
+      amplitude *= settings.hoverShare ?? HOVER_SHARE;
       frequency = settings.hoverBeat;
     } else {
       if (this.gait[i] === GAIT_HOVER) this.startMoving(i, true);
+      // Slower than its hover beat carries it, it strokes only as hard as it goes.
+      const full = settings.hoverBeat * settings.stride;
+      if (speed < full) {
+        const hover = settings.hoverShare ?? HOVER_SHARE;
+        amplitude *= hover + ((1 - hover) * speed) / full;
+      }
       if (this.gait[i] === GAIT_BURST) {
         amplitude *= BURST_GAIN;
         frequency *= BURST_GAIN;

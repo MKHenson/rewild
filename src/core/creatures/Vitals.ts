@@ -167,6 +167,9 @@ export class Vitals implements Damageable {
     }
     if (source.kind !== 'world' && !this.movement.stranded)
       this.animator?.play(HURT_ACTION);
+    const surge = this.movement.settings.stamina?.surge;
+    if (surge && source.kind !== 'world')
+      this.movement.stamina = Math.min(1, this.movement.stamina + surge);
     const { point } = this;
     if (!source.position(point)) return;
     if (this.turnOn(source)) this.movement.alarmTime = 0;
@@ -279,7 +282,9 @@ export class Vitals implements Damageable {
     let sway = 0;
     if (inWater) {
       let bottom = ground;
-      if (movement.habitat.heightRange?.(movement.x, movement.z, _range))
+      const floor = movement.habitat.floor?.(movement.x, movement.z);
+      if (floor != null) bottom = Math.min(floor, water.level);
+      else if (movement.habitat.heightRange?.(movement.x, movement.z, _range))
         bottom = Math.min(_range.min, water.level);
       const afloat = surface - (death.floatDepth ?? FLOAT_DEPTH);
       if (floats && Math.abs(afloat - movement.y) < RIDE_REACH)

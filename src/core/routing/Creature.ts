@@ -11,7 +11,7 @@ import type { ParticleEffect } from 'rewild-renderer';
 import { Bleeding } from '../creatures/Bleeding';
 import { Breathing } from '../creatures/Breathing';
 import { Calls } from '../creatures/Calls';
-import { CreaturePreset } from '../creatures/CreaturePresets';
+import { CreaturePreset, MovementSettings } from '../creatures/CreaturePresets';
 import { FootPlant } from '../creatures/FootPlant';
 import { CreatureWorld, createHabitat } from '../creatures/Habitat';
 import { HeadLook } from '../creatures/HeadLook';
@@ -71,8 +71,8 @@ export function createCreatureWorld(data: StateMachineData): CreatureWorld {
     },
     nearestThreat: (x, y, z, reach, out, ignore, kind, predatorsOnly) =>
       gameThreats.nearest(x, y, z, reach, out, ignore, kind, predatorsOnly),
-    nearestPrey: (x, y, z, appetite, reach, out, range, dive) =>
-      gamePrey.nearest(x, y, z, appetite, reach, out, range, dive),
+    nearestPrey: (x, y, z, appetite, reach, out, range, dive, taste) =>
+      gamePrey.nearest(x, y, z, appetite, reach, out, range, dive, taste),
   };
 }
 
@@ -165,6 +165,10 @@ export class Creature extends SkinnedAsset implements Damageable {
       take: () => this.takeBody(),
       bites: () => this.biteable,
       eat: () => this.eat(),
+      hurt: () => (this.vitals ? 1 - this.vitals.health.share : 0),
+      knock: (_i, dirX, dirZ, speed) => {
+        if (!this.dead) this.movement?.knock(dirX, dirZ, speed);
+      },
     };
     this.source = {
       kind: 'creature',
@@ -250,6 +254,7 @@ export class Creature extends SkinnedAsset implements Damageable {
       this.movement.sounds = data.gameManager.creatureSounds;
       this.movement.length = this.skinned.chainLength * this.transform.scale.x;
       this.movement.scale = this.transform.scale.x;
+      this.movement.growth = 1 - this.youth();
       if (this.preset.leap) this.movement.leap = new Leap(this.preset.leap);
       if (this.preset.spyHop)
         this.movement.spyHop = new SpyHop(this.preset.spyHop);
@@ -275,7 +280,7 @@ export class Creature extends SkinnedAsset implements Damageable {
     this.vitals?.reset();
     this.bleeding?.reset();
     this.churn?.reset();
-    this.food = this.preset.food ?? 1;
+    this.food = this.bites;
     this.skinned.visible = true;
     this.kind = this.data?.templateId ?? this.name;
     if (this.movement) this.movement.kind = this.kind;
@@ -305,13 +310,19 @@ export class Creature extends SkinnedAsset implements Damageable {
     return this.bodyLies ? this.food : 0;
   }
 
-  /** A hunter's bite of its body: the share of the whole it was. The last
-   *  takes the body away. */
+  /** Bites its body makes: its preset's `food`, grown with its scale. */
+  get bites(): number {
+    const food = this.preset.food ?? 1;
+    return Math.max(1, Math.round(food * this.transform.scale.x));
+  }
+
+  /** A hunter's bite of its body: the share of a full-size body it was, so a
+   *  larger body feeds more. The last takes the body away. */
   eat(): number {
     if (this.biteable <= 0) return 0;
     this.food--;
     if (this.food <= 0) this.takeBody();
-    return 1 / (this.preset.food ?? 1);
+    return this.transform.scale.x / this.bites;
   }
 
   /**
@@ -418,6 +429,29 @@ export class Creature extends SkinnedAsset implements Damageable {
     return 1 - Math.max(0, Math.min(1, share));
   }
 
+  /** Its movement for its size: turning quicker the smaller it is, by its
+   *  preset's `nimble`, and swimming slower, by its `smallSpeed`. */
+  private sizedMovement(): MovementSettings {
+    const { movement } = this.preset;
+    const { nimble = 1, smallSpeed = 1, stamina } = movement;
+    if (nimble === 1 && smallSpeed === 1) return movement;
+    const youth = this.youth();
+    const times = 1 + (nimble - 1) * youth;
+    const pace = 1 + (smallSpeed - 1) * youth;
+    return {
+      ...movement,
+      walkSpeed: movement.walkSpeed * pace,
+      runSpeed: movement.runSpeed * pace,
+      cruiseSpeed:
+        movement.cruiseSpeed === undefined
+          ? undefined
+          : movement.cruiseSpeed * pace,
+      stamina: stamina && { ...stamina, easy: stamina.easy * pace },
+      turnRate: movement.turnRate * times,
+      acceleration: movement.acceleration * times * pace,
+    };
+  }
+
   private createMovement(world: CreatureWorld): MovementSystem {
     const { movement, habitat, attack } = this.preset;
     const radius = this.buildObjectFromProperties()?.radius;
@@ -444,7 +478,7 @@ export class Creature extends SkinnedAsset implements Damageable {
       );
 
     return new MovementSystem(
-      movement,
+      this.sizedMovement(),
       createHabitat(habitat, world),
       world,
       modes,

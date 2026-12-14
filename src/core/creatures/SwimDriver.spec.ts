@@ -109,6 +109,21 @@ describe('SwimDriver', () => {
     expect(driver.amplitude).toBeCloseTo(SWIM.amplitude, 2);
   });
 
+  it('strokes only as hard as it goes below the speed its hover beat carries it', () => {
+    const { driver, source, run } = setup();
+    const full = SWIM.hoverBeat * SWIM.stride;
+    source.speed = full / 2;
+    run(1);
+    expect(driver.frequency).toBeCloseTo(SWIM.hoverBeat);
+    expect(driver.amplitude).toBeCloseTo(
+      SWIM.amplitude * (HOVER_SHARE + (1 - HOVER_SHARE) / 2),
+      2
+    );
+    source.speed = full;
+    run(1);
+    expect(driver.amplitude).toBeCloseTo(SWIM.amplitude, 2);
+  });
+
   it('builds the phase up, so a change of speed never jumps it', () => {
     const { driver, source } = setup();
     source.speed = 1;

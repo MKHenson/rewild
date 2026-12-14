@@ -4,7 +4,7 @@ import { BehaviourState } from 'rewild-routing';
 import { MovementSettings } from './CreaturePresets';
 import { AirHabitat, BedHabitat, Habitat, WaterHabitat } from './Habitat';
 import { CreatureGroup } from './CreatureGroup';
-import { IMovementMode, MovementSystem } from './MovementSystem';
+import { BUMP_KEEP, IMovementMode, MovementSystem } from './MovementSystem';
 import { TestAnimator, TestSounds, TestWorld } from './testWorld';
 
 const SETTINGS: MovementSettings = {
@@ -155,6 +155,28 @@ describe('MovementSystem', () => {
     expect(system.z).toBe(0);
   });
 
+  it('turns back at a dead end rather than stalling, while it cruises', () => {
+    const channel: Habitat = { canBe: (x, z) => Math.abs(x) < 2 && z < 5 };
+    const world = new TestWorld();
+    const mode = new GoalMode('a');
+    const system = new MovementSystem(
+      { ...SETTINGS, cruiseSpeed: 0.5 },
+      channel,
+      world,
+      [mode]
+    );
+    system.place(0, 0, 0, 0);
+    mode.goalZ = 20;
+    mode.speed = 3;
+    let stalled = 0;
+    for (let t = 0; t < 10; t += 0.05) {
+      system.update(0.05);
+      if (system.speed === 0) stalled++;
+    }
+    expect(stalled).toBe(0);
+    expect(system.z).toBeLessThan(5);
+  });
+
   it('walks freely back into its habitat from outside it', () => {
     const shore: Habitat = { canBe: (_x, z) => z < 5 };
     const { system, modes, run } = setup(shore);
@@ -254,6 +276,47 @@ describe('MovementSystem in the wrong medium', () => {
     system.update(0.05);
     expect(system.activeMode).toBeNull();
     expect(mode.exited).toBe(1);
+  });
+});
+
+describe('MovementSystem skittish', () => {
+  function skittish(growth: number) {
+    const world = new TestWorld();
+    const system = new MovementSystem(
+      {
+        ...SETTINGS,
+        skittish: { distance: 5, chance: 1, time: [3, 3] },
+      },
+      anywhere,
+      world,
+      [new GoalMode('a')]
+    );
+    system.place(0, 0, 0, 0);
+    system.growth = growth;
+    return { world, system };
+  }
+
+  it('takes fright as the player comes close, once each time, the smaller the likelier', () => {
+    const small = skittish(0);
+    small.world.player = new Vector3(10, 0, 0);
+    small.system.update(0.05);
+    expect(small.system.alarmTime).toBe(0);
+    small.world.player.set(4, 0, 0);
+    small.system.update(0.05);
+    expect(small.system.alarmTime).toBeCloseTo(3);
+    small.system.alarmTime = 0;
+    small.system.update(0.05);
+    expect(small.system.alarmTime).toBe(0);
+    small.world.player.set(10, 0, 0);
+    small.system.update(0.05);
+    small.world.player.set(4, 0, 0);
+    small.system.update(0.05);
+    expect(small.system.alarmTime).toBeGreaterThan(2);
+
+    const large = skittish(1);
+    large.world.player = new Vector3(4, 0, 0);
+    large.system.update(0.05);
+    expect(large.system.alarmTime).toBe(0);
   });
 });
 
@@ -810,5 +873,24 @@ describe('MovementSystem stamina', () => {
     system.pace = 0.5;
     for (let t = 0; t < 1; t += 0.05) system.update(0.05);
     expect(system.speed).toBeCloseTo(4);
+  });
+
+  it('slides with a knock, slows, rolls from it and rights itself', () => {
+    const world = new TestWorld();
+    const system = new MovementSystem(
+      { walkSpeed: 2, runSpeed: 4, turnRate: 1, acceleration: 2, modes: {} },
+      { swims: false, canBe: () => true },
+      world,
+      []
+    );
+    system.place(0, 0, 0, 0);
+    system.speed = 4;
+    system.knock(1, 0, 4);
+    expect(system.speed).toBeCloseTo(4 * BUMP_KEEP);
+    expect(Math.abs(system.roll)).toBeGreaterThan(0.3);
+    for (let t = 0; t < 3; t += 0.05) system.update(0.05);
+    expect(system.x).toBeGreaterThan(1);
+    expect(system.knockX).toBe(0);
+    expect(Math.abs(system.roll)).toBeLessThan(0.01);
   });
 });
