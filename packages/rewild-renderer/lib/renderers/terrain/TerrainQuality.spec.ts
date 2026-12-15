@@ -1,5 +1,9 @@
 import { RENDER_QUALITIES } from '../../utils/RenderQuality';
-import { terrainDetailFade, terrainShaderDefines } from './TerrainQuality';
+import {
+  terrainDetailFade,
+  terrainPatch,
+  terrainShaderDefines,
+} from './TerrainQuality';
 
 describe('TerrainQuality', () => {
   // The values that were hardcoded in terrain.wgsl before the table existed.
@@ -11,14 +15,17 @@ describe('TerrainQuality', () => {
       POM_MAX_STEPS: '16.0',
       POM_REFINE_STEPS: '6',
       HAS_TERRAIN_PARALLAX: true,
+      PARALLAX_FADE_START: '9.0',
+      PARALLAX_FADE_END: '15.0',
       HAS_TERRAIN_NO_TILE: true,
+      TERRAIN_MAX_LAYERS: '3',
     });
     expect(terrainDetailFade('high')).toEqual({ start: 150, end: 200 });
   });
 
   it('names a value for every tier', () => {
     for (const quality of RENDER_QUALITIES) {
-      expect(Object.keys(terrainShaderDefines(quality))).toHaveLength(5);
+      expect(Object.keys(terrainShaderDefines(quality))).toHaveLength(8);
       expect(terrainDetailFade(quality).end).toBeGreaterThan(0);
     }
   });
@@ -78,6 +85,28 @@ describe('TerrainQuality', () => {
     expect(terrainShaderDefines('low').HAS_TERRAIN_PARALLAX).toBe(false);
     for (const quality of ['ultra', 'high', 'medium'] as const) {
       expect(terrainShaderDefines(quality).HAS_TERRAIN_PARALLAX).toBe(true);
+    }
+  });
+
+  it('blends three materials at the top tiers and two below', () => {
+    expect(terrainShaderDefines('ultra').TERRAIN_MAX_LAYERS).toBe('3');
+    expect(terrainShaderDefines('high').TERRAIN_MAX_LAYERS).toBe('3');
+    expect(terrainShaderDefines('medium').TERRAIN_MAX_LAYERS).toBe('2');
+    expect(terrainShaderDefines('low').TERRAIN_MAX_LAYERS).toBe('2');
+  });
+
+  it('ends the march inside the displaced patch', () => {
+    // Past the march the patch's geometry is the only relief left, so the
+    // march has to finish fading before the patch does.
+    for (const quality of ['ultra', 'high', 'medium'] as const) {
+      const defines = terrainShaderDefines(quality);
+      const start = Number(defines.PARALLAX_FADE_START);
+      const end = Number(defines.PARALLAX_FADE_END);
+      const patch = terrainPatch(quality);
+
+      expect(end).toBeGreaterThan(start);
+      expect(patch).not.toBeNull();
+      expect(end).toBeLessThan(patch!.size / 2);
     }
   });
 });

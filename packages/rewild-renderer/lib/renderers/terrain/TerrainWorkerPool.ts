@@ -64,8 +64,8 @@ interface TerrainWorkerRequest {
 }
 
 export interface TerrainWorkerResponse {
-  // RGBA8 splat map — per-texel weights over the climate's material palette
-  // (see BuildChunkMeshResult). Absent with skipSplat.
+  // Splat map: each texel's strongest palette ids and their weights, as two
+  // RGBA8 planes (see generateSplatMap). Absent with skipSplat.
   splat?: Uint8Array;
   vertices: Float32Array;
   uvs: Float32Array;

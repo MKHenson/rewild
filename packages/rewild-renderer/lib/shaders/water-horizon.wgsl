@@ -74,8 +74,9 @@ struct VertexOutput {
 
 @group(0) @binding(0) var<uniform> uniforms : Uniforms;
 @group(0) @binding(1) var<uniform> frameMotion : FrameMotion;
-// Far maps. Weights hold the palette weights, channels 0-3 in layer 0 and 4-7
-// in layer 1; ground holds the height in metres and the continent value.
+// Far maps. Weights hold the palette weights, channels 0-3 in layer 0, 4-7
+// in layer 1 and so on, four layers. Ground holds the height in metres and the
+// continent value.
 @group(1) @binding(0) var farSampler : sampler;
 @group(1) @binding(1) var nearWeights : texture_2d_array<f32>;
 @group(1) @binding(2) var<uniform> horizon : HorizonParams;
@@ -165,25 +166,26 @@ fn landColour(p: vec2f) -> vec3f {
   let nearUV = nearUVAt(p);
   let wideUV = wideUVAt(p);
   let w = nearWeight(nearUV);
-  let lo = mix(
-    textureSampleLevel(wideWeights, farSampler, wideUV, 0u, 0.0),
-    textureSampleLevel(nearWeights, farSampler, nearUV, 0u, 0.0),
-    w
-  );
-  let hi = mix(
-    textureSampleLevel(wideWeights, farSampler, wideUV, 1u, 0.0),
-    textureSampleLevel(nearWeights, farSampler, nearUV, 1u, 0.0),
-    w
-  );
-  let layersLo = horizon.paletteLayers[0];
-  let layersHi = horizon.paletteLayers[1];
-  let colour =
-      lo.x * materialAverage(layersLo.x) + lo.y * materialAverage(layersLo.y)
-    + lo.z * materialAverage(layersLo.z) + lo.w * materialAverage(layersLo.w)
-    + hi.x * materialAverage(layersHi.x) + hi.y * materialAverage(layersHi.y)
-    + hi.z * materialAverage(layersHi.z) + hi.w * materialAverage(layersHi.w);
+  var colour = vec3f(0.0);
+  var total = 0.0;
+  // One weight layer per four palette channels.
+  for (var plane = 0u; plane < 4u; plane++) {
+    let weights = mix(
+      textureSampleLevel(wideWeights, farSampler, wideUV, plane, 0.0),
+      textureSampleLevel(nearWeights, farSampler, nearUV, plane, 0.0),
+      w
+    );
+    total += dot(weights, vec4f(1.0));
+    let layers = horizon.paletteLayers[plane];
+    for (var c = 0u; c < 4u; c++) {
+      // Most channels are empty here. Skipping them saves their colour tap.
+      if (weights[c] > 0.0) {
+        colour += weights[c] * materialAverage(layers[c]);
+      }
+    }
+  }
   // Quantised weights no longer sum to exactly 1.
-  return colour / max(dot(lo, vec4f(1.0)) + dot(hi, vec4f(1.0)), 1e-3);
+  return colour / max(total, 1e-3);
 }
 
 // Relief finer than the far map's heights: the detail material's tangent slope

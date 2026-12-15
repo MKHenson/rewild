@@ -3,6 +3,7 @@ import {
   ClimateConfig,
   MAX_SPLAT_LAYERS,
   SPLAT_BYTES_PER_TEXEL,
+  SPLAT_TEXEL_LAYERS,
   validateClimateLayers,
 } from './Biomes';
 import { PaintMask } from './PaintMask';
@@ -45,13 +46,13 @@ export interface SplatOptions {
 }
 
 /**
- * Generates a chunk's splat map: `SPLAT_BYTES_PER_TEXEL` weights per texel,
- * where channel i is the weight of `getClimatePalette(climate)[i]` and the
- * weights sum to 1.
+ * Generates a chunk's splat map: each texel's strongest `SPLAT_TEXEL_LAYERS`
+ * materials, as palette ids (id i is `getClimatePalette(climate)[i]`) and their
+ * weights, which sum to 1. Read a channel back with `splatWeightAt`.
  *
- * The eight channels are two RGBA8 textures' worth, written as two consecutive
- * *planes* — every texel's channels 0-3, then every texel's channels 4-7 —
- * rather than eight interleaved bytes. That is the layout `writeTexture` wants:
+ * The map is two RGBA8 textures' worth, written as two consecutive *planes*:
+ * every texel's ids, strongest first, then every texel's weights in the same
+ * order. Not interleaved bytes, because that is the layout `writeTexture` wants:
  * each plane is a contiguous RGBA8 image the uploader points at with a byte
  * offset, so one buffer crosses the worker boundary and neither side repacks.
  *
@@ -146,6 +147,29 @@ export function generateSplatMap(
 }
 
 /**
+ * Palette channel `channel`'s weight, 0..255, at texel `texel` of a splat map
+ * with `texels` texels: the weight of the slot whose id names it, 0 if none.
+ *
+ *     splatWeightAt(splat, x + y * size, rockChannel, size * size);
+ *
+ * The map holds two planes, every texel's ids then every texel's weights, and
+ * a texel keeps only its strongest `SPLAT_TEXEL_LAYERS` materials.
+ */
+export function splatWeightAt(
+  splat: Uint8Array,
+  texel: number,
+  channel: number,
+  texels: number
+): number {
+  const ids = texel * SPLAT_TEXEL_LAYERS;
+  const weights = texels * SPLAT_TEXEL_LAYERS + ids;
+  let weight = 0;
+  for (let slot = 0; slot < SPLAT_TEXEL_LAYERS; slot++)
+    if (splat[ids + slot] === channel) weight += splat[weights + slot];
+  return weight;
+}
+
+/**
  * Writes the `MAX_SPLAT_LAYERS` weights, 0..1, at sample (`fx`, `fy`) of a
  * `size` × `size` splat map into `out`, bilinearly blended between texels.
  * The position is clamped to the map.
@@ -166,22 +190,27 @@ export function sampleSplatMap(
   const y1 = Math.min(y0 + 1, max);
   const tx = x - x0;
   const ty = y - y0;
-  const w00 = (1 - tx) * (1 - ty);
-  const w10 = tx * (1 - ty);
-  const w01 = (1 - tx) * ty;
-  const w11 = tx * ty;
-  const t00 = (y0 * size + x0) * 4;
-  const t10 = (y0 * size + x1) * 4;
-  const t01 = (y1 * size + x0) * 4;
-  const t11 = (y1 * size + x1) * 4;
-  const planeStride = size * size * 4;
-  for (let c = 0; c < MAX_SPLAT_LAYERS; c++) {
-    const o = (c >> 2) * planeStride + (c & 3);
-    out[c] =
-      (splat[t00 + o] * w00 +
-        splat[t10 + o] * w10 +
-        splat[t01 + o] * w01 +
-        splat[t11 + o] * w11) /
-      255;
+  out.fill(0, 0, MAX_SPLAT_LAYERS);
+  addTexel(splat, size, y0 * size + x0, (1 - tx) * (1 - ty), out);
+  addTexel(splat, size, y0 * size + x1, tx * (1 - ty), out);
+  addTexel(splat, size, y1 * size + x0, (1 - tx) * ty, out);
+  addTexel(splat, size, y1 * size + x1, tx * ty, out);
+}
+
+// Adds `share` of one texel's weights, 0..1, to `out` by palette channel.
+function addTexel(
+  splat: Uint8Array,
+  size: number,
+  texel: number,
+  share: number,
+  out: Float32Array
+): void {
+  const ids = texel * SPLAT_TEXEL_LAYERS;
+  const weights = size * size * SPLAT_TEXEL_LAYERS + ids;
+  for (let slot = 0; slot < SPLAT_TEXEL_LAYERS; slot++) {
+    const weight = splat[weights + slot];
+    const channel = splat[ids + slot];
+    if (weight > 0 && channel < MAX_SPLAT_LAYERS)
+      out[channel] += (weight * share) / 255;
   }
 }

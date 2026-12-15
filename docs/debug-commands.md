@@ -91,20 +91,26 @@ bilateral that cleans them up), `cloudShadows`, `godRays`, `bloom`, `terrain`,
 
 `terrain` is the one that moves the frame most on an open view, because terrain
 fills the screen and draws through the main scene pass. Its cost is texture
-reads, not maths: each active splat layer samples albedo, normal and ARM at two
-offset UVs, and up to eight layers can be active, so a fragment can take around
-fifty texture-array reads.
+reads, not maths: each active splat layer samples albedo, normal and ARM, and
+marches its height near the camera.
 
 Its tier controls, in rough order of what they are worth:
 
-- **The parallax march**: step and refinement counts, and the distance relief
-  fades out over. About 0.6ms between `high` and `low`.
+- **Materials per fragment**: a fragment blends only its strongest materials,
+  3 on `ultra` and `high`, 2 on `medium` and `low`. Over half the ground carries
+  three or four. The splat stores each texel's four strongest material ids and
+  weights, and the shader keeps the top few. The weakest kept material fades to
+  nothing as a dropped one overtakes it, so the cap draws no seam.
+
+- **The parallax march**: step and refinement counts, and the distance the
+  march fades out over (20 m on `ultra`, 10 m on `medium`). The displaced patch
+  carries the coarse relief as geometry, and the march adds only the finer
+  detail, such as single leaves. Steps are capped at the pixels the ray crosses
+  on screen. `low` has neither the march nor the patch.
 - **The second no-tile tap** (`low` only). Two offset crops mixed together hide
-  the repeat of a 1K texture across a 240m chunk, and are half the texture reads
-  per layer. `low` takes the repeat instead. Worth 0.14ms — far less than the
-  sample count suggests, because the splat loop skips any layer under
-  `WEIGHT_EPSILON` and most fragments have only one or two above it. Eight
-  active layers is the worst case, not the usual one.
+  the repeat of a 1K texture across a 240m chunk. Only the seam band between
+  offset regions reads both, about 20% of the ground (`NO_TILE_BAND` in
+  `terrain.wgsl`). The rest reads one. `low` takes the repeat instead.
 
 Per-layer detail normals are not on that list. They are gated on the fade
 distance at runtime, so pulling the fade in already takes them off the distant

@@ -1,15 +1,20 @@
 import type { ClimateConfig, CoastConfig } from './BiomeTypes';
 
-// Materials per climate, across two RGBA8 splat textures. The palette is global
+// Materials per climate: the palette a splat id can name. The palette is global
 // rather than per-chunk, so there is no eviction policy and no overflow seam at
-// a shared edge. Per-chunk palettes are the answer if the library ever outgrows
-// eight simultaneously visible materials; the shader's layerIndex indirection
-// is the hook for it.
-export const MAX_SPLAT_LAYERS = 8;
+// a shared edge. The splat stores ids, so it could name more. A multiple of 4:
+// the far map stores the weights densely, as RGBA8 planes. The texture arrays
+// hold the whole material library whatever this is, so raising it costs no
+// texture memory, only per-material uniforms.
+export const MAX_SPLAT_LAYERS = 16;
 
-// Two consecutive planes (channels 0-3, then 4-7) rather than interleaved, so
-// each plane uploads straight from the same buffer.
-export const SPLAT_BYTES_PER_TEXEL = MAX_SPLAT_LAYERS;
+// Materials one splat texel keeps: its strongest, with their palette ids. See
+// `encode_texel` in the Rust terrain crate.
+export const SPLAT_TEXEL_LAYERS = 4;
+
+// Two consecutive RGBA8 planes rather than interleaved, so each plane uploads
+// straight from the same buffer: every texel's ids, then every texel's weights.
+export const SPLAT_BYTES_PER_TEXEL = SPLAT_TEXEL_LAYERS * 2;
 
 // The splat map's channel i. Biome order then layer order, then the sea
 // biomes', then the coast's materials, so adding a layer shifts later channels

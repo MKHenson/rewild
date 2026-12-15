@@ -35,8 +35,9 @@ struct HorizonParams {
   fadeStart : f32,
   // 1 when the atmosphere composite runs, so the ring fogs itself.
   fogged : f32,
-  // Albedo array layer of palette channels 0-3 and 4-7.
-  paletteLayers : array<vec4f, 2>,
+  // Albedo array layer of each palette channel, four to a vec4f
+  // (MAX_SPLAT_LAYERS in ClimateQueries).
+  paletteLayers : array<vec4f, 4>,
   // Normal and ARM array layer of the material tiled over the far ground, its
   // normal map's green sign, metres per tile, and strength.
   detailLayer : f32,

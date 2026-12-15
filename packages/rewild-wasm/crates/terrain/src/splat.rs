@@ -17,8 +17,33 @@ use crate::water::{ChunkWater, WaterSampler, MAX_WATER_TYPES, OCEAN_WATER, SHORE
 use crate::HeightGenerator;
 use math::{fast_max, smoothstep01, ParkMiller, Simplex};
 
-/// Materials in one splat map: two RGBA8 planes.
-pub const MAX_SPLAT_LAYERS: usize = 8;
+/// Materials in a climate's palette, which is what a splat id can name. A
+/// multiple of 4: the far map stores them as RGBA8 planes.
+pub const MAX_SPLAT_LAYERS: usize = 16;
+
+/// Materials one splat texel keeps: its strongest, one RGBA8 texel of ids and
+/// one of weights. A texel with more drops the weakest. Under 2% of the ground
+/// has a fifth, and its share goes to the four kept.
+pub const SPLAT_TEXEL_LAYERS: usize = 4;
+
+/// One texel's palette weights as its strongest `SPLAT_TEXEL_LAYERS` materials:
+/// their palette ids, strongest first, and their weights as bytes. Ties go to
+/// the lower id, so the order is deterministic. Unused slots hold id 0 and
+/// weight 0. Quantising loses up to 1/255 a slot, and the shader renormalises.
+pub fn encode_texel(splat: &[f64; MAX_SPLAT_LAYERS]) -> ([u8; SPLAT_TEXEL_LAYERS], [u8; SPLAT_TEXEL_LAYERS]) {
+    let mut order: [usize; MAX_SPLAT_LAYERS] = std::array::from_fn(|c| c);
+    order.sort_by(|&a, &b| splat[b].total_cmp(&splat[a]).then(a.cmp(&b)));
+    let mut ids = [0u8; SPLAT_TEXEL_LAYERS];
+    let mut weights = [0u8; SPLAT_TEXEL_LAYERS];
+    for (slot, &channel) in order.iter().take(SPLAT_TEXEL_LAYERS).enumerate() {
+        let weight = (splat[channel] * 255.0).round() as u8;
+        if weight > 0 {
+            ids[slot] = channel as u8;
+            weights[slot] = weight;
+        }
+    }
+    (ids, weights)
+}
 
 /// The palette the splat channels index, decided by the TS side
 /// (`getClimatePalette`, `getCoastMaterials`).
@@ -355,7 +380,8 @@ impl SplatGenerator {
 
     /// Writes the texels in `region` of a `width` × `height` chunk at chunk
     /// offset (`offset_x`, `offset_y`) into `out`, which holds the whole map as
-    /// two planes: every texel's channels 0-3, then every texel's 4-7.
+    /// two planes: every texel's material ids, then every texel's weights (see
+    /// `encode_texel`).
     /// `terrain` is the world's height generator, for its water; `shore` the
     /// chunk's water map shore distance, without which every point is 0 m
     /// from shore.
@@ -438,12 +464,10 @@ impl SplatGenerator {
                     }
                 }
 
-                // Quantising loses up to 1/255 a channel; the shader renormalises.
                 let base = index * 4;
-                for c in 0..4 {
-                    out[base + c] = (splat[c] * 255.0).round() as u8;
-                    out[plane + base + c] = (splat[4 + c] * 255.0).round() as u8;
-                }
+                let (ids, weights) = encode_texel(&splat);
+                out[base..base + SPLAT_TEXEL_LAYERS].copy_from_slice(&ids);
+                out[plane + base..plane + base + SPLAT_TEXEL_LAYERS].copy_from_slice(&weights);
             }
         }
     }

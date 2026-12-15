@@ -54,6 +54,19 @@ function position(poses: PoseStore, slot: number, joint: number): number[] {
   return [m[o + 12], m[o + 13], m[o + 14]];
 }
 
+/** Unit column `column` (0 x, 1 y, 2 z) of a joint's model-space matrix. */
+function axis(
+  poses: PoseStore,
+  slot: number,
+  joint: number,
+  column: number
+): number[] {
+  const o = (slot * poses.jointCount + joint) * 16 + column * 4;
+  const m = poses.jointMatrices;
+  const length = Math.hypot(m[o], m[o + 1], m[o + 2]);
+  return [m[o] / length, m[o + 1] / length, m[o + 2] / length];
+}
+
 /** Angle about +Y from model −Z of the segment from one joint to the next. */
 function segmentAngle(poses: PoseStore, slot: number, joint: number): number {
   const a = position(poses, slot, joint);
@@ -99,6 +112,9 @@ describe('ChainLayer', () => {
   it('flops the chain behind its pivot toward +X and up, and not in front', () => {
     const { poses, layer, frame } = setup();
     poses.add();
+    // Weight 1 and no wave or curve: the weight scales the flop, as the swim
+    // driver sets it.
+    layer.set(0, 0, 0, 0, 1);
     layer.setFlop(0, [0.1, 0.2, 0.3, 0.4], [0.1, 0.2, 0.3, 0.4], [0, 0, 0, 0]);
     frame();
 
@@ -113,20 +129,23 @@ describe('ChainLayer', () => {
   });
 
   it('rolls the bent back of the chain about its length by the flop', () => {
+    // The roll spins the bones about their own length, which rolls what they
+    // carry, a tail's flukes, and leaves the chain's line where it was.
     const { poses, layer, frame } = setup();
     poses.add();
+    layer.set(0, 0, 0, 0, 1);
     layer.setFlop(0, [0, 0, 0, 0], [0.1, 0.2, 0.3, 0.4], [0, 0, 0, 0]);
     frame();
     const up = position(poses, 0, 5);
+    const side = axis(poses, 0, 4, 0);
 
     layer.setFlop(0, [0, 0, 0, 0], [0.1, 0.2, 0.3, 0.4], [0, 0, 0, 1]);
     frame();
     const rolled = position(poses, 0, 5);
-    expect(Math.abs(rolled[0])).toBeGreaterThan(0.005);
-    expect(Math.hypot(rolled[0], rolled[1])).toBeCloseTo(
-      Math.hypot(up[0], up[1]),
-      2
-    );
+    for (let c = 0; c < 3; c++) expect(rolled[c]).toBeCloseTo(up[c], 4);
+    const turned = axis(poses, 0, 4, 0);
+    const cos = side[0] * turned[0] + side[1] * turned[1] + side[2] * turned[2];
+    expect(Math.acos(Math.min(1, cos))).toBeCloseTo(1, 3);
   });
 
   it('curves to the side and up together', () => {

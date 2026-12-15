@@ -15,9 +15,14 @@ const HAS_FOLIAGE_SHADING: bool = false;
 // height sample the blend needs and drops the loop around it — see
 // TerrainQuality.
 const HAS_TERRAIN_PARALLAX: bool = ${ HAS_TERRAIN_PARALLAX };
+// View distance in metres over which the march fades out. The displaced patch
+// carries the coarse relief further out; the march only adds the detail finer
+// than its vertices, which is invisible past a few tens of metres.
+const PARALLAX_FADE_START: f32 = ${ PARALLAX_FADE_START };
+const PARALLAX_FADE_END: f32 = ${ PARALLAX_FADE_END };
 
-// Take the second no-tile tap. Half of the per-layer texture reads live behind
-// this; turning it off lets the texture repeat show. See TerrainQuality.
+// Take the second no-tile tap in the seam band between regions (see
+// NO_TILE_BAND). Turning it off lets the texture repeat show. See TerrainQuality.
 const HAS_TERRAIN_NO_TILE: bool = ${ HAS_TERRAIN_NO_TILE };
 // Whether this chunk is fading in over the horizon ring. Off compiles the
 // discard out, which keeps the early depth test for every chunk not fading.
@@ -120,7 +125,7 @@ struct TerrainParams {
   // depends on alignment rules that are easy to get subtly wrong. The spare
   // lanes are where the next per-layer parameters go.
   // Unpack through getLayer().
-  layers          : array<vec4f, 32>,
+  layers          : array<vec4f, 64>,
   // The chunk's water map: x the height its levels are relative to, in the
   // chunk's space; y its texels per side, 0 for a chunk without one; zw the
   // chunk's centre in world xz.
@@ -177,10 +182,8 @@ struct VertexOutput {
 @group(1) @binding(6) var<uniform> terrainParams: TerrainParams;
 @group(1) @binding(7) var armArray: texture_2d_array<f32>;
 @group(1) @binding(8) var heightArray: texture_2d_array<f32>;
-// Palette channels 4-7. A second texture rather than more channels, because an
-// RGBA8 texel holds four weights and that is the format the splat is authored
-// and uploaded in; `splatMap` carries channels 0-3. Same dimensions, same
-// sampler, same UV — the pair is one logical map.
+// The weights of the palette ids in `splatMap`, slot for slot. Same
+// dimensions and texels: the pair is one logical map (generateSplatMap).
 @group(1) @binding(9) var splatMapExt: texture_2d<f32>;
 // The chunk's water map (WaterMapTextures): (level, terrain height, coverage,
 // _) relative to terrainParams.water.x, and weights over the water palette.
@@ -237,6 +240,19 @@ const WEIGHT_EPSILON: f32 = 0.004;
 // it if genuine transitions start to look thin.
 const WEIGHT_FADE_END: f32 = 0.05;
 
+// The no-tile seam. A region's fraction f runs 0 to 1 from tap A's region to
+// tap B's. Only fragments with f within NO_TILE_BAND + NO_TILE_EDGE_SHIFT of
+// 0.5 read both taps. The rest read one tap: A below the band, B above it. So
+// 2 × (band + shift) of the ground pays for the second tap, 20% at these values.
+//
+// NO_TILE_BAND is the half-width of the crossfade. NO_TILE_EDGE_SHIFT is how far
+// the taller tap (the brighter one on a side face) pushes the crossfade toward
+// itself, so the seam follows the texture's relief and not a straight contour of
+// the region field. Raise either if seams show. Each 0.05 adds 10% of the ground
+// to the two-tap band.
+const NO_TILE_BAND: f32 = 0.05;
+const NO_TILE_EDGE_SHIFT: f32 = 0.05;
+
 // Parallax-occlusion march step counts. The count scales with view angle:
 // MIN steps head-on (the ray barely moves across UV) up to MAX at grazing
 // (where it sweeps far and would stair-step through thin ridges without them).
@@ -260,11 +276,126 @@ const POM_REFINE_STEPS: i32 = ${ POM_REFINE_STEPS };
 // that fading depth by orientation does.
 const POM_MIN_VIEW_Z: f32 = 0.6;
 
-// Splat channels the palette can address, across the two splat textures. Must
-// match MAX_SPLAT_LAYERS (Biomes.ts) and the `layers` array above (4 vec4f
-// each). Raising it costs nothing per fragment beyond the extra weight compares:
-// every channel below WEIGHT_EPSILON skips its whole sample block.
-const SPLAT_SLOTS: u32 = 8u;
+// Fewest linear march steps, however few pixels the ray crosses. Two brackets
+// the crossing for the bisections to refine.
+const POM_FLOOR_STEPS: f32 = 2.0;
+
+// Materials the palette can name. Must match MAX_SPLAT_LAYERS (ClimateQueries)
+// and the `layers` array above (4 vec4f each). Raising it costs nothing per
+// fragment: a fragment visits only the materials its splat texels name.
+const SPLAT_SLOTS: u32 = 16u;
+
+// Most materials one fragment blends: its strongest. See TerrainQuality.
+const TERRAIN_MAX_LAYERS: u32 = ${ TERRAIN_MAX_LAYERS };
+
+// Materials one splat texel keeps, as ids in `splatMap` and their weights in
+// `splatMapExt`, strongest first (SPLAT_TEXEL_LAYERS in ClimateQueries).
+const SPLAT_TEXEL_LAYERS: i32 = 4;
+
+// The materials a fragment blends: up to TERRAIN_MAX_LAYERS palette slots,
+// strongest first, and their weights, which sum to 1.
+struct TerrainBlend {
+  count   : u32,
+  slots   : array<u32, TERRAIN_MAX_LAYERS>,
+  weights : array<f32, TERRAIN_MAX_LAYERS>,
+}
+
+// Most distinct materials four splat texels can name between them.
+const SPLAT_GATHER: u32 = 16u;
+
+// The strongest TERRAIN_MAX_LAYERS materials at `uv`.
+//
+// The texels hold ids, which do not filter, so the four texels around `uv` are
+// loaded and each adds its weights to the ids it names. That sums to what a
+// bilinear sample of a weight channel per material gave, placed the way the
+// linear sampler placed them, with texel centres at (i + 0.5) / size. Only the
+// ids present are ranked, so the cost does not grow with the palette.
+//
+// The cap subtracts the first dropped weight from every kept one. Where a
+// dropped material overtakes the weakest kept one, the two are equal, so the
+// kept one has faded to exactly 0 as it leaves. No seam is drawn there.
+fn terrainWeights(uv: vec2f) -> TerrainBlend {
+  let size = vec2i(textureDimensions(splatMap));
+  let p = uv * vec2f(size) - 0.5;
+  let base = floor(p);
+  let f = p - base;
+
+  // The distinct ids the four texels name, and each one's summed weight.
+  var ids = array<u32, SPLAT_GATHER>();
+  var weights = array<f32, SPLAT_GATHER>();
+  var found = 0u;
+  for (var corner = 0; corner < 4; corner++) {
+    let o = vec2i(corner & 1, corner >> 1);
+    let texel = clamp(vec2i(base) + o, vec2i(0), size - 1);
+    let share = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
+    let texelIds = textureLoad(splatMap, texel, 0);
+    let texelWeights = textureLoad(splatMapExt, texel, 0);
+    for (var slot = 0; slot < SPLAT_TEXEL_LAYERS; slot++) {
+      let weight = texelWeights[slot] * share;
+      let id = u32(round(texelIds[slot] * 255.0));
+      if (weight <= 0.0 || id >= SPLAT_SLOTS) {
+        continue;
+      }
+      var entry = 0u;
+      while (entry < found && ids[entry] != id) {
+        entry++;
+      }
+      if (entry == found) {
+        ids[entry] = id;
+        found++;
+      }
+      weights[entry] += weight;
+    }
+  }
+
+  // The strongest TERRAIN_MAX_LAYERS, then the first one dropped. Ties go to
+  // the lower id. A taken entry's weight is set below 0 so it is not taken
+  // again.
+  var blend: TerrainBlend;
+  blend.count = 0u;
+  var firstDropped = 0.0;
+  for (var rank = 0u; rank <= TERRAIN_MAX_LAYERS; rank++) {
+    var best = SPLAT_GATHER;
+    for (var e = 0u; e < found; e++) {
+      if (weights[e] < 0.0) {
+        continue;
+      }
+      if (best == SPLAT_GATHER || weights[e] > weights[best] ||
+          (weights[e] == weights[best] && ids[e] < ids[best])) {
+        best = e;
+      }
+    }
+    if (best == SPLAT_GATHER) {
+      break;
+    }
+    if (rank < TERRAIN_MAX_LAYERS) {
+      blend.slots[rank] = ids[best];
+      blend.weights[rank] = weights[best];
+      blend.count = rank + 1u;
+    } else {
+      firstDropped = weights[best];
+    }
+    weights[best] = -1.0;
+  }
+
+  var keptSum = 0.0;
+  for (var k = 0u; k < blend.count; k++) {
+    keptSum += blend.weights[k] - firstDropped;
+  }
+  // Every kept weight equals the first dropped one only where that many
+  // materials meet in equal parts. There the plain weights stand in.
+  let subtract = select(0.0, firstDropped, keptSum > 1e-4);
+  var sum = 0.0;
+  for (var k = 0u; k < blend.count; k++) {
+    blend.weights[k] = max(blend.weights[k] - subtract, 0.0);
+    sum += blend.weights[k];
+  }
+  let invSum = 1.0 / max(sum, 1e-6);
+  for (var k = 0u; k < blend.count; k++) {
+    blend.weights[k] *= invSum;
+  }
+  return blend;
+}
 
 fn getLayer(slot: u32) -> TerrainLayer {
   let a = terrainParams.layers[slot * 4u];
@@ -321,7 +452,7 @@ fn parallaxOcclusion(
   amplitude: f32,
   startDepth: f32
 ) -> vec3f {
-  // Distant fragments (detailFade → 0) carry no relief — skip the whole march,
+  // Distant fragments (parallaxFade → 0) carry no relief — skip the whole march,
   // but still report the height at the undisplaced UV for the blend. The tier
   // that compiles parallax out takes the same exit for every fragment, which is
   // why the height sample sits on this side of it.
@@ -340,7 +471,14 @@ fn parallaxOcclusion(
   // N·V contour rings on curved grazing surfaces). The relief just eases toward
   // a shallow offset as the surface goes edge-on, which is invisible anyway.
   let viewZ = max(viewTS.z, POM_MIN_VIEW_Z);
-  let numLayers = mix(POM_MAX_STEPS, POM_MIN_STEPS, clamp(viewZ, 0.0, 1.0));
+  let angleSteps = mix(POM_MAX_STEPS, POM_MIN_STEPS, clamp(viewZ, 0.0, 1.0));
+  // No more steps than the pixels the ray crosses on screen. A step shorter
+  // than a pixel finds nothing a longer one misses, and the bisections after
+  // the march refine the depth regardless. So a distant fragment, or one seen
+  // head-on, takes a few steps where it used to take the full count.
+  let travelUV = length(viewTS.xy) / viewZ * amplitude;
+  let pixelUV = max(max(length(ddx), length(ddy)), 1e-6);
+  let numLayers = clamp(ceil(travelUV / pixelUV), POM_FLOOR_STEPS, angleSteps);
   let layerDepth = 1.0 / numLayers;
   // Total UV the ray sweeps across the full depth of the volume, and the step.
   let deltaUV = (viewTS.xy / viewZ) * amplitude * layerDepth;
@@ -612,19 +750,9 @@ fn fs(
   let duvdx = dpdx(fragUV);
   let duvdy = dpdy(fragUV);
 
-  // Channels 0-3 and 4-7 of the palette, from the two splat textures.
-  let weightsRawLo = textureSample(splatMap, splatSampler, fragUV);
-  let weightsRawHi = textureSample(splatMapExt, splatSampler, fragUV);
-
-  // Quantising to 8 bits costs up to 1/255 per channel, and the palette usually
-  // uses fewer than SPLAT_SLOTS materials. Renormalise so the blend is always a
-  // true weighted average. (Linear filtering preserves the sum, so this covers
-  // it.) Both textures share the sum — the weights are one distribution split
-  // across two texels, not two distributions.
-  let weightSum = dot(weightsRawLo, vec4f(1.0)) + dot(weightsRawHi, vec4f(1.0));
-  let invWeightSum = 1.0 / max(weightSum, 1e-4);
-  let weightsLo = weightsRawLo * invWeightSum;
-  let weightsHi = weightsRawHi * invWeightSum;
+  // The strongest TERRAIN_MAX_LAYERS materials and their weights. A `var` so
+  // the loop below can index it at run time.
+  var blend = terrainWeights(fragUV);
 
   // Detail is deleted by mipping at distance anyway — fade it out deliberately
   // so what remains is the macro normal rather than mip-averaged grey.
@@ -633,6 +761,13 @@ fn fs(
     terrainParams.detailFadeStart,
     terrainParams.detailFadeEnd,
     viewDistance
+  );
+  // The march's own, much shorter fade. Selected rather than computed alone,
+  // because the tier without parallax sets both distances to 0.
+  let parallaxFade = select(
+    0.0,
+    1.0 - smoothstep(PARALLAX_FADE_START, PARALLAX_FADE_END, viewDistance),
+    HAS_TERRAIN_PARALLAX
   );
 
   // Stable tangent frame for the parallax march. Unlike an arbitrary mesh, the
@@ -648,8 +783,8 @@ fn fs(
   //
   // viewTS is the surface→eye direction in that frame: the march walks its xy
   // across UV per unit depth (viewTS.xy / viewTS.z), taking more steps as z
-  // shrinks toward grazing. detailFade fades the relief out with distance —
-  // mipped to nothing by then, and the march would only alias.
+  // shrinks toward grazing. parallaxFade fades the relief out with distance,
+  // past which it is smaller than a pixel and the march would only alias.
   let parallaxN = normalize(normal);
   // World +X (the +U axis) carried into view space, then Gram-Schmidt'd into the
   // surface tangent plane so T ⟂ N. normalMatrix carries a direction correctly
@@ -751,39 +886,35 @@ fn fs(
   // compare every active layer's surface height at once, so the taller material
   // wins locally — rock peaks poking through grass along their own silhouette —
   // instead of the two crossfading uniformly across the transition.
-  var layerColors = array<vec3f, 8>();
-  var layerNormals = array<vec3f, 8>();
-  var layerRoughness = array<f32, 8>();
-  var layerOcclusion = array<f32, 8>();
-  var layerScores = array<f32, 8>();
+  var layerColors = array<vec3f, TERRAIN_MAX_LAYERS>();
+  var layerNormals = array<vec3f, TERRAIN_MAX_LAYERS>();
+  var layerRoughness = array<f32, TERRAIN_MAX_LAYERS>();
+  var layerOcclusion = array<f32, TERRAIN_MAX_LAYERS>();
+  var layerScores = array<f32, TERRAIN_MAX_LAYERS>();
   // 1 for a slot the splat selected, 0 otherwise. A separate flag rather than a
   // negative sentinel in layerScores, because the score below is *legitimately*
   // negative: it is weight + (height - 0.5), so a low-weight layer sitting in a
   // crevice scores down to -0.5. Testing `score < 0` for "inactive" therefore
   // culled real layers, and culled them abruptly along the score = 0 contour —
   // an edge of its own, on top of the blendDepth one.
-  var layerActive = array<f32, 8>();
+  var layerActive = array<f32, TERRAIN_MAX_LAYERS>();
   // Ramp from the skip threshold to full participation; see WEIGHT_FADE_END.
-  var layerWeightFade = array<f32, 8>();
+  var layerWeightFade = array<f32, TERRAIN_MAX_LAYERS>();
   // Running splat-weighted mean of the active layers' blendDepths. See the
   // combine below for why the width cannot be taken from the winner alone.
   var blendDepthSum = 0.0;
   var blendDepthWeight = 0.0;
   var maxScore = -1e9;
 
-  for (var layerSlot = 0u; layerSlot < SPLAT_SLOTS; layerSlot++) {
-    // Slots 0-3 live in the first splat texture, 4-7 in the second.
-    var weight = 0.0;
-    if (layerSlot < 4u) {
-      weight = weightsLo[layerSlot];
-    } else {
-      weight = weightsHi[layerSlot - 4u];
-    }
+  // Per-layer results are kept by `rank`. `layerSlot` is the palette slot.
+  for (var rank = 0u; rank < blend.count; rank++) {
+    let layerSlot = blend.slots[rank];
+    let weight = blend.weights[rank];
     if (weight < WEIGHT_EPSILON) {
       continue;
     }
 
-    layerWeightFade[layerSlot] = smoothstep(WEIGHT_EPSILON, WEIGHT_FADE_END, weight);
+    layerWeightFade[rank] = smoothstep(WEIGHT_EPSILON, WEIGHT_FADE_END, weight);
 
     let layer = getLayer(layerSlot);
     // Weighted by the splat rather than by the blend contribution: the
@@ -829,15 +960,18 @@ fn fs(
     // heightfield at those offset positions — marching a single ray at scaledUV
     // would displace each tap by relief that isn't its own, which warbles. So
     // each tap marches its own height volume; the blend then mixes two self-
-    // consistent parallax samples. detailFade fades the volume depth to zero at
-    // range, where the relief has mipped away and the march would only alias.
+    // consistent parallax samples.
     // Faded out as the side projection takes over. The march is at its most
     // expensive on a steep face — its step count rises toward grazing — and its
     // result is about to be mixed away, so this is where the second projection
     // pays for itself: `parallaxOcclusion` skips the whole loop under 1e-4.
-    let amplitude = layer.heightScale * detailFade * (1.0 - sideWeight);
-    // The patch's geometry is already carved this far into the volume.
-    let volumeMetres = amplitude / max(layer.uvScale * terrainParams.uvPerMetre, 1e-6);
+    let volumeAmplitude = layer.heightScale * (1.0 - sideWeight);
+    // parallaxFade scales only how far the ray travels, so the offset eases to
+    // nothing past PARALLAX_FADE_END and the patch's geometry is left alone.
+    let amplitude = volumeAmplitude * parallaxFade;
+    // The patch's geometry is already carved this far into the volume. Measured
+    // against the unfaded volume, the same one the patch displaced by.
+    let volumeMetres = volumeAmplitude / max(layer.uvScale * terrainParams.uvPerMetre, 1e-6);
     let startDepth = select(
       0.0,
       clamp(reliefDepth / volumeMetres, 0.0, 1.0),
@@ -845,35 +979,45 @@ fn fs(
     );
 
     // Where the side projection has taken over completely, the planar tap is
-    // mixed away whatever it holds, so its second no-tile sample is bought and
-    // thrown out. Dropping it collapses the blend the way the cheap tier does:
-    // blendFactor stays 0 and every mix below returns its A operand. With the
-    // march already off above, a vertical face now costs *less* than it did
-    // before this projection existed.
+    // mixed away whatever it holds, so it takes one tap and no seam band, the
+    // way the cheap tier does. With the march already off above, a vertical
+    // face now costs *less* than it did before this projection existed.
     let wantsNoTile = HAS_TERRAIN_NO_TILE && sideWeight < 1.0;
-    let resA = parallaxOcclusion(scaledUV + offa, arrayIndex, ddx, ddy, viewTS, amplitude, startDepth);
+    // Two offset lookups mixed across the seam between regions: the no-tile
+    // blend that hides the repeat of a 1K texture over a 240m chunk. Each tap
+    // marches its own parallax, so the second tap doubles this loop's cost.
+    // Only the seam band pays for it (see NO_TILE_BAND). Elsewhere the one tap
+    // is the region the fragment sits in, which is exactly what the crossfade
+    // returns at either end of the band, so the band edges join without a step.
+    //
+    // The tier without no-tile always takes offa and shows the repeat.
+    let inSeam = wantsNoTile && abs(f - 0.5) < NO_TILE_BAND + NO_TILE_EDGE_SHIFT;
+    let soloOffset = select(offa, offb, wantsNoTile && f > 0.5);
+    let resA = parallaxOcclusion(
+      scaledUV + select(soloOffset, offa, inSeam), arrayIndex, ddx, ddy, viewTS, amplitude, startDepth
+    );
     let sa = resA.xy;
     // Seeded from A so a single tap makes every mix below a no-op, whatever
     // blendFactor is.
     var layerHeightB = resA.z;
 
-    // Two offset lookups mixed by the region's fraction — the stochastic
-    // no-tile blend that hides the repeat of a 1K texture over a 240m chunk.
-    //
-    // The second tap is half the texture reads in this loop, across up to eight
-    // active layers, so the cheaper tiers drop it and take the repeat. With one
-    // tap the blend collapses: blendFactor stays 0 and every mix below returns
-    // its A operand.
     let cola = textureSampleGrad(albedoArray, seamlessSampler, sa, arrayIndex, ddx, ddy).rgb;
 
     var sb = sa;
     var colb = cola;
     var blendFactor = 0.0;
-    if (wantsNoTile) {
+    if (inSeam) {
       let resB = parallaxOcclusion(scaledUV + offb, arrayIndex, ddx, ddy, viewTS, amplitude, startDepth);
       sb = resB.xy;
       colb = textureSampleGrad(albedoArray, seamlessSampler, sb, arrayIndex, ddx, ddy).rgb;
-      blendFactor = smoothstep(0.2, 0.8, f - 0.1 * dot(cola - colb, vec3f(1.0, 1.0, 1.0)));
+      // The taller tap wins the seam early, so the boundary follows rocks and
+      // clumps. The shift is bounded by NO_TILE_EDGE_SHIFT, which keeps the
+      // crossfade inside the band and both ends at exactly 0 and 1.
+      blendFactor = smoothstep(
+        0.5 - NO_TILE_BAND,
+        0.5 + NO_TILE_BAND,
+        f + NO_TILE_EDGE_SHIFT * (resB.z - resA.z)
+      );
       layerHeightB = resB.z;
     }
 
@@ -909,6 +1053,8 @@ fn fs(
     var sideUvA = sideScaled;
     var sideUvB = sideScaled;
     var sideBlend = 0.0;
+    // The side projection's own seam band, as `inSeam` is the planar one's.
+    var sideInSeam = false;
     var finalColor = layerColor;
 
     if (sideWeight > 0.0) {
@@ -921,23 +1067,32 @@ fn fs(
       ).x;
       let sideI = floor(sideK * 8.0);
       let sideF = fract(sideK * 8.0);
-      sideUvA = sideScaled + sin(vec2f(3.0, 7.0) * (sideI + 0.0));
+      let sideOffA = sin(vec2f(3.0, 7.0) * (sideI + 0.0));
+      let sideOffB = sin(vec2f(3.0, 7.0) * (sideI + 1.0));
+      sideInSeam = HAS_TERRAIN_NO_TILE && abs(sideF - 0.5) < NO_TILE_BAND + NO_TILE_EDGE_SHIFT;
+      let sideSolo = select(sideOffA, sideOffB, HAS_TERRAIN_NO_TILE && sideF > 0.5);
+      sideUvA = sideScaled + select(sideSolo, sideOffA, sideInSeam);
       sideUvB = sideUvA;
 
       let sideColA = textureSampleGrad(albedoArray, seamlessSampler, sideUvA, arrayIndex, sideDdx, sideDdy).rgb;
       var sideColB = sideColA;
-      if (HAS_TERRAIN_NO_TILE) {
-        sideUvB = sideScaled + sin(vec2f(3.0, 7.0) * (sideI + 1.0));
+      if (sideInSeam) {
+        sideUvB = sideScaled + sideOffB;
         sideColB = textureSampleGrad(albedoArray, seamlessSampler, sideUvB, arrayIndex, sideDdx, sideDdy).rgb;
+        // No parallax here, so no height: the brighter tap stands in for the
+        // taller one. Mean brightness is 0 to 1, so the shift stays bounded.
+        let brighter = dot(sideColB - sideColA, vec3f(1.0 / 3.0));
         sideBlend = smoothstep(
-          0.2, 0.8, sideF - 0.1 * dot(sideColA - sideColB, vec3f(1.0, 1.0, 1.0))
+          0.5 - NO_TILE_BAND,
+          0.5 + NO_TILE_BAND,
+          sideF + NO_TILE_EDGE_SHIFT * brighter
         );
       }
       finalColor = mix(layerColor, mix(sideColA, sideColB, sideBlend), sideWeight);
     }
 
     // Detail-to-macro normal crossfade: the material's own range when it sets
-    // one, else the tier's. Parallax keeps the tier's detailFade regardless.
+    // one, else the tier's. Parallax has its own, shorter parallaxFade.
     let normalFade = select(
       detailFade,
       1.0 - smoothstep(layer.macroFadeStart, layer.macroFadeEnd, viewDistance),
@@ -954,7 +1109,7 @@ fn fs(
     if (wantsDetailNormal) {
       let nrmA = textureSampleGrad(normalArray, seamlessSampler, sa, arrayIndex, ddx, ddy).rgb;
       var nrmB = nrmA;
-      if (wantsNoTile) {
+      if (inSeam) {
         nrmB = textureSampleGrad(normalArray, seamlessSampler, sb, arrayIndex, ddx, ddy).rgb;
       }
       // Plain lerp for the same reason as the albedo above: rescaling the blended
@@ -974,7 +1129,7 @@ fn fs(
       if (sideWeight > 0.0) {
         let sideNrmA = textureSampleGrad(normalArray, seamlessSampler, sideUvA, arrayIndex, sideDdx, sideDdy).rgb;
         var sideNrmB = sideNrmA;
-        if (HAS_TERRAIN_NO_TILE) {
+        if (sideInSeam) {
           sideNrmB = textureSampleGrad(normalArray, seamlessSampler, sideUvB, arrayIndex, sideDdx, sideDdy).rgb;
         }
         let sideRaw = decodeNormal(mix(sideNrmA, sideNrmB, sideBlend), layer.normalYSign);
@@ -1101,7 +1256,7 @@ fn fs(
     // channel that is unauthored in most of these textures.
     let armA = textureSampleGrad(armArray, seamlessSampler, sa, arrayIndex, ddx, ddy);
     var armB = armA;
-    if (wantsNoTile) {
+    if (inSeam) {
       armB = textureSampleGrad(armArray, seamlessSampler, sb, arrayIndex, ddx, ddy);
     }
     let arm = mix(armA, armB, blendFactor);
@@ -1112,21 +1267,21 @@ fn fs(
     if (sideWeight > 0.0) {
       let sideArmA = textureSampleGrad(armArray, seamlessSampler, sideUvA, arrayIndex, sideDdx, sideDdy);
       var sideArmB = sideArmA;
-      if (HAS_TERRAIN_NO_TILE) {
+      if (sideInSeam) {
         sideArmB = textureSampleGrad(armArray, seamlessSampler, sideUvB, arrayIndex, sideDdx, sideDdy);
       }
       finalArm = mix(arm, mix(sideArmA, sideArmB, sideBlend), sideWeight);
     }
 
-    layerColors[layerSlot] = finalColor;
-    layerNormals[layerSlot] = layerNormal;
+    layerColors[rank] = finalColor;
+    layerNormals[rank] = layerNormal;
     // glTF's roughnessFactor: the map is the detail, the material scalar is its
     // overall character. Clamped because a factor above 1 can push a already-
     // rough texel past the valid range.
-    layerRoughness[layerSlot] = clamp(finalArm.g * layer.roughnessFactor, 0.0, 1.0);
+    layerRoughness[rank] = clamp(finalArm.g * layer.roughnessFactor, 0.0, 1.0);
     // glTF's occlusionTexture.strength, which lerps the map toward "unoccluded"
     // rather than scaling it — 0 ignores the map, 1 applies it in full.
-    layerOcclusion[layerSlot] = 1.0 + layer.occlusionStrength * (finalArm.r - 1.0);
+    layerOcclusion[rank] = 1.0 + layer.occlusionStrength * (finalArm.r - 1.0);
     // Height carves the boundary: a texel standing above its map's midpoint
     // (a rock bump) lifts the score, below it (a crevice) drops it, so the
     // taller layer shows through where it actually protrudes rather than by a
@@ -1135,8 +1290,8 @@ fn fs(
     // appear at all (a slot below WEIGHT_EPSILON was skipped and never scores),
     // and height only decides who wins in the overlap.
     let score = weight + (layerHeight - 0.5);
-    layerScores[layerSlot] = score;
-    layerActive[layerSlot] = 1.0;
+    layerScores[rank] = score;
+    layerActive[rank] = 1.0;
     maxScore = max(maxScore, score);
   }
 
@@ -1177,19 +1332,19 @@ fn fs(
   var blendedRoughness = 0.0;
   var blendedOcclusion = 0.0;
   var blendWeightSum = 0.0;
-  for (var layerSlot = 0u; layerSlot < SPLAT_SLOTS; layerSlot++) {
-    if (layerActive[layerSlot] == 0.0) {
+  for (var rank = 0u; rank < blend.count; rank++) {
+    if (layerActive[rank] == 0.0) {
       continue;
     }
-    let t = clamp((layerScores[layerSlot] - cutoff) / blendDepth, 0.0, 1.0);
+    let t = clamp((layerScores[rank] - cutoff) / blendDepth, 0.0, 1.0);
     // The weight fade is what closes the seam at the skip threshold; see
     // WEIGHT_FADE_END. It reaches 0 exactly where the skip begins.
-    let contribution = t * t * (3.0 - 2.0 * t) * layerWeightFade[layerSlot];
+    let contribution = t * t * (3.0 - 2.0 * t) * layerWeightFade[rank];
     blendWeightSum += contribution;
-    blendedColor += contribution * layerColors[layerSlot];
-    blendedTangentNormal += contribution * layerNormals[layerSlot];
-    blendedRoughness += contribution * layerRoughness[layerSlot];
-    blendedOcclusion += contribution * layerOcclusion[layerSlot];
+    blendedColor += contribution * layerColors[rank];
+    blendedTangentNormal += contribution * layerNormals[rank];
+    blendedRoughness += contribution * layerRoughness[rank];
+    blendedOcclusion += contribution * layerOcclusion[rank];
   }
 
   // Per-fragment roughness and occlusion, blended across the active materials

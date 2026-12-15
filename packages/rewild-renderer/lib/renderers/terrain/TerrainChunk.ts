@@ -131,10 +131,9 @@ export class TerrainChunk implements IComponent {
   // it by lod, so every LOD of a chunk wants the same texels. Owned here (all
   // LODs merely bind it) and destroyed with the chunk.
   //
-  // Two textures because the palette holds eight materials and an RGBA8 texel
-  // holds four weights: `splatTexture` carries palette channels 0-3 and
-  // `splatTextureExt` channels 4-7. They are always written and destroyed
-  // together — the pair is one logical map, split only by texel format.
+  // Two textures: `splatTexture` holds each texel's four strongest palette ids
+  // and `splatTextureExt` their weights (see generateSplatMap). They are always
+  // written and destroyed together. The pair is one logical map.
   //
   // Deliberately NOT registered with the textureManager — its name-keyed map
   // would have every chunk clobber the same entry while the GPU textures leak.

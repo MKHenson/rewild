@@ -21,7 +21,7 @@ import {
 import { TERRAIN_METERS_PER_SAMPLE } from './MeshGenerator';
 import { generateBiomeBlendedHeightMap } from './Noise';
 import { SCATTER_INSTANCE_STRIDE, scatterChunk } from './Scatter';
-import { generateSplatMap } from './Splat';
+import { generateSplatMap, splatWeightAt } from './Splat';
 import { WATER_MAP_STEP, buildWaterMap } from './WaterMap';
 import { PIN_FLOW_MAX, PIN_FLOW_MIN } from './WaterPins';
 import { PouredLake, pourCovers, pourWater } from './WaterPours';
@@ -233,11 +233,10 @@ describe('lake chunks', () => {
         { pours: [poured] }
       );
       const texel = centre + centre * SIZE;
-      const plane = SIZE * SIZE * 4;
       let total = 0;
       for (const material of ['aerial_rocks_01']) {
         const c = palette.indexOf(material);
-        if (c >= 0) total += splat[(c >> 2) * plane + texel * 4 + (c & 3)];
+        if (c >= 0) total += splatWeightAt(splat, texel, c, SIZE * SIZE);
       }
       return total;
     };

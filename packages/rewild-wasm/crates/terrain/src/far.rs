@@ -104,7 +104,9 @@ pub struct FarMap {
     samples: TexelSamples,
     /// rg16float bits per texel: height in metres, then the continent value.
     pub ground: Vec<u16>,
-    /// Palette weights as two RGBA8 planes, laid out like a splat map.
+    /// Palette weights as RGBA8 planes, one per four palette channels: every
+    /// texel's channels 0-3, then every texel's 4-7, and so on. Dense rather
+    /// than ids, because the horizon samples it filtered.
     pub weights: Vec<u8>,
     /// The sprite layers asked for, in the order given.
     pub sprites: Vec<SpriteLayer>,
@@ -181,16 +183,15 @@ impl FarMap {
     fn write_weights_row(&mut self, splat: &SplatGenerator, j: usize, scratch: &mut SplatScratch) {
         let grid = self.grid;
         let n = grid.texels;
-        let second_plane = n * n * 4;
+        let plane = n * n * 4;
         for i in 0..n {
             let t = grid.index(i, j);
             let slope = slope_at(&self.samples.heights, n, n, i, j, grid.step);
             self.samples.slopes[t] = slope as f32;
             let height = self.samples.heights[t] as f64;
             let channels = splat.far_texel(&self.samples.climate[t], height, slope, scratch);
-            for c in 0..4 {
-                self.weights[t * 4 + c] = (channels[c] * 255.0).round() as u8;
-                self.weights[second_plane + t * 4 + c] = (channels[c + 4] * 255.0).round() as u8;
+            for (c, &weight) in channels.iter().enumerate() {
+                self.weights[(c / 4) * plane + t * 4 + c % 4] = (weight * 255.0).round() as u8;
             }
         }
     }
