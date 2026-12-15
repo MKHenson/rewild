@@ -37,23 +37,46 @@ interface TerrainQualityTier {
    * The shader already skips the march where relief has faded out. Turning it
    * off removes the loop and its texture samples from the shader instead, so a
    * fragment near the camera stops paying for it too.
+   *
+   * The displaced patch carries the coarse relief as geometry, but its
+   * vertices are too far apart for detail such as single leaves. The march
+   * adds that detail near the eye, out to `parallaxFadeEnd`.
    */
   parallax: boolean;
   /**
+   * Metres at which the parallax march starts fading out, and where it stops.
+   *
+   * Much shorter than the detail fade. Past a few tens of metres the relief
+   * the march adds is smaller than a pixel. Must end inside the displaced
+   * patch, so the ground past the march still has the patch's relief.
+   */
+  parallaxFadeStart: number;
+  parallaxFadeEnd: number;
+  /**
    * Take the second no-tile tap.
    *
-   * Each active splat layer samples albedo, normal and ARM at two offset UVs
-   * and mixes them, which is what hides the repeat of a 1K texture across a
-   * 240m chunk. It is also half of this loop's texture reads, per layer, on a
-   * pass that can have eight layers active. Dropping it is the largest saving
-   * available in terrain, and it costs visible tiling.
+   * The ground is cut into regions, each with its own texture offset. In the
+   * seam band between two regions, a layer samples albedo, normal, ARM and its
+   * parallax march at both offsets and mixes them. That hides the repeat of a
+   * 1K texture across a 240m chunk. Away from the seams a layer takes one tap,
+   * so the band width (NO_TILE_BAND in terrain.wgsl) sets what this costs.
+   * Turning it off takes one tap everywhere and shows the tiling.
    */
   noTileBlend: boolean;
   /**
+   * Most materials one fragment blends: the strongest, by splat weight.
+   *
+   * Over half the ground carries three or four materials, many of them under
+   * 5%, and each one active costs a full block of texture reads. The weakest
+   * kept material fades out as a dropped one overtakes it, so the cap draws no
+   * seam. Fewer means cheaper ground, and three-way transitions turning two-way.
+   */
+  maxLayers: number;
+  /**
    * Metres at which surface relief starts fading out, and where it is gone.
    *
-   * The strongest lever here. Past the end distance a fragment skips both the
-   * march and the per-layer detail normal sample, on runtime tests the shader
+   * The strongest lever here. Past the end distance a fragment skips the
+   * per-layer detail normal sample, on runtime tests the shader
    * already has, and keeps only the macro normal. Screen area grows with the
    * square of distance, so pulling these in takes that work off most of the
    * screen.
@@ -78,10 +101,13 @@ interface TerrainQualityTier {
 const TIERS: Record<RenderQuality, TerrainQualityTier> = {
   ultra: {
     noTileBlend: true,
+    maxLayers: 3,
     pomMinSteps: 12,
     pomMaxSteps: 24,
     pomRefineSteps: 6,
     parallax: true,
+    parallaxFadeStart: 12,
+    parallaxFadeEnd: 20,
     detailFadeStart: 200,
     detailFadeEnd: 280,
     patchSize: 80,
@@ -89,10 +115,13 @@ const TIERS: Record<RenderQuality, TerrainQualityTier> = {
   },
   high: {
     noTileBlend: true,
+    maxLayers: 3,
     pomMinSteps: 8,
     pomMaxSteps: 16,
     pomRefineSteps: 6,
     parallax: true,
+    parallaxFadeStart: 9,
+    parallaxFadeEnd: 15,
     detailFadeStart: 150,
     detailFadeEnd: 200,
     patchSize: 64,
@@ -103,10 +132,13 @@ const TIERS: Record<RenderQuality, TerrainQualityTier> = {
     // WEIGHT_EPSILON and most fragments have only one or two above it. Visible
     // tiling is not worth a seventh of a millisecond.
     noTileBlend: true,
+    maxLayers: 2,
     pomMinSteps: 6,
     pomMaxSteps: 12,
     pomRefineSteps: 4,
     parallax: true,
+    parallaxFadeStart: 6,
+    parallaxFadeEnd: 10,
     detailFadeStart: 90,
     detailFadeEnd: 130,
     patchSize: 48,
@@ -114,10 +146,13 @@ const TIERS: Record<RenderQuality, TerrainQualityTier> = {
   },
   low: {
     noTileBlend: false,
+    maxLayers: 2,
     pomMinSteps: 4,
     pomMaxSteps: 8,
     pomRefineSteps: 3,
     parallax: false,
+    parallaxFadeStart: 0,
+    parallaxFadeEnd: 0,
     detailFadeStart: 45,
     detailFadeEnd: 70,
     patchSize: 0,
@@ -142,7 +177,10 @@ export function terrainShaderDefines(quality: RenderQuality): ShaderDefines {
     POM_MAX_STEPS: wgslF32(tier.pomMaxSteps),
     POM_REFINE_STEPS: wgslI32(tier.pomRefineSteps),
     HAS_TERRAIN_PARALLAX: tier.parallax,
+    PARALLAX_FADE_START: wgslF32(tier.parallaxFadeStart),
+    PARALLAX_FADE_END: wgslF32(tier.parallaxFadeEnd),
     HAS_TERRAIN_NO_TILE: tier.noTileBlend,
+    TERRAIN_MAX_LAYERS: wgslI32(tier.maxLayers),
   };
 }
 

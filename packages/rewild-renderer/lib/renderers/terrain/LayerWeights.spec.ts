@@ -5,7 +5,7 @@ import {
   SelectorBand,
   getClimatePalette,
 } from './Biomes';
-import { generateSplatMap } from './Splat';
+import { generateSplatMap, splatWeightAt } from './Splat';
 import { LAKE, OCEAN, STREAM } from './Water';
 
 // The layer rules themselves are unit tested with the Rust splat generator
@@ -55,8 +55,10 @@ function weightsFor(height: number, slopeDegrees: number): number[] {
     ONLY_MOUNTAIN,
     heights
   );
-  const centre = ((SIZE * SIZE) >> 1) * 4;
-  return MATERIALS.map((m) => splat[centre + PALETTE.indexOf(m)] / 255);
+  const centre = (SIZE * SIZE) >> 1;
+  return MATERIALS.map(
+    (m) => splatWeightAt(splat, centre, PALETTE.indexOf(m), SIZE * SIZE) / 255
+  );
 }
 
 describe('the mountain table', () => {

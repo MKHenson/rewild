@@ -2,6 +2,7 @@ import { Renderer } from '../..';
 import { ISharedUniformBuffer } from '../../../types/IUniformBuffer';
 import { Camera } from '../../core/Camera';
 import { Mesh } from '../../core/Mesh';
+import { MAX_SPLAT_LAYERS } from '../../renderers/terrain/Biomes';
 
 // HorizonParams layout — must match water-horizon.wgsl:
 //   centre          vec2f  offset 0
@@ -21,14 +22,15 @@ import { Mesh } from '../../core/Mesh';
 //   outerRadius     f32    offset 80
 //   fadeStart       f32    offset 84
 //   fogged          f32    offset 88
-//   paletteLayers   2 × vec4f offset 96
-//   detailLayer     f32    offset 128
-//   detailYSign     f32    offset 132
-//   detailTile      f32    offset 136
-//   detailStrength  f32    offset 140
-export const HORIZON_PARAMS_FLOATS = 36;
+//   paletteLayers   4 × vec4f offset 96
+//   detailLayer     f32    offset 160
+//   detailYSign     f32    offset 164
+//   detailTile      f32    offset 168
+//   detailStrength  f32    offset 172
+export const HORIZON_PARAMS_FLOATS = 44;
 const PALETTE_OFFSET = 24;
-const PALETTE_SIZE = 8;
+const PALETTE_SIZE = MAX_SPLAT_LAYERS;
+const DETAIL_OFFSET = PALETTE_OFFSET + PALETTE_SIZE;
 
 // Stands in for the atmosphere composite's uniforms when there is no sky.
 const ATMOSPHERE_FALLBACK_BYTES = 256;
@@ -103,10 +105,10 @@ export function packHorizonParams(
   out[22] = params.fogged ? 1 : 0;
   for (let c = 0; c < PALETTE_SIZE; c++)
     out[PALETTE_OFFSET + c] = params.paletteLayers[c] ?? 0;
-  out[32] = params.detailLayer;
-  out[33] = params.detailYSign;
-  out[34] = params.detailTile;
-  out[35] = params.detailStrength;
+  out[DETAIL_OFFSET] = params.detailLayer;
+  out[DETAIL_OFFSET + 1] = params.detailYSign;
+  out[DETAIL_OFFSET + 2] = params.detailTile;
+  out[DETAIL_OFFSET + 3] = params.detailStrength;
   return out;
 }
 

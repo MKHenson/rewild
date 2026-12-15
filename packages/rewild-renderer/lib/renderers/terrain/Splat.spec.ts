@@ -3,13 +3,14 @@ import {
   ClimateConfig,
   DEFAULT_CLIMATE,
   FOREST,
+  MAX_SPLAT_LAYERS,
   MOUNTAIN,
   PLAIN,
   SPLAT_BYTES_PER_TEXEL,
   getClimatePalette,
 } from './Biomes';
 import { generateBiomeBlendedHeightMap } from './Noise';
-import { generateSplatMap, sampleSplatMap } from './Splat';
+import { generateSplatMap, sampleSplatMap, splatWeightAt } from './Splat';
 import { createPaintMask, PaintMask } from './PaintMask';
 import { LAKE, OCEAN, STREAM } from './Water';
 
@@ -61,17 +62,14 @@ function flat(value: number): Float32Array {
   return new Float32Array(SIZE * SIZE).fill(value);
 }
 
-// Weight of palette channel `c` at texel `index`, as a 0..255 byte. The splat
-// is two RGBA8 planes back to back, so channels 0-3 come from the first and
-// 4-7 from the second at the same texel — never assume one flat stride.
+// Weight of palette channel `c` at texel `index`, as a 0..255 byte.
 function channelAt(
   splat: Uint8Array,
   index: number,
   c: number,
   texels = SIZE * SIZE
 ): number {
-  const planeStride = texels * 4;
-  return splat[Math.floor(c / 4) * planeStride + index * 4 + (c % 4)];
+  return splatWeightAt(splat, index, c, texels);
 }
 
 // Weight of channel `c` at sample (x, y), as a 0..255 byte.
@@ -278,13 +276,17 @@ describe('generateSplatMap with a painted biome mask', () => {
 
 describe('sampleSplatMap', () => {
   // A 2 × 2 map: channel 0 full on the left column, channel 5 on the right.
+  // Plane 0 holds each texel's ids, plane 1 their weights.
   const map = new Uint8Array(2 * 2 * SPLAT_BYTES_PER_TEXEL);
   const plane = 2 * 2 * 4;
-  for (const t of [0, 2]) map[t * 4] = 255;
-  for (const t of [1, 3]) map[plane + t * 4 + 1] = 255;
-  const out = new Float32Array(SPLAT_BYTES_PER_TEXEL);
+  for (const t of [0, 2]) map[plane + t * 4] = 255;
+  for (const t of [1, 3]) {
+    map[t * 4] = 5;
+    map[plane + t * 4] = 255;
+  }
+  const out = new Float32Array(MAX_SPLAT_LAYERS);
 
-  it('reads a texel from either plane', () => {
+  it('reads a texel by its material ids', () => {
     sampleSplatMap(map, 2, 0, 0, out);
     expect(out[0]).toBe(1);
     expect(out[5]).toBe(0);
@@ -303,5 +305,15 @@ describe('sampleSplatMap', () => {
     sampleSplatMap(map, 2, -3, 9, out);
     expect(out[0]).toBe(1);
     expect(out[5]).toBe(0);
+  });
+
+  it('splits a texel between the materials it keeps', () => {
+    const mixed = new Uint8Array(SPLAT_BYTES_PER_TEXEL);
+    mixed.set([6, 2], 0);
+    mixed.set([153, 102], 4);
+    sampleSplatMap(mixed, 1, 0, 0, out);
+    expect(out[6]).toBeCloseTo(0.6);
+    expect(out[2]).toBeCloseTo(0.4);
+    expect(out[0]).toBe(0);
   });
 });

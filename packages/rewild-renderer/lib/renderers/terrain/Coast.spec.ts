@@ -14,7 +14,7 @@ import {
   validateClimateLayers,
 } from './Biomes';
 import { SCATTER_INSTANCE_STRIDE, scatterChunk } from './Scatter';
-import { generateSplatMap } from './Splat';
+import { generateSplatMap, splatWeightAt } from './Splat';
 
 const SIZE = 33;
 const SEED = 777;
@@ -46,10 +46,9 @@ describe('beach splat', () => {
       seaLevel,
     });
     const channel = sandChannel(climate);
-    const plane = SIZE * SIZE * 4;
     let sum = 0;
     for (let t = 0; t < SIZE * SIZE; t++)
-      sum += channel < 4 ? splat[t * 4 + channel] : splat[plane + t * 4 + channel - 4];
+      sum += splatWeightAt(splat, t, channel, SIZE * SIZE);
     return sum / (SIZE * SIZE * 255);
   }
 

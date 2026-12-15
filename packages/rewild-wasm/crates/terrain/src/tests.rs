@@ -291,9 +291,20 @@ mod splat {
         HeightGenerator::new(surfaced(), 4321.0, 2.0, 2.0).unwrap().generate(SIZE, SIZE, 128.0, -64.0)
     }
 
+    /// The texel's weights summed, as bytes.
     fn channel_sum(out: &[u8], texel: usize) -> u32 {
         let plane = SIZE * SIZE * 4;
-        (0..4).map(|c| out[texel * 4 + c] as u32 + out[plane + texel * 4 + c] as u32).sum()
+        (0..4).map(|slot| out[plane + texel * 4 + slot] as u32).sum()
+    }
+
+    /// Palette channel `channel`'s weight at `texel`, as a byte: the weight of
+    /// the slot whose id names it, 0 if no slot does.
+    fn weight_of(out: &[u8], texel: usize, channel: usize) -> u8 {
+        let plane = SIZE * SIZE * 4;
+        (0..4)
+            .filter(|&slot| out[plane + texel * 4 + slot] > 0 && out[texel * 4 + slot] as usize == channel)
+            .map(|slot| out[plane + texel * 4 + slot])
+            .sum()
     }
 
     #[test]
@@ -310,8 +321,7 @@ mod splat {
     fn uses_more_than_one_material() {
         let mut out = vec![0u8; SIZE * SIZE * 8];
         splat(&generator(), &heights(), None, whole(), &mut out);
-        let plane = SIZE * SIZE * 4;
-        let used = (0..6).filter(|&c| (0..SIZE * SIZE).any(|t| out[(c / 4) * plane + t * 4 + c % 4] > 0)).count();
+        let used = (0..6).filter(|&c| (0..SIZE * SIZE).any(|t| weight_of(&out, t, c) > 0)).count();
         assert!(used >= 3, "only {used} materials used");
     }
 
@@ -323,7 +333,7 @@ mod splat {
         for y in 0..SIZE {
             for x in 0..SIZE {
                 let inside = (10..=30).contains(&x) && (20..=25).contains(&y);
-                assert_eq!(channel_sum(&out, x + y * SIZE) == 7 * 8, !inside, "texel {x},{y}");
+                assert_eq!(channel_sum(&out, x + y * SIZE) == 7 * 4, !inside, "texel {x},{y}");
             }
         }
     }
@@ -340,7 +350,39 @@ mod splat {
         let mut out = vec![0u8; SIZE * SIZE * 8];
         splat(&generator(), &flat, Some(&mask), whole(), &mut out);
         for texel in 0..SIZE * SIZE {
-            assert_eq!(out[texel * 4 + 1], 255, "texel {texel} is not rock");
+            assert_eq!(weight_of(&out, texel, 1), 255, "texel {texel} is not rock");
+        }
+    }
+
+    mod encode {
+        use crate::splat::{encode_texel, MAX_SPLAT_LAYERS};
+
+        #[test]
+        fn keeps_the_strongest_four_strongest_first() {
+            let mut splat = [0.0; MAX_SPLAT_LAYERS];
+            splat[6] = 0.4;
+            splat[2] = 0.3;
+            splat[0] = 0.15;
+            splat[5] = 0.1;
+            splat[3] = 0.05;
+            let (ids, weights) = encode_texel(&splat);
+            assert_eq!(ids, [6, 2, 0, 5]);
+            assert_eq!(weights, [102, 77, 38, 26]);
+        }
+
+        #[test]
+        fn leaves_unused_slots_empty() {
+            let mut splat = [0.0; MAX_SPLAT_LAYERS];
+            splat[4] = 1.0;
+            assert_eq!(encode_texel(&splat), ([4, 0, 0, 0], [255, 0, 0, 0]));
+        }
+
+        #[test]
+        fn breaks_ties_toward_the_lower_id() {
+            let mut splat = [0.0; MAX_SPLAT_LAYERS];
+            splat[7] = 0.5;
+            splat[1] = 0.5;
+            assert_eq!(encode_texel(&splat).0, [1, 7, 0, 0]);
         }
     }
 
@@ -1818,9 +1860,14 @@ mod sea {
         out
     }
 
+    /// Palette channel `c`'s weight at `texel`: the weight of the slot whose id
+    /// names it, 0 if no slot does.
     fn channel(out: &[u8], texel: usize, c: usize) -> u8 {
         let plane = SIZE * SIZE * 4;
-        out[(c / 4) * plane + texel * 4 + c % 4]
+        (0..4)
+            .filter(|&slot| out[plane + texel * 4 + slot] > 0 && out[texel * 4 + slot] as usize == c)
+            .map(|slot| out[plane + texel * 4 + slot])
+            .sum()
     }
 
     #[test]

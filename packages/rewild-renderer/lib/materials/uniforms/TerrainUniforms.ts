@@ -6,7 +6,7 @@ import { MAX_SPLAT_LAYERS } from '../../renderers/terrain/Biomes';
 import { MAX_WATER_TYPES, WaterType } from '../../renderers/terrain/Water';
 import { TerrainPatchPlacement } from '../../renderers/terrain/TerrainPatch';
 
-// TerrainParams layout (672 bytes, std140-compatible) — must match the struct
+// TerrainParams layout (1184 bytes, std140-compatible) — must match the struct
 // in terrain.wgsl:
 //   detailFadeStart  f32             offset 0   (4 bytes)
 //   detailFadeEnd    f32             offset 4   (4 bytes)
@@ -15,12 +15,12 @@ import { TerrainPatchPlacement } from '../../renderers/terrain/TerrainPatch';
 //   uvPerMetre       f32             offset 16  (4 bytes)
 //   fade             f32             offset 20  (4 bytes)
 //   chunkUV          vec2f           offset 24  (8 bytes)
-//   layers           array<vec4f,32> offset 32  (512 bytes)
-//   water            vec4f           offset 544 (16 bytes)
-//   waterExtinction  array<vec4f,4>  offset 560 (64 bytes)
-//   patchRect        vec4f           offset 624 (16 bytes)
-//   patchGrid        vec4f           offset 640 (16 bytes)
-//   patchView        vec4f           offset 656 (16 bytes)
+//   layers           array<vec4f,64> offset 32   (1024 bytes)
+//   water            vec4f           offset 1056 (16 bytes)
+//   waterExtinction  array<vec4f,4>  offset 1072 (64 bytes)
+//   patchRect        vec4f           offset 1136 (16 bytes)
+//   patchGrid        vec4f           offset 1152 (16 bytes)
+//   patchView        vec4f           offset 1168 (16 bytes)
 //
 // `layers` starts at 32 because a uniform array of vec4f needs 16-byte
 // alignment. Four vec4f
@@ -179,8 +179,7 @@ export class TerrainUniforms implements ISharedUniformBuffer {
   private _normalView: GPUTextureView;
   private _armView: GPUTextureView;
   private _heightView: GPUTextureView;
-  // Palette channels 0-3 and 4-7. Two RGBA8 textures rather than one, because
-  // that is all a texel holds; see MAX_SPLAT_LAYERS.
+  // Each texel's strongest palette ids, and their weights (generateSplatMap).
   private _splatTexture: GPUTexture;
   private _splatTextureExt: GPUTexture;
   private _noiseTexture: GPUTexture;

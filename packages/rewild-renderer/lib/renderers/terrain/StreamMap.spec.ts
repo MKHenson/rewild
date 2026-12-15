@@ -87,16 +87,30 @@ describe('streams', () => {
     const out: StreamSample = { coverage: 0, surface: 0, flowX: 0, flowZ: 0 };
     const fx = ((x - cx * SPAN) / SPAN + 0.5) * (SIZE - 1);
     const fy = ((cy * SPAN - z) / SPAN + 0.5) * (SIZE - 1);
+    // The stream's fall per metre around the point. A texel a few metres off
+    // the point sits that much higher or lower on the stream.
+    const [before, after] = [p - 3, p + 3];
+    const slope =
+      Math.abs(stream.points[after + 2] - stream.points[before + 2]) /
+      Math.hypot(
+        stream.points[after] - stream.points[before],
+        stream.points[after + 1] - stream.points[before + 1]
+      );
     let best = 0;
     for (let dy = -1; dy <= 1; dy++)
       for (let dx = -1; dx <= 1; dx++) {
-        if (
-          !sampleStreamMap(map!, Math.round(fx) + dx, Math.round(fy) + dy, out)
-        )
-          continue;
+        const tx = Math.round(fx) + dx;
+        const ty = Math.round(fy) + dy;
+        if (!sampleStreamMap(map!, tx, ty, out)) continue;
         if (out.coverage <= best) continue;
         best = out.coverage;
-        expect(out.surface).toBeCloseTo(stream.points[p + 2], 0);
+        const offPoint = Math.hypot(
+          (tx - fx) * TERRAIN_METERS_PER_SAMPLE,
+          (ty - fy) * TERRAIN_METERS_PER_SAMPLE
+        );
+        expect(Math.abs(out.surface - stream.points[p + 2])).toBeLessThan(
+          slope * offPoint + 0.25
+        );
         expect(Math.hypot(out.flowX, out.flowZ)).toBeGreaterThan(0.5);
       }
     expect(best).toBeGreaterThan(0.3);
