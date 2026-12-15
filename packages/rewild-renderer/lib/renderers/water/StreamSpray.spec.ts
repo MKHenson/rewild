@@ -9,6 +9,7 @@ import {
 import {
   StreamSpray,
   StreamSprayEffects,
+  fallSprayWidth,
   particleEmitters,
   sprayFlowGain,
   streamEmitters,
@@ -93,6 +94,7 @@ describe('StreamSpray', () => {
     footWhiteWater: effect('footWhiteWater'),
     footMist: effect('footMist'),
     lipDroplets: effect('lipDroplets'),
+    lipWhiteWater: effect('lipWhiteWater'),
     lipMist: effect('lipMist'),
     rapids: effect('rapids'),
   };
@@ -132,6 +134,7 @@ describe('StreamSpray', () => {
       'footDroplets',
       'footWhiteWater',
       'footMist',
+      'lipWhiteWater',
       'lipMist',
     ])
       expect(textures).toContain(layer);
@@ -140,7 +143,7 @@ describe('StreamSpray', () => {
   it('throws from across the whole width of a curtain', () => {
     const { thrown } = run(5, 0.05, 200);
     const fall = poured(stream(cliffPoints, 3))[0].falls[0];
-    const half = (fall.width * 1.25) / 2;
+    const half = (fallSprayWidth(fall) * 1.25) / 2;
     const zs = thrown
       .filter((t) => t.texture === 'footDroplets')
       .map((t) => t.z);

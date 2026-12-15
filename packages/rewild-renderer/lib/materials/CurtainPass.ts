@@ -15,9 +15,9 @@ const curtainGroupIndex = 1;
 const lightingGroupIndex = 2;
 const environmentGroupIndex = 3;
 
-// CurtainParams in curtain.wgsl: time, width, speed, drop, then the water's
-// scatter. 32 bytes.
-const PARAMS_FLOATS = 8;
+// CurtainParams in curtain.wgsl: time, halfWidth, speed, drop, the water's
+// scatter, then margin and share. 48 bytes.
+const PARAMS_FLOATS = 12;
 // Seconds the clock loops over, so f32 keeps its precision.
 const CLOCK_LOOP = 3600;
 
@@ -26,12 +26,17 @@ export class CurtainUniforms implements ISharedUniformBuffer {
   group: number;
   bindGroup: GPUBindGroup;
   requiresBuild = true;
-  /** Metres across the sheet at its lip. */
-  width = 2;
+  /** Metres from the stream's centre line to its banks, as the stream's
+   *  halfWidth. */
+  halfWidth = 1;
   /** Metres a second the water leaves the lip at. */
   speed = 1;
   /** Metres the sheet falls. */
   drop = 1;
+  /** Share of the stream's drawn margin at the lip. */
+  margin = 1;
+  /** Share of the stream's flow at the lip. */
+  share = 1;
   private buffer: GPUBuffer | null = null;
   private data = new Float32Array(PARAMS_FLOATS);
 
@@ -74,11 +79,13 @@ export class CurtainUniforms implements ISharedUniformBuffer {
     if (!this.buffer) return;
     const data = this.data;
     data[0] = (renderer.totalDeltaTime / 1000) % CLOCK_LOOP;
-    data[1] = this.width;
+    data[1] = this.halfWidth;
     data[2] = this.speed;
     data[3] = this.drop;
     const water = renderer.terrainRenderer.streamWater;
     for (let c = 0; c < 3; c++) data[4 + c] = water ? water.scatter[c] : 0;
+    data[8] = this.margin;
+    data[9] = this.share;
     renderer.device.queue.writeBuffer(
       this.buffer,
       0,

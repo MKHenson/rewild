@@ -2,7 +2,7 @@ import { smoothstep } from 'rewild-common';
 import type { ParticleEmitter } from '../particles/ParticleEmitters';
 import type { ParticleEffect } from '../particles/ParticlePool';
 import { STREAM_SURFACE_SINK } from '../terrain/StreamMap';
-import { CURTAIN_SPREAD } from './StreamCurtains';
+import { CURTAIN_SPREAD, StreamFall, curtainHalfWidth } from './StreamCurtains';
 import type { StreamWithFalls } from './StreamRibbons';
 
 /** The layers of white water a stream throws, by where they rise. */
@@ -11,6 +11,7 @@ export interface StreamSprayEffects {
   footWhiteWater: ParticleEffect;
   footMist: ParticleEffect;
   lipDroplets: ParticleEffect;
+  lipWhiteWater: ParticleEffect;
   lipMist: ParticleEffect;
   rapids: ParticleEffect;
 }
@@ -49,6 +50,7 @@ const LAYERS: Record<
   footWhiteWater: { rate: 5, scale: [0.6, 1.8], reach: 150 },
   footMist: { rate: 3, scale: [0.6, 2], reach: 250 },
   lipDroplets: { rate: 4, scale: [0.5, 1.2], reach: 80 },
+  lipWhiteWater: { rate: 6, scale: [0.6, 1.4], reach: 150 },
   lipMist: { rate: 1.5, scale: [0.6, 1.5], reach: 150 },
   rapids: { rate: 2.5, scale: [0.5, 1.2], reach: 60 },
 };
@@ -56,6 +58,21 @@ const LAYERS: Record<
 /** Metres of a curtain's width each lip or foot emitter's rate is for: a
  *  wider curtain throws more, as much per metre. */
 const RATE_WIDTH = 2;
+/** Least share of its widest a curtain draws at (SWELL_LEAST in
+ *  curtain.wgsl): spray kept inside it does not hang in the air. */
+const SHEET_LEAST = 0.7;
+
+/** Metres across `fall`'s sheet at its lip that spray is thrown along: the
+ *  narrowest the sheet draws there, with its margin and narrowing with the
+ *  flow. */
+export function fallSprayWidth(fall: StreamFall): number {
+  return (
+    2 *
+    curtainHalfWidth(fall) *
+    SHEET_LEAST *
+    Math.sqrt(Math.max(fall.share, 0))
+  );
+}
 
 /** A place a stream throws spray from, with one or more layers. */
 export interface SprayEmitter {
@@ -153,8 +170,8 @@ export function streamEmitters(
             lx,
             lz,
             strength,
-            ['lipDroplets', 'lipMist'],
-            fall.width
+            ['lipDroplets', 'lipWhiteWater', 'lipMist'],
+            fallSprayWidth(fall)
           ),
           emitter(
             fall.footX,
@@ -164,7 +181,7 @@ export function streamEmitters(
             fz,
             strength,
             ['footDroplets', 'footWhiteWater', 'footMist'],
-            fall.width * (1 + CURTAIN_SPREAD)
+            fallSprayWidth(fall) * (1 + CURTAIN_SPREAD)
           )
         );
       }

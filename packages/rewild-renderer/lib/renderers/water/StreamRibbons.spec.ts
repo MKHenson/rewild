@@ -65,8 +65,8 @@ describe('buildStreamRibbon', () => {
   it('draws no margin past its banks at the ends of a run', () => {
     const ribbon = coarse(straight)!;
     expect(ribbon.shares[1]).toBe(0);
-    expect(ribbon.shares[2 * 2 + 1]).toBe(1);
-    expect(ribbon.shares[4 * 2 + 1]).toBe(0);
+    expect(ribbon.shares[2 * 3 + 1]).toBe(1);
+    expect(ribbon.shares[4 * 3 + 1]).toBe(0);
   });
 
   it('lays two vertices across each point at its surface', () => {
@@ -90,7 +90,7 @@ describe('buildStreamRibbon', () => {
     const steep = [0, 0, 10, 10, 0, 9, 20, 0, 8];
     const full = coarse(stream(steep, [0, 3]))!;
     const ebbing = coarse(stream(steep, [0, 3], 0.5, [1, 0.5, 0]))!;
-    expect(Array.from(ebbing.shares).filter((_, i) => i % 2 === 0)).toEqual([
+    expect(Array.from(ebbing.shares).filter((_, i) => i % 3 === 0)).toEqual([
       1, 1, 0.5, 0.5, 0, 0,
     ]);
     expect(ebbing.uvs[5]).toBeGreaterThan(full.uvs[5]);

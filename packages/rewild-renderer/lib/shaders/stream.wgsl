@@ -63,7 +63,9 @@ struct VertexInput {
   @location(0) position : vec4f,
   @location(1) uv : vec2f,
   @location(2) downstream : vec3f,
-  @location(3) share : vec2f,
+  // (share of the flow, share of DRAWN_MARGIN, opacity: none where it runs
+  // under a curtain's ends).
+  @location(3) share : vec3f,
 }
 
 struct VertexOutput {
@@ -86,6 +88,8 @@ struct VertexOutput {
   @location(11) bumpRise : f32,
   // Metres the bumps lift the surface above its rest.
   @location(12) bumpHeight : f32,
+  // Opacity: none where it runs under a curtain's ends.
+  @location(13) opacity : f32,
 }
 
 @group(0) @binding(0) var<uniform> uniforms : Uniforms;
@@ -301,7 +305,7 @@ const SWELL_LEAST: f32 = 0.7;
 const SWELL_MOST: f32 = 1.0;
 // Metres each side it draws past the channel cut for it, so it covers the
 // ground falling away beside it, times share.y: none at a run's ends
-// (DRAWN_MARGIN in StreamRibbons.ts).
+// (STREAM_DRAWN_MARGIN in StreamCurtains.ts).
 const DRAWN_MARGIN: f32 = 3.5;
 // Share of the half-width the banks fray inward by, over two scales of
 // metres.
@@ -392,6 +396,7 @@ fn vs(input: VertexInput) -> VertexOutput {
   output.bumpSlope = bumps.slope;
   output.bumpRise = bumps.rise;
   output.bumpHeight = bumps.height;
+  output.opacity = input.share.z;
   return output;
 }
 
@@ -623,5 +628,5 @@ fn fs(input: VertexOutput) -> SceneFragment {
     let cut = 1.0 - smoothstep(FOAM_LEAST_DEPTH, FOAM_FULL_DEPTH, thickness);
     return sceneFragment(vec4f((vec3f(foam) + vec3f(cut * 0.3, 0.0, 0.0)) * 8.0, edge));
   }
-  return sceneFragment(vec4f(mix(water, foamColour, foam), edge * covered));
+  return sceneFragment(vec4f(mix(water, foamColour, foam), edge * covered * input.opacity));
 }

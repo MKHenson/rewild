@@ -167,8 +167,8 @@ export class StreamPass implements IMaterialPass {
             attributes: [{ shaderLocation: 2, offset: 0, format: 'float32x3' }],
           },
           {
-            arrayStride: 4 * 2,
-            attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x2' }],
+            arrayStride: 4 * 3,
+            attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x3' }],
           },
         ],
       },

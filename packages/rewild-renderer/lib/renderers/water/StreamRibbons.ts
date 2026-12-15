@@ -7,8 +7,10 @@ import { PouredLake, PouredStream, pouredWaters } from '../terrain/WaterPours';
 import { WATER_INTERACTION_LAYER } from './ChunkWater';
 import {
   CURTAIN_OVERLAP,
+  STREAM_DRAWN_MARGIN,
   StreamFall,
   buildCurtain,
+  drawnMarginShare,
   streamFalls,
 } from './StreamCurtains';
 
@@ -26,7 +28,7 @@ export interface StreamRibbon {
    *  would run downstream at the stream's speed in the time it takes). */
   uvs: Float32Array;
   /** (share of the stream's flow, share of DRAWN_MARGIN drawn: none at a
-   *  run's ends). */
+   *  run's ends, opacity: none where it runs under a curtain's ends). */
   shares: Float32Array;
   /** The direction downstream, per vertex. */
   normals: Float32Array;
@@ -42,11 +44,10 @@ const ALONG_STEP = 0.5;
 const ACROSS_STEP = 0.5;
 const MAX_COLUMNS = 24;
 const WIDEST_SWELL = 1;
-// Metres each side the shader draws it past its width (DRAWN_MARGIN in
-// stream.wgsl), and metres from a run's ends over which that grows from none,
-// so it does not reach past where the stream meets a lake.
-const DRAWN_MARGIN = 3.5;
-const MARGIN_TAPER = 8;
+// Metres each side the shader draws it past its width. It grows from none
+// over the metres from a run's ends, so it does not reach past where the
+// stream meets a lake.
+const DRAWN_MARGIN = STREAM_DRAWN_MARGIN;
 const MIN_DRAWN_WIDTH = 2;
 
 /**
@@ -61,7 +62,7 @@ const MIN_DRAWN_WIDTH = 2;
  * ripples moving at the stream's speed in those units keep pace with it.
  * Run r leaves out the rows within each of `gaps[r]`, metres over the
  * ground from its first point, but CURTAIN_OVERLAP at each end: a curtain
- * draws the water there.
+ * draws the water there. Over each overlap it fades out under the curtain.
  */
 export function buildStreamRibbon(
   stream: PouredStream,
@@ -79,7 +80,7 @@ export function buildStreamRibbon(
   const across = columns + 1;
   const speed = streamSpeed(stream);
   const tangents = new Float32Array(points.length);
-  // Per row: x, z, y, tx, tz, drop, share, along, margin.
+  // Per row: x, z, y, tx, tz, drop, share, along, margin, opacity.
   const rowData: number[] = [];
   const stripRows: number[] = [];
 
@@ -124,6 +125,23 @@ export function buildStreamRibbon(
         ([from, to]) =>
           here > from + CURTAIN_OVERLAP && here < to - CURTAIN_OVERLAP
       );
+    // The opacity `here`: none at the far end of each overlap.
+    const opacityAt = (here: number): number => {
+      let opacity = 1;
+      for (const [from, to] of runGaps) {
+        if (here > from && here <= from + CURTAIN_OVERLAP)
+          opacity = Math.min(
+            opacity,
+            ease((from + CURTAIN_OVERLAP - here) / CURTAIN_OVERLAP)
+          );
+        if (here >= to - CURTAIN_OVERLAP && here < to)
+          opacity = Math.min(
+            opacity,
+            ease((here - to + CURTAIN_OVERLAP) / CURTAIN_OVERLAP)
+          );
+      }
+      return opacity;
+    };
     let rows = 0;
     const endStrip = () => {
       if (rows < 2) rowData.length -= rows * ROW_FLOATS;
@@ -141,18 +159,26 @@ export function buildStreamRibbon(
       const run =
         (length * speed) / speedAt((shares[k] + shares[k + 1]) / 2, speed);
       const lastSegment = k + 2 === end;
-      for (let j = 0; j < n || (lastSegment && j === n); j++) {
-        const t = j / n;
+      // The regular rows, and a row on each edge of a gap in this segment,
+      // so the ribbon reaches the end of each overlap to fade out over it.
+      const ts: number[] = [];
+      for (let j = 0; j < n || (lastSegment && j === n); j++) ts.push(j / n);
+      if (length > 0)
+        for (const [from, to] of runGaps)
+          for (const edge of [from + CURTAIN_OVERLAP, to - CURTAIN_OVERLAP]) {
+            const t = (edge - ground) / length;
+            if (t > 0 && t < 1 && ts.every((u) => Math.abs(u - t) > 1e-6))
+              ts.push(t);
+          }
+      ts.sort((a, b) => a - b);
+      for (const t of ts) {
         const here = ground + length * t;
         if (inGap(here)) {
           endStrip();
           continue;
         }
         const lerp = (a: number, b: number) => a + (b - a) * t;
-        const m = Math.min(
-          Math.min(here, at[end - 1 - start] - here) / MARGIN_TAPER,
-          1
-        );
+        const opacity = opacityAt(here);
         let tx = lerp(tangents[k * 3], tangents[(k + 1) * 3]);
         let tz = lerp(tangents[k * 3 + 1], tangents[(k + 1) * 3 + 1]);
         const turn = Math.hypot(tx, tz) || 1;
@@ -167,7 +193,8 @@ export function buildStreamRibbon(
           lerp(tangents[k * 3 + 2], tangents[(k + 1) * 3 + 2]),
           lerp(shares[k], shares[k + 1]),
           along + run * t,
-          m * m * (3 - 2 * m)
+          drawnMarginShare(here, at[end - 1 - start]),
+          opacity
         );
         rows++;
       }
@@ -185,7 +212,7 @@ export function buildStreamRibbon(
   const count = rows * across;
   const vertices = new Float32Array(count * 3);
   const uvs = new Float32Array(count * 2);
-  const shareUvs = new Float32Array(count * 2);
+  const shareUvs = new Float32Array(count * 3);
   const normals = new Float32Array(count * 3);
   const indices = new Uint32Array(strips * columns * 6);
   let q = 0;
@@ -193,10 +220,8 @@ export function buildStreamRibbon(
   for (const n of stripRows) {
     for (let i = 0; i < n; i++, row++) {
       const p = row * ROW_FLOATS;
-      const [x, z, y, tx, tz, drop, share, along, margin] = rowData.slice(
-        p,
-        p + ROW_FLOATS
-      );
+      const [x, z, y, tx, tz, drop, share, along, margin, opacity] =
+        rowData.slice(p, p + ROW_FLOATS);
       for (let c = 0; c < across; c++) {
         const s = -half + (2 * half * c) / columns;
         const o = row * across + c;
@@ -205,8 +230,9 @@ export function buildStreamRibbon(
         vertices[o * 3 + 2] = z + tx * s;
         uvs[o * 2] = s;
         uvs[o * 2 + 1] = along;
-        shareUvs[o * 2] = share;
-        shareUvs[o * 2 + 1] = margin;
+        shareUvs[o * 3] = share;
+        shareUvs[o * 3 + 1] = margin;
+        shareUvs[o * 3 + 2] = opacity;
         normals[o * 3] = tx;
         normals[o * 3 + 1] = drop;
         normals[o * 3 + 2] = tz;
@@ -228,7 +254,13 @@ export function buildStreamRibbon(
   return { vertices, uvs, shares: shareUvs, normals, indices };
 }
 
-const ROW_FLOATS = 9;
+const ROW_FLOATS = 10;
+
+// Smoothstep of `x` clamped to 0..1.
+function ease(x: number): number {
+  const t = Math.min(Math.max(x, 0), 1);
+  return t * t * (3 - 2 * t);
+}
 
 // Metres a second the surface moves where a stream moving at `speed` carries
 // `share` of its flow.
@@ -422,7 +454,9 @@ export class StreamRibbons {
     for (const fall of falls) {
       const sheet = buildCurtain(stream, fall);
       const pass = new CurtainPass();
-      pass.curtain.width = fall.width;
+      pass.curtain.halfWidth = stream.width / 2;
+      pass.curtain.margin = fall.margin;
+      pass.curtain.share = fall.share;
       pass.curtain.speed = fall.speed;
       pass.curtain.drop = fall.drop;
       const mesh = this.add(
