@@ -3,7 +3,9 @@ import { PouredStream } from '../terrain/WaterPours';
 import {
   CURTAIN_OVERLAP,
   MIN_CURTAIN_DROP,
+  STREAM_DRAWN_MARGIN,
   buildCurtain,
+  curtainHalfWidth,
   streamFalls,
 } from './StreamCurtains';
 import { buildStreamRibbon } from './StreamRibbons';
@@ -181,6 +183,15 @@ describe('buildCurtain', () => {
     expect(sheet.indices.length).toBe((rows - 1) * (across - 1) * 6);
   });
 
+  it('spans the margin the ribbon draws at its lip', () => {
+    expect(fall.share).toBe(1);
+    expect(fall.margin).toBeGreaterThan(0);
+    expect(curtainHalfWidth(fall)).toBeCloseTo(
+      fall.width / 2 + STREAM_DRAWN_MARGIN * fall.margin
+    );
+    expect(sheet.uvs[0]).toBeCloseTo(-curtainHalfWidth(fall));
+  });
+
   it('points its normals the way the water moves', () => {
     expect(sheet.normals[0]).toBeGreaterThan(0);
     const mid = Math.floor(rows / 2) * across * 3;
@@ -205,6 +216,30 @@ describe('buildStreamRibbon under curtains', () => {
         ).toBe(true);
     const strips = ribbon.vertices.length / 6 - ribbon.indices.length / 6;
     expect(strips).toBe(3);
+  });
+
+  it('fades out under the ends of each fall', () => {
+    const falls = streamFalls(steps, 1);
+    const gaps = [
+      falls.map((f) => [f.lipAlong, f.footAlong] as [number, number]),
+    ];
+    const ribbon = buildStreamRibbon(steps, 0.5, Infinity, gaps)!;
+    const [from, to] = gaps[0][0];
+    const opacityAt = (x: number) => {
+      let best = 0;
+      for (let v = 0; v < ribbon.vertices.length / 3; v++)
+        if (
+          Math.abs(ribbon.vertices[v * 3] - x) <
+          Math.abs(ribbon.vertices[best * 3] - x)
+        )
+          best = v;
+      return ribbon.shares[best * 3 + 2];
+    };
+    expect(opacityAt(0)).toBe(1);
+    expect(opacityAt(from)).toBeGreaterThan(0.95);
+    expect(opacityAt(from + CURTAIN_OVERLAP)).toBe(0);
+    expect(opacityAt(to - CURTAIN_OVERLAP)).toBe(0);
+    expect(opacityAt(to)).toBeGreaterThan(0.95);
   });
 
   it('draws the whole run where nothing is left out', () => {

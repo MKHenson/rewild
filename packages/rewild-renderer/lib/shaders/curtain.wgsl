@@ -6,8 +6,11 @@
 // speed of the falling water. Its edges fray and its foot fades into the
 // splash.
 //
-// The sheet's uv is (metres across from the middle, seconds since the water
-// left the lip), its normal attribute the direction the water moves in, and
+// It is as wide as the stream ribbon draws the water at the lip, by the same
+// sum, and widens toward its foot.
+//
+// The sheet's uv is (metres across from the middle at the widest the ribbon
+// draws, seconds since the water left the lip), its normal attribute the direction the water moves in, and
 // its falls (metres down the sheet to its foot, metres fallen). It draws a
 // little toward the eye, as the stream does, so coarser distant terrain does
 // not bury where it lies on the ground.
@@ -37,14 +40,18 @@ struct Uniforms {
 struct CurtainParams {
   // Seconds on a looping clock.
   time: f32,
-  // Metres across the sheet at its lip.
-  width: f32,
+  // Metres from the stream's centre line to its banks (halfWidth in
+  // stream.wgsl).
+  halfWidth: f32,
   // Metres a second the water leaves the lip at.
   speed: f32,
   // Metres the sheet falls.
   drop: f32,
   // Linear colour of light the water scatters back out.
   scatter: vec4f,
+  // Share of DRAWN_MARGIN, and of the stream's flow, at the lip.
+  margin: f32,
+  share: f32,
 }
 
 struct VertexInput {
@@ -62,6 +69,8 @@ struct VertexOutput {
   @location(3) falls : vec2f,
   @location(4) motionClip : vec4f,
   @location(5) motionPreviousClip : vec4f,
+  // Metres from the middle to the edge at the lip, as drawn.
+  @location(6) halfWidth : f32,
 }
 
 @group(0) @binding(0) var<uniform> uniforms : Uniforms;
@@ -116,13 +125,25 @@ const WHITE_ALPHA_HIGH: f32 = 0.95;
 const FRAY: f32 = 0.3;
 const FRAY_WIDTH: f32 = 0.6;
 const EDGE_FADE: f32 = 0.25;
-// Seconds over which the sheet fades in from its lip, LIP_RAGGED more or
-// less across it by noise over LIP_RAGGED_WIDTH metres, and the metres down
-// the sheet over which it fades into its foot.
-const LIP_FADE: f32 = 0.15;
+// Seconds over which the sheet fades in from its lip, about the time the
+// water takes to cross the ribbon's fade out past the lip (CURTAIN_OVERLAP in
+// StreamCurtains.ts), LIP_RAGGED more or less across it by noise over
+// LIP_RAGGED_WIDTH metres, and the metres down the sheet over which it fades
+// into its foot.
+const LIP_FADE: f32 = 0.25;
 const LIP_RAGGED: f32 = 0.7;
 const LIP_RAGGED_WIDTH: f32 = 0.5;
 const FOOT_FADE: f32 = 2.5;
+// The stream ribbon's width at the lip, as stream.wgsl sums it: its least
+// half-width, the margin drawn past its banks, the swell over SWELL_LENGTH
+// metres, its narrowing with the flow, and its least half-width on screen.
+const MIN_HALF_WIDTH: f32 = 1.0;
+const DRAWN_MARGIN: f32 = 3.5;
+const SWELL_LENGTH: f32 = 9.0;
+const SWELL_LEAST: f32 = 0.7;
+const SWELL_MOST: f32 = 1.0;
+const WIDTH_PER_SHARE_EXPONENT: f32 = 0.5;
+const MIN_HALF_WIDTH_PER_METRE: f32 = 0.002;
 // Metres the sheet draws toward the eye, and more per metre away from it
 // (PULL and PULL_PER_METRE in stream.wgsl).
 const PULL: f32 = 0.15;
@@ -148,7 +169,18 @@ fn valueNoise(p: vec2f) -> f32 {
 @vertex
 fn vs(input: VertexInput) -> VertexOutput {
   var output : VertexOutput;
-  let position = input.position.xyz;
+  let over = normalize(vec3f(input.fall.x, 0.0, input.fall.z) + vec3f(1e-5, 0.0, 0.0));
+  let across = vec3f(-over.z, 0.0, over.x);
+  // Each row's middle, on the stream's path: the swell is read there, as the
+  // ribbon reads it on its centre line, so the two meet at the lip and foot.
+  let centre = input.position.xyz - across * input.uv.x;
+  let widest = max(curtain.halfWidth, MIN_HALF_WIDTH) + DRAWN_MARGIN * curtain.margin;
+  let swell = mix(SWELL_LEAST, SWELL_MOST, valueNoise(centre.xz / SWELL_LENGTH));
+  let half = widest * swell * pow(max(curtain.share, 1e-4), WIDTH_PER_SHARE_EXPONENT);
+  let centreEye = length((uniforms.modelViewMatrix * vec4f(centre, 1.0)).xyz);
+  let drawnHalf = max(half, MIN_HALF_WIDTH_PER_METRE * centreEye);
+  let side = input.uv.x * drawnHalf / widest;
+  let position = centre + across * side;
   let mvSurface = uniforms.modelViewMatrix * vec4f(position, 1.0);
   let eye = length(mvSurface.xyz);
   let pull = min(PULL + PULL_PER_METRE * eye, 0.5 * eye);
@@ -158,11 +190,10 @@ fn vs(input: VertexInput) -> VertexOutput {
   output.motionClip = clip;
   output.motionPreviousClip = motionPreviousClip((uniforms.previousModelViewMatrix * vec4f(position, 1.0)).xyz);
   output.viewPosition = mvSurface.xyz;
-  let over = normalize(vec3f(input.fall.x, 0.0, input.fall.z) + vec3f(1e-5, 0.0, 0.0));
-  let across = vec3f(-over.z, 0.0, over.x);
   output.normal = uniforms.normalMatrix * normalize(cross(across, input.fall));
-  output.uv = input.uv;
+  output.uv = vec2f(side, input.uv.y);
   output.falls = input.falls;
+  output.halfWidth = drawnHalf;
   return output;
 }
 
@@ -211,7 +242,7 @@ fn fs(input: VertexOutput) -> SceneFragment {
   var alpha = mix(glassAlpha, whiteAlpha, white);
 
   let share = saturate(input.falls.y / max(curtain.drop, 1e-3));
-  let half = 0.5 * curtain.width * (1.0 + SPREAD * share);
+  let half = input.halfWidth * (1.0 + SPREAD * share);
   let fray = valueNoise(vec2f(sign(across) * 17.0, left * STREAK_RATE * 0.25) + vec2f(0.0, across / FRAY_WIDTH));
   let edge = half * (1.0 - FRAY * fray);
   alpha *= 1.0 - smoothstep(edge * (1.0 - EDGE_FADE), edge, abs(across));

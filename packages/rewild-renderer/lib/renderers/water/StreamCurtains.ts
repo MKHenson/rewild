@@ -7,6 +7,21 @@ const GRAVITY = 9.8;
 export const MIN_CURTAIN_DROP = 0.5;
 /** Metres the ribbon runs on under each end of a curtain. */
 export const CURTAIN_OVERLAP = 0.5;
+/** Metres each side a stream draws past its width (DRAWN_MARGIN in
+ *  stream.wgsl and curtain.wgsl), and the metres from a run's ends over which
+ *  that grows from none. */
+export const STREAM_DRAWN_MARGIN = 3.5;
+export const STREAM_MARGIN_TAPER = 8;
+
+/** Share of STREAM_DRAWN_MARGIN drawn `here` metres along a run `length`
+ *  metres long: none at its ends. */
+export function drawnMarginShare(here: number, length: number): number {
+  const m = Math.min(
+    Math.max(Math.min(here, length - here), 0) / STREAM_MARGIN_TAPER,
+    1
+  );
+  return m * m * (3 - 2 * m);
+}
 /** Drop per metre from which the water slides down the ground as a curtain,
  *  about 40 degrees, and below which it eases back into the ribbon. */
 export const CLING_SLOPE = 0.85;
@@ -48,8 +63,12 @@ export interface StreamFall {
   end: number;
   /** Cubic metres a second it carries. */
   flow: number;
-  /** Metres across the sheet at its lip. */
+  /** Metres across the water at its lip, without the drawn margin. */
   width: number;
+  /** Share of the stream's flow at the lip. */
+  share: number;
+  /** Share of STREAM_DRAWN_MARGIN the ribbon draws at the lip. */
+  margin: number;
   /** Metres a second the water leaves the lip at, over the ground. */
   speed: number;
   /** Metres from the lip down to the foot. */
@@ -318,6 +337,8 @@ export function streamFalls(stream: PouredStream, speed: number): StreamFall[] {
         end,
         flow: stream.flow * shares[k],
         width: Math.max(stream.width, MIN_DRAWN_WIDTH),
+        share: shares[k],
+        margin: drawnMarginShare(lip, length),
         speed: leave,
         drop,
         lipAlong: lip,
@@ -341,10 +362,18 @@ export function streamFalls(stream: PouredStream, speed: number): StreamFall[] {
   return falls;
 }
 
+/** Metres from the middle of `fall`'s sheet to its edge at the lip, the
+ *  widest the stream ribbon draws there: before the shader's swell and the
+ *  narrowing with the flow's share, which only make it narrower. */
+export function curtainHalfWidth(fall: StreamFall): number {
+  return fall.width / 2 + STREAM_DRAWN_MARGIN * fall.margin;
+}
+
 /**
  * The sheet of `fall` over `stream`'s run: rows at most ROW_STEP metres apart
  * down its middle line, each of columns at most ACROSS_STEP metres apart
- * across it. It widens by SPREAD toward its foot.
+ * across it, curtainHalfWidth either side at the lip. It widens by SPREAD
+ * toward its foot.
  */
 export function buildCurtain(
   stream: PouredStream,
@@ -353,9 +382,10 @@ export function buildCurtain(
   const path = new RunPath(stream.points, fall.start, fall.end);
   const { line } = fall;
   const samples = line.length / 3;
+  const lipHalf = curtainHalfWidth(fall);
   const columns = Math.min(
     MAX_COLUMNS,
-    Math.max(1, Math.ceil((fall.width * (1 + SPREAD)) / ACROSS_STEP))
+    Math.max(1, Math.ceil((2 * lipHalf * (1 + SPREAD)) / ACROSS_STEP))
   );
   const across = columns + 1;
 
@@ -395,9 +425,7 @@ export function buildCurtain(
     const y = line[i * 3 + 1];
     const fallen = fall.y - y;
     const half =
-      (fall.width *
-        (1 + SPREAD * Math.min(Math.max(fallen / fall.drop, 0), 1))) /
-      2;
+      lipHalf * (1 + SPREAD * Math.min(Math.max(fallen / fall.drop, 0), 1));
     for (let c = 0; c < across; c++) {
       const s = -half + (2 * half * c) / columns;
       const o = row * across + c;

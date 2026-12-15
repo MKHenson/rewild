@@ -228,6 +228,16 @@ export const STREAM_EFFECTS = {
     speed: [1, 2.5],
     cone: 1.1,
   },
+  /** Froth tumbling over a curtain's lip, so the stream breaks into the
+   *  sheet instead of meeting it at a line. */
+  lipWhiteWater: {
+    ...SPLASH_EFFECTS.whiteWater,
+    count: [1, 2],
+    lifetime: [0.5, 0.9],
+    size: [0.8, 1.5],
+    spread: 0.4,
+    speed: [0.3, 1],
+  },
   /** Fine mist off a curtain's lip. */
   lipMist: {
     ...SPLASH_EFFECTS.mist,
