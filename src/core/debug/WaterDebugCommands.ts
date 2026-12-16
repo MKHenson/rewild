@@ -108,6 +108,7 @@ export function registerWaterDebugCommands(renderer: Renderer) {
       'the palette weights as read: red, green, blue for types 0, 1, 2; yellow where the four sum to under 0.5',
       'the share of the light behind the water that passes through it, as grey',
       'how far the drawn surface stands from the lens patch near the camera: red above it, green below, full at 2 cm; blue past the patch. Black means they agree',
+      "the sea's tint weights as read: red, green, blue for tints 0, 1, 2 (SeaConfig.tints). Black is clear water",
     ];
     console.log(
       `setWaterRefractionDebug(${mode}) — ${views[mode] ?? 'unknown view'}.`

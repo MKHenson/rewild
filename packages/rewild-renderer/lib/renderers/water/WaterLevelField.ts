@@ -1,6 +1,11 @@
 import { toFloat16, fromFloat16 } from '../../utils/float16';
 import { TERRAIN_METERS_PER_SAMPLE } from '../terrain/MeshGenerator';
-import { MAX_WATER_TYPES, WaterType } from '../terrain/Water';
+import {
+  MAX_WATER_TINTS,
+  MAX_WATER_TYPES,
+  WaterTint,
+  WaterType,
+} from '../terrain/Water';
 import { WATER_MAP_STEP, WaterMap } from '../terrain/WaterMap';
 import { blendWaterOptics } from './UnderWater';
 
@@ -29,12 +34,14 @@ const ROWS_PER_FRAME = 32;
  * world water texel (i0, j0): per texel, the world level and 0..1 coverage
  * into `levels` (rg), and the extinction per metre into `optics` (rgba f16
  * bits). `chunkTexels` is the water map texels a chunk spans; `waterMapAt`
- * gives a chunk's map, or null where it has none. Dry texels hold zero.
+ * gives a chunk's map, or null where it has none. Dry texels hold zero. The
+ * sea's `tints` take the palette's place by the maps' tint weights.
  */
 export function fillWaterLevels(
   waterMapAt: (cx: number, cy: number) => WaterMap | null,
   chunkTexels: number,
   palette: readonly WaterType[],
+  tints: readonly WaterTint[],
   i0: number,
   j0: number,
   size: number,
@@ -43,6 +50,7 @@ export function fillWaterLevels(
   levels: Float32Array,
   optics: Uint16Array,
   weights: Float64Array,
+  tintWeights: Float64Array,
   extinction: Float64Array,
   inScatter: Float64Array
 ): void {
@@ -82,7 +90,21 @@ export function fillWaterLevels(
         weights.fill(0);
         weights[0] = 1;
       } else for (let c = 0; c < MAX_WATER_TYPES; c++) weights[c] /= total;
-      blendWaterOptics(palette, weights, extinction, inScatter);
+      let tinted = 0;
+      for (let c = 0; c < MAX_WATER_TINTS; c++) {
+        tintWeights[c] = water.tintWeights[t * 4 + c] / 255;
+        tinted += tintWeights[c];
+      }
+      if (tinted > 1)
+        for (let c = 0; c < MAX_WATER_TINTS; c++) tintWeights[c] /= tinted;
+      blendWaterOptics(
+        palette,
+        weights,
+        tints,
+        tintWeights,
+        extinction,
+        inScatter
+      );
       for (let c = 0; c < 3; c++) optics[g * 4 + c] = toFloat16(extinction[c]);
     }
   }
@@ -102,6 +124,7 @@ export class WaterLevelField {
   );
   private optics = new Uint16Array(WATER_LEVEL_TEXELS * WATER_LEVEL_TEXELS * 4);
   private weights = new Float64Array(MAX_WATER_TYPES);
+  private tintWeights = new Float64Array(MAX_WATER_TINTS);
   private extinction = new Float64Array(3);
   private inScatter = new Float64Array(3);
   private centreX = 0;
@@ -156,7 +179,8 @@ export class WaterLevelField {
     eyeZ: number,
     chunkTexels: number,
     waterMapAt: (cx: number, cy: number) => WaterMap | null,
-    palette: readonly WaterType[]
+    palette: readonly WaterType[],
+    tints: readonly WaterTint[]
   ): void {
     if (!chunkTexels) return;
     this.age += deltaSeconds;
@@ -181,6 +205,7 @@ export class WaterLevelField {
       waterMapAt,
       chunkTexels,
       palette,
+      tints,
       i0,
       j0,
       size,
@@ -189,6 +214,7 @@ export class WaterLevelField {
       this.levels,
       this.optics,
       this.weights,
+      this.tintWeights,
       this.extinction,
       this.inScatter
     );

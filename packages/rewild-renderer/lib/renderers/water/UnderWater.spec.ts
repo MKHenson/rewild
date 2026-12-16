@@ -1,4 +1,5 @@
 import { LAKE, OCEAN } from '../terrain/Water';
+import { KELP_WATER } from '../terrain/biomes/WaterBiomes';
 import { WaterMap } from '../terrain/WaterMap';
 import { toFloat16 } from '../../utils/float16';
 import {
@@ -34,6 +35,8 @@ function flatMap(): WaterMap {
     flow: new Int8Array(texels * 2),
     shore: new Uint8Array(texels),
     wet: new Uint8Array(texels),
+    tintWeights: new Uint8Array(texels * 4),
+    surf: new Uint8Array(texels).fill(255),
     bodies: [],
   };
 }
@@ -97,7 +100,14 @@ describe('blendWaterOptics', () => {
   it('blends absorption plus turbidity, and the in-water glow, by weight', () => {
     const extinction = new Float64Array(3);
     const inScatter = new Float64Array(3);
-    blendWaterOptics([OCEAN, LAKE], [0.5, 0.5, 0, 0], extinction, inScatter);
+    blendWaterOptics(
+      [OCEAN, LAKE],
+      [0.5, 0.5, 0, 0],
+      [],
+      [0, 0, 0, 0],
+      extinction,
+      inScatter
+    );
     expect(extinction[0]).toBeCloseTo(
       0.5 * (OCEAN.absorption[0] + OCEAN.turbidity) +
         0.5 * (LAKE.absorption[0] + LAKE.turbidity)
@@ -105,6 +115,28 @@ describe('blendWaterOptics', () => {
     expect(inScatter[2]).toBeCloseTo(
       0.5 * OCEAN.inScatter[2] + 0.5 * LAKE.inScatter[2]
     );
+  });
+
+  it('gives a tint the share of the water its weight takes', () => {
+    const extinction = new Float64Array(3);
+    const inScatter = new Float64Array(3);
+    blendWaterOptics(
+      [OCEAN],
+      [1, 0, 0, 0],
+      [KELP_WATER],
+      [0.25, 0, 0, 0],
+      extinction,
+      inScatter
+    );
+    for (let c = 0; c < 3; c++) {
+      expect(extinction[c]).toBeCloseTo(
+        0.75 * (OCEAN.absorption[c] + OCEAN.turbidity) +
+          0.25 * (KELP_WATER.absorption[c] + KELP_WATER.turbidity)
+      );
+      expect(inScatter[c]).toBeCloseTo(
+        0.75 * OCEAN.inScatter[c] + 0.25 * KELP_WATER.inScatter[c]
+      );
+    }
   });
 });
 
@@ -117,6 +149,7 @@ describe('UnderWater.update', () => {
       device,
       query,
       [OCEAN],
+      [],
       0,
       LEVEL + 1,
       0,
@@ -132,6 +165,7 @@ describe('UnderWater.update', () => {
       device,
       query,
       [OCEAN],
+      [],
       0,
       LEVEL + WAVE_REACH + 1,
       0,
@@ -151,6 +185,7 @@ describe('UnderWater.update', () => {
       device,
       makeQuery(null),
       [OCEAN],
+      [],
       0,
       0,
       0,
@@ -172,6 +207,7 @@ describe('UnderWater.update', () => {
       device,
       makeQuery(flatMap()),
       [OCEAN],
+      [],
       3,
       2,
       -1,
@@ -216,6 +252,7 @@ describe('UnderWater.update', () => {
       device,
       makeQuery(flatMap()),
       [OCEAN],
+      [],
       3,
       2,
       -1,

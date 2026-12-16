@@ -1,4 +1,5 @@
 import type { ClimateConfig } from './Biomes';
+import type { NoiseSelector, Selector } from './biomes/BiomeTypes';
 
 // The water palette — what each kind of water looks like and how it moves.
 //
@@ -40,6 +41,41 @@ export interface WaterType {
   // 0..1: strength of the detail normal maps.
   normalStrength: number;
 }
+
+// A tint a sea biome gives its water: optics that take the place of the water
+// type's where the tint has weight. Generation places it per water map texel
+// (crates/terrain/src/sea.rs), by the biome's weight, `depth` and `noise`.
+export interface WaterTint {
+  // What SeaBiomeParams.tint names.
+  name: string;
+  // As WaterType's.
+  scatter: Rgb;
+  inScatter: Rgb;
+  absorption: Rgb;
+  turbidity: number;
+  // Metres of water from the bed to the surface. Without it, any depth.
+  depth?: Selector;
+  // Patches of tinted water, with clear water between them.
+  noise?: NoiseSelector;
+  // A ragged edge where the tint fades out, in place of the smooth ramp of
+  // its biome's weight and `depth`.
+  edge?: EdgeNoise;
+}
+
+// Moves an edge off a smooth ramp onto a noise field: the ramp covers fully
+// where it passes the field's threshold there, and not at all below it. A
+// full ramp still covers everywhere and an empty one nowhere.
+export interface EdgeNoise {
+  // Size of the edge's wiggles, in sample units.
+  scale: number;
+  seedSalt: number;
+  // 0..1: how much of the ramp each step of the edge blends over. Small is
+  // a crisp edge.
+  width: number;
+}
+
+// The water map holds tint weights in one RGBA8 texel.
+export const MAX_WATER_TINTS = 4;
 
 export const OCEAN_WATER = 'ocean';
 export const LAKE_WATER = 'lake';
@@ -158,6 +194,16 @@ export function validateWaterPalette(climate: ClimateConfig): void {
     )
       throw new Error(
         `Water type '${type.name}' waveResponse, foam, lapping and normalStrength must be within 0..1.`
+      );
+  }
+
+  // Generation checks the tints' names and count; their colours are only
+  // read here.
+  for (const tint of climate.sea?.tints ?? []) {
+    const colours = [...tint.scatter, ...tint.inScatter, ...tint.absorption];
+    if (colours.some((c) => !(c >= 0)) || !(tint.turbidity >= 0))
+      throw new Error(
+        `Water tint '${tint.name}' scatter, in-scatter, absorption and turbidity must not be negative.`
       );
   }
 

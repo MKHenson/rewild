@@ -344,6 +344,11 @@ impl HeightGenerator {
         &self.climate
     }
 
+    /// The world's simplex noise, which the climate's noise selectors read.
+    pub fn simplex(&self) -> &Simplex {
+        &self.simplex
+    }
+
     pub fn seed(&self) -> f64 {
         self.seed
     }

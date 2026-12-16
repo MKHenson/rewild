@@ -54,6 +54,12 @@ export interface WaterMap {
   shore: Uint8Array;
   /** 1 where water stands: covered, over ground below the level. */
   wet: Uint8Array;
+  /** RGBA8 weights over the sea's tints (SeaConfig.tints). Clear water takes
+   *  what they leave. */
+  tintWeights: Uint8Array;
+  /** 0..255: scale on the surf's strength (SeaBiomeParams.surf), 255 for
+   *  full surf. */
+  surf: Uint8Array;
   /** The record of every body that covers a texel here. */
   bodies: WaterBody[];
 }
@@ -216,6 +222,8 @@ export function buildWaterMap(
     flow: new Int8Array(size * size * 2),
     shore: built.takeShore(),
     wet: built.takeWet(),
+    tintWeights: built.takeTintWeights(),
+    surf: built.takeSurf(),
     bodies,
   };
   built.free();
@@ -234,6 +242,8 @@ export function waterMapTransferables(water: WaterMap | null): ArrayBuffer[] {
     water.flow.buffer,
     water.shore.buffer,
     water.wet.buffer,
+    water.tintWeights.buffer,
+    water.surf.buffer,
   ] as ArrayBuffer[];
 }
 

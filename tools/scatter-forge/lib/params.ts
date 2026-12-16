@@ -416,6 +416,7 @@ export const PARAM_SPEC = {
   alignToNormal: { type: 'number', default: 0, byType: { clump: CLUMP_ALIGN_TO_NORMAL, crown: null, kelp: 0, rock: 1, pebble: 1 }, help: 'ScatterLayer alignToNormal, 0..1: how far each copy is laid onto the slope. 0 stands upright, 1 lies flush with the ground. A crown with a stem stands upright and one without takes the clump default. A wide clump patch wants 1, or its downhill rim floats.' },
   scaleMin: { type: 'number', default: 0.8, byType: { clump: 0.75, rock: 0.6, pebble: 0.7 }, help: 'Lower bound of the emitted scale jitter.' },
   scaleMax: { type: 'number', default: 1.25, help: 'Upper bound of the emitted scale jitter.', byType: { clump: 1.3, rock: 1.6, pebble: 1.4 } },
+  positionJitter: { type: 'number', default: 1, help: 'ScatterJitter position, 0..1: the share of its placement cell, about the centre, a copy may stand in. Neighbours of one layer then stay (1 - positionJitter) × 2 × footprint apart. 1 uses the whole cell, where neighbours can touch, and is left out of the entry.' },
 
   textureSize: { type: 'int', default: 1024, byType: { clump: 2048, crown: 2048, kelp: 1024, pebble: 128 }, help: "Edge of the square texture template, and the long edge of the bark one; an authored bark keeps its shape and is reduced to fit. A clump or frond atlas holds every stamp, so it starts larger. A stone's chart is half this edge: a rock is one block of six charts, and a cluster is one block per pebble, so a pebble's charts are small and there are many.", texture: true },
   barkTextureSize: { type: 'int', default: 0, help: 'Long edge of the bark map in pixels, so the bark and the leaf atlas can differ. 0 follows textureSize.', texture: true, types: [...WOODY, 'kelp'] },
@@ -886,6 +887,9 @@ function validate(params: Params): void {
     throw new Error('scaleMax must not be below scaleMin.');
 
   if (params.footprint < 0) throw new Error(`footprint must not be negative, got ${params.footprint}.`);
+
+  if (!(params.positionJitter >= 0 && params.positionJitter <= 1))
+    throw new Error(`positionJitter must be within 0..1, got ${params.positionJitter}.`);
 
   if (params.previewAngles !== 1 && params.previewAngles !== 4)
     throw new Error(`previewAngles must be 1 or 4, got ${params.previewAngles}.`);

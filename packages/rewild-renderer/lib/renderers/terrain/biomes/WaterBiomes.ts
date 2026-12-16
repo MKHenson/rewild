@@ -1,8 +1,10 @@
 // The biomes under water, ocean and lake: their zones, beds, plants and creatures.
-import { LAKE_WATER, OCEAN_WATER } from '../Water';
+import { LAKE_WATER, OCEAN_WATER, WaterTint } from '../Water';
 import type {
   BiomeCreatures,
+  NoiseSelector,
   SeaBiomeParams,
+  SelectorBand,
   SeaConfig,
   SeaScatter,
   SeaZone,
@@ -150,6 +152,60 @@ export const SEA_ZONES: SeaZone[] = [
   },
 ];
 
+// Water tints. The water map holds one every 8 m, so a noise patch needs
+// several of them: scales here are 15+ samples (30+ m).
+
+// Where the tint fades with depth: whole to a metre and a half, gone by 4 m,
+// so it sits in the shallows and the deeper hollows run clear.
+const SHALLOW_TINT: SelectorBand = { from: 4, to: 1.5 };
+
+// About half the pools tinted, with clear patches between. A narrow band
+// keeps the patches' edges crisp, so they do not read as cloud shadows.
+const POOL_PATCHES: NoiseSelector = {
+  scale: 15,
+  seedSalt: 223,
+  band: { from: 0.45, to: 0.55 },
+};
+
+// Algae in the rock pools: green goes furthest and blue least, so the sand
+// under a few hand-widths of water reads yellow-green. Little silt, so the
+// water brightens with the algae rather than greys.
+export const ROCK_POOL_ALGAE: WaterTint = {
+  name: 'rock-pool-algae',
+  scatter: [0.03, 0.045, 0.012],
+  inScatter: [0.07, 0.1, 0.03],
+  absorption: [0.35, 0.12, 0.8],
+  turbidity: 0.15,
+  depth: SHALLOW_TINT,
+  noise: POOL_PATCHES,
+};
+
+// Warm rock pools: a little sand stirred up, close to clear.
+export const ROCK_POOL_SAND: WaterTint = {
+  name: 'rock-pool-sand',
+  scatter: [0.015, 0.03, 0.035],
+  inScatter: [0.04, 0.1, 0.12],
+  absorption: [0.4, 0.07, 0.07],
+  turbidity: 0.1,
+  depth: SHALLOW_TINT,
+  noise: POOL_PATCHES,
+};
+
+// Water through a kelp forest, a little green and hazy with drifting matter:
+// the bed fades within about 5 m, against 9 m in the open sea. The forest's
+// own edge follows the shelf's smooth depth, so the tint thins over the whole
+// slope, from 4 m to 20 m. A soft edge field wobbles that fade in 80 m
+// wiggles, so it does not run along one depth.
+export const KELP_WATER: WaterTint = {
+  name: 'kelp-forest',
+  scatter: [0.005, 0.024, 0.02],
+  inScatter: [0.015, 0.075, 0.07],
+  absorption: [0.48, 0.08, 0.1],
+  turbidity: 0.12,
+  depth: { from: 20, to: 4 },
+  edge: { scale: 40, seedSalt: 227, width: 0.6 },
+};
+
 // Sea biomes take the bed over a metre and a half below the waterline, so the
 // beach's wet sand and the land's waterline rules keep the edge. Lakes have no
 // beach, so their bed runs to the waterline.
@@ -290,12 +346,17 @@ export function seagrassMeadow(sand: string): SeaBiomeParams {
   };
 }
 
-export function kelpForest(sand: string, rock: string): SeaBiomeParams {
+export function kelpForest(
+  sand: string,
+  rock: string,
+  tint?: string
+): SeaBiomeParams {
   return {
     name: 'kelp-forest',
     layers: rockySand(sand, rock, 0.55),
     scatter: [...KELP, BED_PEBBLES],
     creatures: [SARDINES, GREAT_WHITES, ORCAS],
+    tint,
   };
 }
 
@@ -335,58 +396,92 @@ export function openOcean(bed: string): SeaBiomeParams {
   };
 }
 
-// Sugar kelp in stands among the rock pools, and feather boa in the deeper
-// hollows.
+// Thick stands of kelp among the rock pools, and feather boa in the deeper
+// hollows: dense where they grow, over about two thirds of the pools.
 const POOL_KELP: SeaScatter[] = [
   {
     layer: 'kelp_01',
-    density: 0.45,
+    density: 0.9,
     waterDepth: [
       { from: 0.2, to: 0.4 },
       { from: 4, to: 3 },
     ],
-    noise: { scale: 14, seedSalt: 199, band: { from: 0.45, to: 0.6 } },
+    noise: { scale: 14, seedSalt: 199, band: { from: 0.3, to: 0.4 } },
   },
   {
     layer: 'kelp_boa_01',
-    density: 0.45,
+    density: 0.9,
     waterDepth: [
       { from: 1.5, to: 2.2 },
       { from: 6, to: 5 },
     ],
-    noise: { scale: 20, seedSalt: 211, band: { from: 0.5, to: 0.65 } },
+    noise: { scale: 20, seedSalt: 211, band: { from: 0.35, to: 0.45 } },
   },
 ];
 
-// Sand over the shallows' hills, with round stones in clusters, the tallest
-// standing clear of the water, the odd boulder to climb and, in a cool sea,
-// kelp in stands.
+// Rock pools sit behind the stones and reefs that break the swell, so only
+// part of the surf reaches them.
+const ROCK_POOL_SURF = 0.4;
+
+// Sand over the shallows' hills, packed with stone in three sizes: large
+// stones over most of the pools, the tallest standing clear of the water,
+// medium ones between them and small cobbles between those. Each size keeps
+// its own kind apart (jitter.position in the library), and a smaller stone
+// against a larger reads as one resting on it. In a cool sea, kelp grows in
+// stands. `rock` shows through the sand in patches about 50 m across,
+// mottles the sand between them every dozen metres or so, and covers the
+// humps' steep sides. The sand keeps what the rock leaves. `stones` are the
+// large and medium pool stone layers, `cobbles` the small one. `tint` names
+// the sea's tint over the pools.
 export function rockPools(
   sand: string,
-  stones: string[],
-  kelp: boolean
+  rock: string,
+  stones: { large: string; medium: string },
+  cobbles: string,
+  kelp: boolean,
+  tint?: string
 ): SeaBiomeParams {
   return {
     name: ROCK_POOLS,
-    layers: [{ material: sand }],
-    scatter: [
-      ...stones.map((layer, i) => ({
-        layer,
-        density: 0.09,
-        slope: { from: 28, to: 14 },
-        waterDepth: { from: 3.5, to: 2.5 },
-        noise: { scale: 30, seedSalt: 193 + i, band: { from: 0.35, to: 0.55 } },
-      })),
+    layers: [
+      { material: sand },
       {
-        layer: 'granite_01',
-        density: 0.18,
-        waterDepth: { from: 3, to: 2 },
-        noise: { scale: 60, seedSalt: 197, band: { from: 0.75, to: 0.85 } },
+        material: rock,
+        noise: { scale: 6, seedSalt: 239, band: { from: 0.55, to: 0.7 } },
+      },
+      {
+        material: rock,
+        noise: { scale: 25, seedSalt: 241, band: { from: 0.4, to: 0.55 } },
+      },
+      { material: rock, slope: { from: 10, to: 20 } },
+    ],
+    scatter: [
+      {
+        layer: stones.large,
+        density: 1,
+        slope: { from: 32, to: 18 },
+        waterDepth: { from: 4.5, to: 3.5 },
+        noise: { scale: 30, seedSalt: 193, band: { from: 0.25, to: 0.32 } },
+      },
+      {
+        layer: stones.medium,
+        density: 0.9,
+        slope: { from: 32, to: 18 },
+        waterDepth: { from: 4.5, to: 3.5 },
+        noise: { scale: 18, seedSalt: 197, band: { from: 0.2, to: 0.3 } },
+      },
+      {
+        layer: cobbles,
+        density: 1,
+        waterDepth: { from: 4.5, to: 3.5 },
+        noise: { scale: 12, seedSalt: 233, band: { from: 0.2, to: 0.3 } },
       },
       { ...SEAGRASS, density: 0.2 },
       ...(kelp ? POOL_KELP : []),
     ],
     creatures: [CRABS, { ...SARDINE_SHOALS, density: 10 }],
+    tint,
+    surf: ROCK_POOL_SURF,
   };
 }
 
@@ -417,18 +512,22 @@ export const DEFAULT_SEA: SeaConfig = {
   zones: SEA_ZONES,
   biomes: [
     seagrassMeadow('aerial_beach_01'),
-    kelpForest('aerial_beach_01', 'aerial_rocks_01'),
+    kelpForest('aerial_beach_01', 'aerial_rocks_01', KELP_WATER.name),
     coralReef('aerial_beach_01', 'aerial_rocks_01'),
     sandFlats('aerial_beach_01'),
     openOcean('aerial_beach_01'),
     lakeBed('aerial_rocks_01'),
     rockPools(
       'aerial_beach_01',
-      ['river_granite_01', 'river_granite_02'],
-      true
+      'aerial_rocks_01',
+      { large: 'river_granite_01', medium: 'river_granite_02' },
+      'granite_pebble_01',
+      true,
+      ROCK_POOL_ALGAE.name
     ),
     strand('aerial_beach_01'),
   ],
+  tints: [ROCK_POOL_ALGAE, KELP_WATER],
   // shallows, shelf, slope, open, lake, rock pools, strand
   cells: [
     [0, 1, 3, 4, 5, 6, 7],
@@ -447,9 +546,17 @@ export const ARID_SEA: SeaConfig = {
     sandFlats('aerial_beach_02'),
     openOcean('aerial_beach_02'),
     lakeBed('sand_01', 'tiger_rock_1k'),
-    rockPools('aerial_beach_02', ['river_tan_01', 'river_tan_02'], false),
+    rockPools(
+      'aerial_beach_02',
+      'tiger_rock_1k',
+      { large: 'river_tan_01', medium: 'river_tan_02' },
+      'sandstone_cobbles_01',
+      false,
+      ROCK_POOL_SAND.name
+    ),
     strand('aerial_beach_02'),
   ],
+  tints: [ROCK_POOL_SAND],
   cells: [
     [0, 1, 2, 3, 4, 5, 6],
     [0, 1, 2, 3, 4, 5, 6],

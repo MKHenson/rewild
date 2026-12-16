@@ -180,6 +180,13 @@ describe('validateScatterLayers', () => {
     );
   });
 
+  it('rejects a jitter position outside 0..1', () => {
+    expectInvalid(
+      { jitter: { scale: { from: 1, to: 1 }, position: 1.5 } },
+      /jitter position must be within 0\.\.1/
+    );
+  });
+
   it('accepts an ascending LOD chain', () => {
     withLayers({ test: layer({ lodDistances: [40, 90] }) }, () =>
       expect(() => validateScatterLayers()).not.toThrow()

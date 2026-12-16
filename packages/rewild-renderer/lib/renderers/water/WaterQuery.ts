@@ -1,4 +1,4 @@
-import { MAX_WATER_TYPES } from '../terrain/Water';
+import { MAX_WATER_TINTS, MAX_WATER_TYPES } from '../terrain/Water';
 import { WaterMap } from '../terrain/WaterMap';
 import {
   STREAM_SURFACE_SINK,
@@ -41,6 +41,8 @@ export interface WaterQuerySample {
   coverage: number;
   /** Weights over the water palette, summing to 1. */
   typeWeights: Float64Array;
+  /** Weights over the sea's tints, summing to at most 1. */
+  tintWeights: Float64Array;
   /** The body that owns the nearest texel; NO_BODY with no water map. */
   bodyId: number;
   /** Flow direction, -1..1 per axis. Zero is still water. */
@@ -64,6 +66,7 @@ export function createWaterQuerySample(): WaterQuerySample {
     mapDepth: 0,
     coverage: 0,
     typeWeights: new Float64Array(MAX_WATER_TYPES),
+    tintWeights: new Float64Array(MAX_WATER_TINTS),
     bodyId: NO_BODY,
     flowX: 0,
     flowZ: 0,
@@ -81,6 +84,7 @@ function setDry(out: WaterQuerySample, ground: number) {
   out.mapDepth = 0;
   out.coverage = 0;
   out.typeWeights.fill(0);
+  out.tintWeights.fill(0);
   out.bodyId = NO_BODY;
   out.flowX = 0;
   out.flowZ = 0;
@@ -91,8 +95,8 @@ function setDry(out: WaterQuerySample, ground: number) {
 
 /**
  * Reads `water` at texel coordinates (`fx`, `fy`) as the water shader does:
- * level, its heights, coverage, type weights, flow and shore distance filtered
- * bilinearly, the weights then normalised, and the body from the nearest
+ * level, its heights, coverage, type and tint weights, flow and shore distance
+ * filtered bilinearly, the type weights then normalised, and the body from the nearest
  * texel. Fills every field of `out` but ground, depth, wet, waveHeight and
  * surface.
  */
@@ -121,7 +125,7 @@ export function sampleWaterMap(
   const t01 = x0 + y1 * size;
   const t11 = x1 + y1 * size;
 
-  const { level, heights, coverage, typeWeights, flow } = water;
+  const { level, heights, coverage, typeWeights, tintWeights, flow } = water;
   const relLevel =
     fromFloat16(level[t00]) * w00 +
     fromFloat16(level[t10]) * w10 +
@@ -158,6 +162,21 @@ export function sampleWaterMap(
     out.typeWeights.fill(0);
     out.typeWeights[0] = 1;
   }
+
+  let tinted = 0;
+  for (let c = 0; c < MAX_WATER_TINTS; c++) {
+    const weight =
+      (tintWeights[t00 * 4 + c] * w00 +
+        tintWeights[t10 * 4 + c] * w10 +
+        tintWeights[t01 * 4 + c] * w01 +
+        tintWeights[t11 * 4 + c] * w11) /
+      255;
+    out.tintWeights[c] = weight;
+    tinted += weight;
+  }
+  // As water.wgsl: the tints take at most the whole of the water.
+  if (tinted > 1)
+    for (let c = 0; c < MAX_WATER_TINTS; c++) out.tintWeights[c] /= tinted;
 
   out.flowX =
     (flow[t00 * 2] * w00 +
@@ -306,6 +325,7 @@ export class WaterQuery {
     out.mapDepth = out.depth;
     out.coverage = stream.coverage;
     out.typeWeights.fill(0);
+    out.tintWeights.fill(0);
     const type = this.source.streamType ?? -1;
     if (type >= 0) out.typeWeights[type] = 1;
     out.bodyId = STREAM_BODY;

@@ -98,6 +98,14 @@ export function colliderFor(params: Params, skeleton: Skeleton): PhysicsShape {
  * plant the player walks through wants none, the way a clump never has one.
  */
 /**
+ * The jitter's position share, left out at 1 so a layer that uses the whole
+ * cell keeps the entry it always had.
+ */
+function positionJitter(params: Params): { position?: number } {
+  return params.positionJitter < 1 ? { position: params.positionJitter } : {};
+}
+
+/**
  * A clump's layer: no collider, laid partly onto the slope, and an impostor
  * only when the file sets one.
  *
@@ -129,6 +137,7 @@ export function clumpLayer(params: Params, metrics: ClumpMetrics): ScatterLayer 
       scale: { from: params.scaleMin, to: params.scaleMax },
       yaw: { from: 0, to: 360 },
       tilt: clumpTilt(metrics),
+      ...positionJitter(params),
     },
     alignToNormal: params.alignToNormal,
     yOffset: round(clumpOffset(metrics) + params.yOffset, 3),
@@ -205,7 +214,7 @@ export function scatterLayer(params: Params, skeleton: Skeleton): ScatterLayer {
     ...(params.lods.length ? { lodDistances: params.lods.map((tier) => tier.distance) } : {}),
     cullDistance: params.cullDistance,
     impostor: { ...(params.impostor ?? IMPOSTOR_DEFAULT), fromDistance: impostorDistance(params) },
-    jitter: { scale: { from: params.scaleMin, to: params.scaleMax }, yaw: { from: 0, to: 360 }, tilt: 3 },
+    jitter: { scale: { from: params.scaleMin, to: params.scaleMax }, yaw: { from: 0, to: 360 }, tilt: 3, ...positionJitter(params) },
     alignToNormal: params.alignToNormal,
     ...(params.yOffset ? { yOffset: params.yOffset } : {}),
     footprint,
@@ -256,7 +265,7 @@ export function kelpLayer(params: Params, metrics: KelpMetrics): ScatterLayer {
     name: params.name.replace(/-/g, '_'),
     geometryId: params.name,
     cullDistance: params.cullDistance,
-    jitter: { scale: { from: params.scaleMin, to: params.scaleMax }, yaw: { from: 0, to: 360 }, tilt: 6 },
+    jitter: { scale: { from: params.scaleMin, to: params.scaleMax }, yaw: { from: 0, to: 360 }, tilt: 6, ...positionJitter(params) },
     alignToNormal: params.alignToNormal,
     yOffset: round(params.yOffset - params.holdfastHeight * 0.3, 3),
     footprint: params.footprint > 0 ? params.footprint : round(Math.max(0.4, metrics.spread * 0.9), 1),
@@ -295,7 +304,7 @@ export function rockLayer(params: Params, rock: Rock): ScatterLayer {
     ...(params.lods.length ? { lodDistances: params.lods.map((tier) => tier.distance) } : {}),
     cullDistance: params.cullDistance,
     ...(params.impostor ? { impostor: { ...params.impostor, fromDistance: impostorDistance(params) } } : {}),
-    jitter: { scale: { from: params.scaleMin, to: params.scaleMax }, yaw: { from: 0, to: 360 }, tilt: 8 },
+    jitter: { scale: { from: params.scaleMin, to: params.scaleMax }, yaw: { from: 0, to: 360 }, tilt: 8, ...positionJitter(params) },
     alignToNormal: params.alignToNormal,
     yOffset: round(params.yOffset - metrics.height * ROCK_SINK),
     footprint: params.footprint > 0 ? params.footprint : round(Math.max(0.3, span * 0.8), 1),
@@ -355,6 +364,7 @@ export function pebbleLayer(params: Params, metrics: ClusterMetrics): ScatterLay
       scale: { from: params.scaleMin, to: params.scaleMax },
       yaw: { from: 0, to: 360 },
       tilt: Math.max(2, Math.min(12, tilt)),
+      ...positionJitter(params),
     },
     alignToNormal: params.alignToNormal,
     // Each pebble already beds into the mesh by its own share of its height.

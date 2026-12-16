@@ -41,6 +41,36 @@ pub struct SeaConfig {
     pub biomes: Vec<SeaBiome>,
     /// `cells[temperatureBand][zone]` is an index into `biomes`.
     pub cells: Vec<Vec<i64>>,
+    /// Tints the sea biomes give their water, at most `MAX_WATER_TINTS`.
+    #[serde(default, deserialize_with = "or_default")]
+    pub tints: Vec<WaterTint>,
+}
+
+/// A tint over the water of a sea biome. Its colours are the renderer's
+/// concern; this side places it.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct WaterTint {
+    pub name: String,
+    /// Metres of water from the bed to the surface.
+    pub depth: Option<Selector>,
+    /// Patches of tinted water, with clear water between them.
+    pub noise: Option<NoiseSelector>,
+    /// A ragged edge where the tint fades out.
+    pub edge: Option<EdgeNoise>,
+}
+
+/// Moves an edge off a smooth ramp onto a noise field: a ramp's value `w`
+/// covers fully where it passes the field's threshold there, and not at all
+/// below it. The threshold runs over `0..1 - width`, so a full ramp still
+/// covers everywhere and an empty one nowhere.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct EdgeNoise {
+    pub scale: f64,
+    pub seed_salt: f64,
+    /// 0..1: how much of the ramp each step of the edge blends over.
+    pub width: f64,
 }
 
 /// One column of the sea's cells. Its weight is the product of its selectors,
@@ -73,6 +103,11 @@ pub struct SeaBiome {
     /// What grows on the bed. Every rule grows under water.
     #[serde(default, deserialize_with = "or_default")]
     pub scatter: Vec<ScatterRule>,
+    /// The name of the `SeaConfig::tints` entry over this biome's water.
+    /// Without it, the water stays clear.
+    pub tint: Option<String>,
+    /// 0..1: scale on the strength of the surf over this biome. Without it, 1.
+    pub surf: Option<f64>,
 }
 
 #[derive(Deserialize, Clone, Debug)]

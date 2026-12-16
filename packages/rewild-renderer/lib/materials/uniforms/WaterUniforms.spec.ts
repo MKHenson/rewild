@@ -1,22 +1,24 @@
 import { LAKE, OCEAN } from '../../renderers/terrain/Water';
+import { KELP_WATER } from '../../renderers/terrain/biomes/WaterBiomes';
 import { packWaterParams } from './WaterUniforms';
 
 describe('packWaterParams', () => {
-  const packed = packWaterParams([OCEAN, LAKE], 61, {
+  const packed = packWaterParams([OCEAN, LAKE], [KELP_WATER], 61, {
     originX: 480,
     originZ: -960,
     baseLevel: 12.5,
   });
 
   it('matches the WaterParams struct size', () => {
-    // 16-byte header, two arrays of four vec4f, then the base level padded to 16.
-    expect(packed.byteLength).toBe(16 + 64 + 64 + 16);
+    // 16-byte header, four arrays of four vec4f, then the base level padded
+    // to 16.
+    expect(packed.byteLength).toBe(16 + 64 * 4 + 16);
   });
 
   it('writes the grid placement', () => {
     expect(packed[2]).toBe(480);
     expect(packed[3]).toBe(-960);
-    expect(packed[36]).toBe(12.5);
+    expect(packed[68]).toBe(12.5);
   });
 
   it('writes the texel count and a calm roughness', () => {
@@ -38,8 +40,20 @@ describe('packWaterParams', () => {
     }
   });
 
+  it('packs scatter, absorption and turbidity per tint slot', () => {
+    expect(Array.from(packed.subarray(36, 39))).toEqual(
+      KELP_WATER.scatter.map(Math.fround)
+    );
+    expect(Array.from(packed.subarray(52, 55))).toEqual(
+      KELP_WATER.absorption.map(Math.fround)
+    );
+    expect(packed[55]).toBe(Math.fround(KELP_WATER.turbidity));
+  });
+
   it('leaves unused slots empty', () => {
     expect(Array.from(packed.subarray(12, 20))).toEqual(new Array(8).fill(0));
     expect(Array.from(packed.subarray(28, 36))).toEqual(new Array(8).fill(0));
+    expect(Array.from(packed.subarray(40, 52))).toEqual(new Array(12).fill(0));
+    expect(Array.from(packed.subarray(56, 68))).toEqual(new Array(12).fill(0));
   });
 });

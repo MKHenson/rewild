@@ -143,7 +143,7 @@ fn shoreWave(rest: vec2f, depth: f32, resolution: f32) -> ShoreWave {
     );
     out.variance += amplitude * amplitude * 0.5;
   }
-  let whitewater = smoothstep(SHORE_FOAM_CALM, SHORE_FOAM_FULL, waves.shoreSize.x) * mix(1.0, SHORE_FOAM_SPENT, state.spent);
+  let whitewater = smoothstep(SHORE_FOAM_CALM, SHORE_FOAM_FULL, state.swell) * mix(1.0, SHORE_FOAM_SPENT, state.spent);
   out.foam = saturate(out.foam * breaking * state.fade * state.variation * whitewater * SHORE_FOAM_AMOUNT);
   return out;
 }

@@ -16,12 +16,14 @@ export const REEDS: BiomeScatter = {
 };
 
 // Round stones in a stream's bed, gathered in runs along it. A round stone
-// does not stay on a steep stretch, so they thin out where the bed drops.
+// does not stay on a steep stretch, so they thin out where the bed drops. The
+// stones keep a footprint apart (jitter.position in the library), so a dense
+// rule still leaves room between them.
 export function streamStones(layers: string[]): BiomeScatter[] {
   return layers.map((layer) => ({
     layer,
     waterType: STREAM_WATER,
-    density: 0.4,
+    density: 1,
     slope: { from: 28, to: 14 },
     underwater: true,
     noise: { scale: 40, seedSalt: 181, band: { from: 0.15, to: 0.35 } },
@@ -30,12 +32,13 @@ export function streamStones(layers: string[]): BiomeScatter[] {
 
 // Round stones in clusters from a lake's shore out into the water: the
 // shallow ones stand out far enough to climb onto, the deeper ones lie on
-// the bed.
+// the bed. The stones keep a footprint apart (jitter.position in the
+// library), so a dense rule still leaves room between them.
 export function lakeStones(layers: string[]): BiomeScatter[] {
   return layers.map((layer) => ({
     layer,
     waterType: LAKE_WATER,
-    density: 0.15,
+    density: 0.6,
     slope: { from: 28, to: 12 },
     waterDepth: [
       { from: -2, to: -1 },
