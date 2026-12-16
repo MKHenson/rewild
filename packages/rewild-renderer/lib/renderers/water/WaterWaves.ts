@@ -47,7 +47,7 @@ export interface WaveFrame {
   shoreDebug: boolean;
   /** A water.wgsl refractionDebug view in place of the water: 0 off, 1 the
    *  depth facts, 2 the type weights, 3 the light that passes through, 4 the
-   *  lens patch, 5 the tint weights. */
+   *  lens patch, 5 the tint weights, 6 the cover weights. */
   refractionDebug?: number;
   /** Paints the distance to dry ground instead of the water (water.wgsl
    *  shoreDistanceDebug). */

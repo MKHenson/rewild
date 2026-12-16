@@ -55,6 +55,7 @@ function makeMap(): WaterMap {
     wet: new Uint8Array(texels),
     tintWeights: new Uint8Array(texels * 4),
     surf: new Uint8Array(texels).fill(255),
+    coverWeights: new Uint8Array(texels * 4),
     bodies: [],
   };
 }

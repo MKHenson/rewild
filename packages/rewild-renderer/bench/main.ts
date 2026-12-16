@@ -600,7 +600,8 @@ await runBenchmarks((bench) => {
     const texels = (CHUNK_SIZE - 1) / WATER_MAP_STEP;
     return timeFrames(
       () => field.built,
-      () => field.update(STUB_DEVICE, 1 / 60, x, z, texels, waterMapAt, palette)
+      () =>
+        field.update(STUB_DEVICE, 1 / 60, x, z, texels, waterMapAt, palette, [])
     );
   });
 
@@ -614,7 +615,14 @@ await runBenchmarks((bench) => {
     bench(`far map ${level}`, (i) => {
       const position = POSITIONS[i % POSITIONS.length];
       const started = performance.now();
-      new FarMapBuilder(SEED, climate, position.x, position.y, span, texels).build();
+      new FarMapBuilder(
+        SEED,
+        climate,
+        position.x,
+        position.y,
+        span,
+        texels
+      ).build();
       return { total: performance.now() - started };
     });
   }

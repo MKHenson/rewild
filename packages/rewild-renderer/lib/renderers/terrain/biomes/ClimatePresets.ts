@@ -1,7 +1,9 @@
 import { TERRAIN_METERS_PER_SAMPLE } from '../MeshGenerator';
 import {
+  DUCKWEED,
   LAKE,
   OCEAN,
+  SEA_SCUM,
   SILTY_LAKE,
   SILTY_STREAM,
   STREAM,
@@ -130,6 +132,7 @@ export const DEFAULT_CLIMATE: ClimateConfig = {
     [0], // warm → PLAIN
   ],
   sea: DEFAULT_SEA,
+  waterCovers: [DUCKWEED, SEA_SCUM],
 };
 
 // A world with no wet half. Same salts as the default, so the same seed lays

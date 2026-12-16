@@ -29,6 +29,36 @@ pub struct ClimateConfig {
     pub cells: Vec<Vec<i64>>,
     /// Biomes under the water. Without it the land biomes run to the bed.
     pub sea: Option<SeaConfig>,
+    /// Films on the water's surface, such as scum or algae, at most
+    /// `MAX_WATER_COVERS`. Land and sea biomes lay them with their
+    /// `water_covers` rules.
+    #[serde(default, deserialize_with = "or_default")]
+    pub water_covers: Vec<WaterCover>,
+}
+
+/// A film on the water's surface. Its look is the renderer's concern; this
+/// side places it.
+#[derive(Deserialize, Clone, Debug)]
+pub struct WaterCover {
+    pub name: String,
+}
+
+/// How much of the water's surface a biome lays one cover over. Rules add up
+/// over the biomes there, by their weights.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct WaterCoverRule {
+    /// The `ClimateConfig::water_covers` entry it lays.
+    pub cover: String,
+    /// 0..1: how much of the surface it covers where every selector holds.
+    pub amount: f64,
+    /// Only on water of this type. Without it, any water.
+    pub water_type: Option<String>,
+    /// Metres of water from the bed to the surface.
+    pub depth: Option<Selector>,
+    /// Metres to dry ground, up to `SHORE_CAP`.
+    pub shore: Option<Selector>,
+    pub noise: Option<NoiseSelector>,
 }
 
 /// Biomes under the water, picked by temperature and zone.
@@ -108,6 +138,9 @@ pub struct SeaBiome {
     pub tint: Option<String>,
     /// 0..1: scale on the strength of the surf over this biome. Without it, 1.
     pub surf: Option<f64>,
+    /// Films this biome lays on the water over it.
+    #[serde(default, deserialize_with = "or_default")]
+    pub water_covers: Vec<WaterCoverRule>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -207,6 +240,10 @@ pub struct Biome {
     /// What grows here, one rule per scatter layer.
     #[serde(default, deserialize_with = "or_default")]
     pub scatter: Vec<ScatterRule>,
+    /// Films this biome lays on the water within it: ponds, lakes, streams
+    /// and the sea along its coast, unless a rule names a water type.
+    #[serde(default, deserialize_with = "or_default")]
+    pub water_covers: Vec<WaterCoverRule>,
 }
 
 /// How densely a biome grows one scatter layer. Rules do not composite: each

@@ -33,6 +33,7 @@ const BASE = channelOf(MOUNTAIN.layers[0].material); // mountain's base ground
 function climateOfOneBiome(biomeIndex: number): ClimateConfig {
   return {
     evaporation: 1,
+    waterCovers: DEFAULT_CLIMATE.waterCovers,
     temperature: {
       scale: 3000,
       seedSalt: 7919,

@@ -1,5 +1,10 @@
 import type { WeatherClimateId } from '../../../atmosphere/WeatherTypes';
-import type { WaterTint, WaterType } from '../Water';
+import type {
+  WaterCover,
+  WaterCoverRule,
+  WaterTint,
+  WaterType,
+} from '../Water';
 
 // A smoothstep band over a per-sample value: `from` → 0, `to` → 1. `from` > `to`
 // inverts the ramp, so one band expresses both "fades in" and "fades out".
@@ -225,6 +230,10 @@ export interface BiomeParams {
   scatter?: BiomeScatter[];
   // What lives on it. Omitted ⇒ no creatures spawn.
   creatures?: BiomeCreatures[];
+  /** Films this biome lays on the water within it (ClimateConfig.waterCovers):
+   *  its ponds, lakes, streams and the sea along its coast, unless a rule
+   *  names a water type. */
+  waterCovers?: WaterCoverRule[];
 }
 
 // A scatter rule in a sea biome. Every rule grows under water.
@@ -257,6 +266,8 @@ export interface SeaBiomeParams {
   /** 0..1: scale on the strength of the surf over this biome: its breaking
    *  waves and swash. Without it, 1. */
   surf?: number;
+  /** Films this biome lays on the water over it (ClimateConfig.waterCovers). */
+  waterCovers?: WaterCoverRule[];
 }
 
 // Biomes under the water. cells[temperatureBand][zone] is an index into
@@ -371,4 +382,7 @@ export interface ClimateConfig {
   cells: number[][];
   /** Omitted ⇒ the land biomes run down to the bed. */
   sea?: SeaConfig;
+  /** Films on the water's surface, at most MAX_WATER_COVERS. Land and sea
+   *  biomes lay them with their `waterCovers` rules. */
+  waterCovers?: WaterCover[];
 }

@@ -1,5 +1,5 @@
 // The biomes under water, ocean and lake: their zones, beds, plants and creatures.
-import { LAKE_WATER, OCEAN_WATER, WaterTint } from '../Water';
+import { LAKE_WATER, OCEAN_WATER, SEA_SCUM, WaterTint } from '../Water';
 import type {
   BiomeCreatures,
   NoiseSelector,
@@ -432,14 +432,16 @@ const ROCK_POOL_SURF = 0.4;
 // mottles the sand between them every dozen metres or so, and covers the
 // humps' steep sides. The sand keeps what the rock leaves. `stones` are the
 // large and medium pool stone layers, `cobbles` the small one. `tint` names
-// the sea's tint over the pools.
+// the sea's tint over the pools, and `algae` a water cover that floats in
+// patches over their shallows, where the tint turns the water green.
 export function rockPools(
   sand: string,
   rock: string,
   stones: { large: string; medium: string },
   cobbles: string,
   kelp: boolean,
-  tint?: string
+  tint?: string,
+  algae?: string
 ): SeaBiomeParams {
   return {
     name: ROCK_POOLS,
@@ -482,6 +484,18 @@ export function rockPools(
     creatures: [CRABS, { ...SARDINE_SHOALS, density: 10 }],
     tint,
     surf: ROCK_POOL_SURF,
+    waterCovers: algae
+      ? [
+          // Whole to a metre deep and gone by 3 m, so most of the pools
+          // carry it, in the same patches as the green tint.
+          {
+            cover: algae,
+            amount: 0.85,
+            depth: { from: 3, to: 1 },
+            noise: POOL_PATCHES,
+          },
+        ]
+      : [],
   };
 }
 
@@ -523,7 +537,8 @@ export const DEFAULT_SEA: SeaConfig = {
       { large: 'river_granite_01', medium: 'river_granite_02' },
       'granite_pebble_01',
       true,
-      ROCK_POOL_ALGAE.name
+      ROCK_POOL_ALGAE.name,
+      SEA_SCUM.name
     ),
     strand('aerial_beach_01'),
   ],

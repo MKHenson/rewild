@@ -9,7 +9,7 @@ use crate::climate::{ocean_coverage, ClimateGrid};
 use crate::config::ContinentConfig;
 use crate::lakes::{field_origin, OCEAN_BODY_ID};
 use crate::pour::ChunkCoverage;
-use crate::sea::{BiomeWater, SeaWater, MAX_WATER_TINTS};
+use crate::sea::{BiomeWater, BiomeWaterSample, SeaWater};
 use crate::grid::sample_bilinear;
 use crate::stream::{StreamLine, StreamMap};
 use crate::HeightGenerator;
@@ -532,6 +532,9 @@ pub struct WaterMap {
     pub tint_weights: Vec<u8>,
     /// 0..255: scale on the surf's strength, 255 for full surf.
     pub surf: Vec<u8>,
+    /// RGBA8: how much of the surface each of the climate's water covers
+    /// covers.
+    pub cover_weights: Vec<u8>,
 }
 
 /// The water map of a chunk with LOD-0 `heights`, or None when the ground
@@ -630,18 +633,41 @@ pub fn build_map(
         }
     }
     let shore = shore_distance(ground, chunk_size, step, offset_x, offset_y, &wet, &water, pours, neighbours);
-    let (tint_weights, surf) = biome_water(ground, chunk_size, step, offset_x, offset_y, heights, &water, &shore);
-    Some(WaterMap { water, base_level, max_level, shows, level, heights: relative, body_texels, shore, wet, tint_weights, surf })
+    let BiomeWaterMaps { tints: tint_weights, surf, covers: cover_weights } =
+        biome_water(ground, chunk_size, step, offset_x, offset_y, heights, &water, &shore);
+    Some(WaterMap {
+        water,
+        base_level,
+        max_level,
+        shows,
+        level,
+        heights: relative,
+        body_texels,
+        shore,
+        wet,
+        tint_weights,
+        surf,
+        cover_weights,
+    })
 }
 
 /// Metres of water a covered texel counts at least: ground the swash runs
 /// over takes the tint of the shallowest water, so a tint reaches the edge.
 const TINT_MIN_DEPTH: f64 = 0.05;
 
-/// Per texel of a chunk, RGBA8 weights over the sea's tints and the 0..255
-/// scale on its surf: no tint and full surf where no sea biome changes them.
-/// Texels are on world samples, as the splat map's are, so neighbouring chunks
-/// agree on their shared edge.
+/// What the biomes do to a chunk's water, per texel.
+struct BiomeWaterMaps {
+    /// RGBA8 weights over the sea's tints.
+    tints: Vec<u8>,
+    /// 0..255 scale on the surf.
+    surf: Vec<u8>,
+    /// RGBA8 weights over the climate's water covers.
+    covers: Vec<u8>,
+}
+
+/// What the biomes do to a chunk's water, per texel: no tint, full surf and
+/// no cover where no biome changes them. Texels are on world samples, as the
+/// splat map's are, so neighbouring chunks agree on their shared edge.
 #[allow(clippy::too_many_arguments)]
 fn biome_water(
     ground: &HeightGenerator,
@@ -652,19 +678,19 @@ fn biome_water(
     heights: &[f32],
     water: &ResolvedWater,
     shore: &[u8],
-) -> (Vec<u8>, Vec<u8>) {
+) -> BiomeWaterMaps {
     let size = water.size;
-    let mut out = vec![0u8; size * size * 4];
-    let mut surf = vec![255u8; size * size];
+    let mut maps =
+        BiomeWaterMaps { tints: vec![0u8; size * size * 4], surf: vec![255u8; size * size], covers: vec![0u8; size * size * 4] };
     let climate = ground.climate();
     let Some(mut biome_water) = BiomeWater::new(climate, ground.seed()) else {
-        return (out, surf);
+        return maps;
     };
     let x_start = offset_x - chunk_size as f64 / 2.0;
     let y_start = -offset_y - chunk_size as f64 / 2.0;
     let grid = ground.climate_grid(x_start, y_start, chunk_size, chunk_size);
     let mut types = [0.0; MAX_WATER_TYPES];
-    let mut weights = [0.0; MAX_WATER_TINTS];
+    let mut sample = BiomeWaterSample::default();
     for my in 0..size {
         for mx in 0..size {
             let t = mx + my * size;
@@ -683,14 +709,15 @@ fn biome_water(
                 types: &types,
             };
             let (wx, wy) = (x_start + x as f64, y_start + y as f64);
-            let scale = biome_water.sample(climate, ground.simplex(), &grid.at(wx, wy), &at, wx, wy, &mut weights);
-            surf[t] = (scale * 255.0).round() as u8;
-            for (c, &w) in weights.iter().enumerate() {
-                out[t * 4 + c] = (w * 255.0).round() as u8;
+            biome_water.sample(climate, ground.simplex(), &grid.at(wx, wy), &at, wx, wy, &mut sample);
+            maps.surf[t] = (sample.surf * 255.0).round() as u8;
+            for c in 0..4 {
+                maps.tints[t * 4 + c] = (sample.tints[c] * 255.0).round() as u8;
+                maps.covers[t * 4 + c] = (sample.covers[c] * 255.0).round() as u8;
             }
         }
     }
-    (out, surf)
+    maps
 }
 
 /// Metres from each texel of a chunk to the nearest dry texel, capped at
