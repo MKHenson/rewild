@@ -15,7 +15,7 @@ fn stack(amplitude: f64, noise_scale: f64, seed_salt: f64) -> Octaves {
 }
 
 fn biome(name: &str, deformations: Vec<Deformation>, erosion: Option<Erosion>) -> Biome {
-    Biome { name: name.into(), deformations, erosion, layers: Vec::new(), scatter: Vec::new() }
+    Biome { name: name.into(), deformations, erosion, layers: Vec::new(), scatter: Vec::new(), water_covers: Vec::new() }
 }
 
 /// Two biomes split by temperature, every deformation kind, erosion and a
@@ -63,6 +63,7 @@ fn climate(erosion: bool) -> ClimateConfig {
         biomes: vec![plain, mountain],
         cells: vec![vec![0], vec![1]],
         sea: None,
+        water_covers: Vec::new(),
     }
 }
 
@@ -1729,7 +1730,7 @@ mod sea {
     use super::*;
     use crate::scatter::{Jitter, ScatterGenerator, ScatterLayer, ScatterRequest};
     use crate::climate::ClimateSample;
-    use crate::sea::{BiomeWater, SeaResolver, SeaWater, MAX_WATER_TINTS};
+    use crate::sea::{BiomeWater, BiomeWaterSample, SeaResolver, SeaWater, MAX_WATER_TINTS};
     use crate::water::build_map;
     use crate::{NeighbourWet, Region, SplatGenerator, SplatSpec};
     use math::Simplex;
@@ -1745,6 +1746,7 @@ mod sea {
             scatter,
             tint: None,
             surf: None,
+            water_covers: Vec::new(),
         }
     }
 
@@ -1969,12 +1971,28 @@ mod sea {
         c
     }
 
-    fn sample_at(c: &ClimateConfig, temperature: f64, at: &SeaWater, wx: f64) -> ([f64; MAX_WATER_TINTS], f64) {
+    fn full_sample(c: &ClimateConfig, temperature: f64, at: &SeaWater, wx: f64) -> BiomeWaterSample {
         let mut biome_water = BiomeWater::new(c, 9001.0).unwrap();
         let values = ClimateSample { temperature, ..Default::default() };
-        let mut out = [0.0; MAX_WATER_TINTS];
-        let surf = biome_water.sample(c, &Simplex::new(9001.0), &values, at, wx, 0.0, &mut out);
-        (out, surf)
+        let mut out = BiomeWaterSample::default();
+        biome_water.sample(c, &Simplex::new(9001.0), &values, at, wx, 0.0, &mut out);
+        out
+    }
+
+    fn sample_at(c: &ClimateConfig, temperature: f64, at: &SeaWater, wx: f64) -> ([f64; MAX_WATER_TINTS], f64) {
+        let out = full_sample(c, temperature, at, wx);
+        (out.tints, out.surf)
+    }
+
+    fn cover_rule(cover: &str, amount: f64) -> WaterCoverRule {
+        WaterCoverRule { cover: cover.into(), amount, water_type: None, depth: None, shore: None, noise: None }
+    }
+
+    /// `sea_climate` with scum and algae covers.
+    fn covered_climate(coast: f64) -> ClimateConfig {
+        let mut c = sea_climate(coast);
+        c.water_covers = vec![WaterCover { name: "scum".into() }, WaterCover { name: "algae".into() }];
+        c
     }
 
     fn tints_at(c: &ClimateConfig, temperature: f64, at: &SeaWater, wx: f64) -> [f64; MAX_WATER_TINTS] {
@@ -2056,6 +2074,54 @@ mod sea {
     }
 
     #[test]
+    fn lays_covers_from_land_biomes_by_their_weights() {
+        let mut c = covered_climate(0.4);
+        // lake_climate: plain in the cold band, mountain in the warm.
+        c.biomes[0].water_covers = vec![cover_rule("scum", 0.8)];
+        let cold = full_sample(&c, 0.1, &water(3.0, &LAKE), 0.0);
+        assert!((cold.covers[0] - 0.8).abs() < 1e-12);
+        assert_eq!(full_sample(&c, 0.9, &water(3.0, &LAKE), 0.0).covers[0], 0.0);
+        let edge = full_sample(&c, 0.6, &water(3.0, &LAKE), 0.0).covers[0];
+        assert!(edge > 0.0 && edge < 0.8, "the cover blends across the biome edge");
+    }
+
+    #[test]
+    fn keeps_a_typed_cover_off_other_water() {
+        let mut c = covered_climate(0.4);
+        c.biomes[0].water_covers = vec![WaterCoverRule { water_type: Some("lake".into()), ..cover_rule("scum", 1.0) }];
+        assert_eq!(full_sample(&c, 0.1, &water(3.0, &LAKE), 0.0).covers[0], 1.0);
+        assert_eq!(full_sample(&c, 0.1, &water(3.0, &OCEAN), 0.0).covers[0], 0.0);
+    }
+
+    #[test]
+    fn lays_covers_from_sea_biomes_and_shares_out_a_full_surface() {
+        let mut c = covered_climate(0.4);
+        c.sea.as_mut().unwrap().biomes[0].water_covers = vec![cover_rule("algae", 0.9)];
+        c.biomes[0].water_covers = vec![cover_rule("scum", 0.9)];
+        let at = full_sample(&c, 0.1, &water(3.0, &OCEAN), 0.0);
+        assert!((at.covers[0] - 0.5).abs() < 1e-12 && (at.covers[1] - 0.5).abs() < 1e-12);
+        let mut deep = c.clone();
+        deep.sea.as_mut().unwrap().biomes[0].water_covers[0].depth = Some(Selector::One(Band { from: 4.0, to: 2.0 }));
+        assert_eq!(full_sample(&deep, 0.1, &water(5.0, &OCEAN), 0.0).covers[1], 0.0);
+    }
+
+    #[test]
+    fn rejects_bad_covers() {
+        let mut unknown = covered_climate(0.4);
+        unknown.biomes[0].water_covers = vec![cover_rule("lilies", 0.5)];
+        assert!(HeightGenerator::new(unknown, 1.0, 0.0, 2.0).is_err());
+        let mut much = covered_climate(0.4);
+        much.biomes[0].water_covers = vec![cover_rule("scum", 1.5)];
+        assert!(HeightGenerator::new(much, 1.0, 0.0, 2.0).is_err());
+        let mut twice = covered_climate(0.4);
+        twice.water_covers[1].name = "scum".into();
+        assert!(HeightGenerator::new(twice, 1.0, 0.0, 2.0).is_err());
+        let mut many = covered_climate(0.4);
+        many.water_covers = ["a", "b", "c", "d", "e"].map(|n| WaterCover { name: n.into() }).to_vec();
+        assert!(HeightGenerator::new(many, 1.0, 0.0, 2.0).is_err());
+    }
+
+    #[test]
     fn rejects_bad_tints() {
         let mut unknown = tinted_climate(0.4);
         unknown.sea.as_mut().unwrap().biomes[1].tint = Some("kelp".into());
@@ -2087,6 +2153,15 @@ mod sea {
         calm.sea.as_mut().unwrap().biomes[2].surf = Some(0.2);
         let calm = build_map(&ground(calm), SIZE, 4, 0.0, 0.0, &heights, ChunkWater::default(), NeighbourWet::default()).unwrap();
         assert!(calm.surf.iter().all(|&s| s == 51), "open water holds a fifth of the surf");
+        assert!(calm.cover_weights.iter().all(|&w| w == 0));
+        let mut scummed = covered_climate(2.0);
+        for biome in scummed.biomes.iter_mut() {
+            biome.water_covers = vec![cover_rule("algae", 0.6)];
+        }
+        let scummed = build_map(&ground(scummed), SIZE, 4, 0.0, 0.0, &heights, ChunkWater::default(), NeighbourWet::default()).unwrap();
+        for t in 0..texels {
+            assert_eq!(&scummed.cover_weights[t * 4..t * 4 + 4], &[0, 153, 0, 0], "texel {t} lacks its algae");
+        }
     }
 
     #[test]

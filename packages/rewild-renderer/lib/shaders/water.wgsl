@@ -58,6 +58,11 @@ const REFRACTION_REACH: f32 = 3.0;
 
 const MAX_WATER_TYPES: u32 = 4u;
 const MAX_WATER_TINTS: u32 = 4u;
+const MAX_WATER_COVERS: u32 = 4u;
+// Water covers (scum, algae) are a film on the surface. Each draws a noise
+// pattern of its own size: where the cover's weight passes the noise, it
+// covers the water. Light a cover from below this much, as foam.
+const COVER_BELOW: f32 = 0.2;
 // Metres per texel of the finest cascade.
 const FINEST_TEXEL: f32 = 0.0277;
 
@@ -192,6 +197,13 @@ struct WaterParams {
   tintScatter : array<vec4f, 4>,
   // Per sea tint, as `extinction`.
   tintExtinction : array<vec4f, 4>,
+  // Per water cover: x the pattern's size in metres, y the softness of its
+  // edge (0..1 of the noise), z its perceptual roughness, w its layer in
+  // coverTextures.
+  coverPattern : array<vec4f, 4>,
+  // Per water cover: x its normal map's layer in coverTextures, below 0 for
+  // none, y how strongly it tilts the film, z the sign of its green channel.
+  coverDetail : array<vec4f, 4>,
   // World height the level and terrain heights are relative to.
   baseLevel : f32,
   // How far the chunk has faded in over the horizon ring, 0 to 1.
@@ -267,8 +279,19 @@ const WATER_REACTIVE: f32 = 0.75;
 // Churned foam (SurfaceFoam), wrapped every SURFACE_FOAM_SPAN metres. Bound for
 // the shading draws only.
 @group(1) @binding(15) var surfaceFoamMap : texture_2d<f32>;
-// Weights over the sea's tints. Bound for the shading draws only.
-@group(1) @binding(16) var tintMap : texture_2d<f32>;
+// What the biomes do to the water, one texture so the shading draws stay
+// within 16 sampled textures. Layer BIOME_TINTS: weights over the sea's tints.
+// Layer BIOME_COVERS: how much of the surface each water cover covers. Bound
+// for the shading draws only.
+@group(1) @binding(16) var biomeMap : texture_2d_array<f32>;
+const BIOME_TINTS: i32 = 0;
+const BIOME_COVERS: i32 = 1;
+// The covers' images (WaterCoverTextures), sampled with the repeating
+// foamSampler. A colour layer holds the film's sRGB colour, which the shader
+// decodes, and in a how much of the water it hides. A normal layer holds a
+// tangent-space normal map. Linear, so the normal maps read true. Bound for
+// the shading draws only.
+@group(1) @binding(18) var coverTextures : texture_2d_array<f32>;
 @group(2) @binding(0) var<storage, read> lighting : LightingUniforms;
 @group(3) @binding(0) var cloudShadowMap: texture_2d<f32>;
 @group(3) @binding(1) var cloudShadowSampler: sampler;
@@ -326,7 +349,7 @@ fn sampleWater(uv: vec2f) -> WaterSample {
   // A sea biome's tint takes the place of the palette's optics by its weight.
   // The waves and the foam stay the palette's. Rounding can lift the tints'
   // sum a little past 1, and they take at most the whole.
-  let raw = textureSample(tintMap, surfaceSampler, suv);
+  let raw = textureSample(biomeMap, surfaceSampler, suv, BIOME_TINTS);
   let sum = raw.x + raw.y + raw.z + raw.w;
   let tints = raw / max(sum, 1.0);
   let tinted = min(sum, 1.0);
@@ -339,6 +362,148 @@ fn sampleWater(uv: vec2f) -> WaterSample {
   }
   out.scatter = scatter;
   out.extinction = extinction;
+  return out;
+}
+
+// A 0..1 hash of an integer cell, the same at any distance from the origin.
+fn coverHash(cell: vec2i, salt: u32) -> f32 {
+  var h = (bitcast<u32>(cell.x) * 1597334673u) ^ (bitcast<u32>(cell.y) * 3812015801u) ^ (salt * 2654435761u);
+  h = (h ^ (h >> 16u)) * 2246822519u;
+  h = (h ^ (h >> 13u)) * 3266489917u;
+  h = h ^ (h >> 16u);
+  return f32(h) * (1.0 / 4294967295.0);
+}
+
+// Smooth value noise over unit cells, 0..1.
+fn coverValueNoise(p: vec2f, salt: u32) -> f32 {
+  let cell = vec2i(floor(p));
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let a = coverHash(cell, salt);
+  let b = coverHash(cell + vec2i(1, 0), salt);
+  let c = coverHash(cell + vec2i(0, 1), salt);
+  let d = coverHash(cell + vec2i(1, 1), salt);
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// The share of the surface cover `index` covers at `rest`, for a `weight`
+// from the cover map: 0 at weight 0, all of it at weight 1, in a pattern of
+// `scale` metres with edges `softness` wide. A pixel `size` metres across
+// blends toward the weight itself as the pattern grows too fine to resolve.
+fn coverMask(rest: vec2f, scale: f32, softness: f32, weight: f32, size: f32, index: u32) -> f32 {
+  let p = rest / scale;
+  let n = 0.6 * coverValueNoise(p, index * 3u + 1u)
+        + 0.3 * coverValueNoise(p * 2.7 + vec2f(5.2, 1.3), index * 3u + 2u)
+        + 0.1 * coverValueNoise(p * 7.3 + vec2f(-3.1, 8.7), index * 3u + 3u);
+  let soft = max(softness, 1e-3);
+  let threshold = mix(1.0 + soft, -soft, weight);
+  let sharp = smoothstep(threshold - soft, threshold + soft, n);
+  return mix(sharp, weight, saturate(size / scale * 2.0));
+}
+
+// A cover's texture with its tiling hidden. A slow noise field picks one of
+// COVER_VARIANTS copies of the tile at each point, each shifted and turned,
+// and the two copies either side of the pick blend where it changes, so the
+// image no longer repeats on a grid. `uv` is in tiles, `dx` and `dy` its
+// screen derivatives, `salt` keeps covers apart.
+const COVER_VARIANTS: f32 = 8.0;
+// Tiles across which the pick runs through all of its copies.
+const COVER_VARIANT_SPAN: f32 = 3.0;
+
+fn coverVariant(index: f32) -> mat3x2f {
+  let angle = index * 2.39996;
+  let c = cos(angle);
+  let s = sin(angle);
+  return mat3x2f(vec2f(c, s), vec2f(-s, c), sin(vec2f(3.0, 7.0) * index));
+}
+
+// A cover's colour and the tilt of its normal map at one point.
+struct CoverTexel {
+  // Linear rgb, and a how much of the water it hides.
+  colour : vec4f,
+  // The normal map's tilt along world x and z, before its strength.
+  slope : vec2f,
+}
+
+fn coverSrgbToLinear(c: vec3f) -> vec3f {
+  return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
+}
+
+// One copy of the tile: its colour, and its normal map turned back into the
+// tile's own axes. `normalLayer` below 0 reads no normal map.
+fn coverCopy(layer: i32, normalLayer: i32, ySign: f32, uv: vec2f, dx: vec2f, dy: vec2f, copy: mat3x2f) -> CoverTexel {
+  let turn = mat2x2f(copy[0], copy[1]);
+  let at = turn * uv + copy[2];
+  var out: CoverTexel;
+  out.colour = textureSampleGrad(coverTextures, foamSampler, at, layer, turn * dx, turn * dy);
+  out.slope = vec2f(0.0);
+  if (normalLayer >= 0) {
+    let n = textureSampleGrad(coverTextures, foamSampler, at, normalLayer, turn * dx, turn * dy).xy * 2.0 - 1.0;
+    // The map's axes are the turned copy's; the inverse turn brings them back
+    // to world x and z.
+    out.slope = transpose(turn) * vec2f(n.x, n.y * ySign);
+  }
+  return out;
+}
+
+fn coverTexture(layer: i32, normalLayer: i32, ySign: f32, uv: vec2f, dx: vec2f, dy: vec2f, salt: u32) -> CoverTexel {
+  let pick = coverValueNoise(uv / COVER_VARIANT_SPAN, salt) * COVER_VARIANTS;
+  let index = floor(pick);
+  let a = coverCopy(layer, normalLayer, ySign, uv, dx, dy, coverVariant(index));
+  let b = coverCopy(layer, normalLayer, ySign, uv, dx, dy, coverVariant(index + 1.0));
+  // Lean the blend toward where the two copies differ least, so the seam
+  // between them follows the image rather than a straight line.
+  let lean = 0.1 * dot(a.colour - b.colour, vec4f(1.0));
+  let t = smoothstep(0.2, 0.8, fract(pick) - lean);
+  var out: CoverTexel;
+  let colour = mix(a.colour, b.colour, t);
+  out.colour = vec4f(coverSrgbToLinear(colour.rgb), colour.a);
+  out.slope = mix(a.slope, b.slope, t);
+  return out;
+}
+
+struct WaterCover {
+  // 0..1: how much the covers hide of the water beneath.
+  amount : f32,
+  albedo : vec3f,
+  roughness : f32,
+  // The films' normal maps' tilt along world x and z, strength included.
+  slope : vec2f,
+}
+
+// The films on the surface at `rest`, over the pixel's `footprint`. The noise
+// lays each cover in patches. Within them each cover shows its image, one
+// tile every pattern size, with its tiling hidden (coverTexture). The image's
+// alpha sets how much of the water it hides.
+fn waterCover(uv: vec2f, rest: vec2f, footprint: Footprint) -> WaterCover {
+  let weights = textureSample(biomeMap, surfaceSampler, surfaceUV(uv), BIOME_COVERS);
+  var out: WaterCover;
+  out.amount = 0.0;
+  out.albedo = vec3f(0.0);
+  out.roughness = 0.0;
+  out.slope = vec2f(0.0);
+  for (var i: u32 = 0u; i < MAX_WATER_COVERS; i++) {
+    let weight = weights[i];
+    if (weight <= 0.0) {
+      continue;
+    }
+    let pattern = params.coverPattern[i];
+    let detail = params.coverDetail[i];
+    let s = 1.0 / pattern.x;
+    let offset = vec2f(0.37, 0.71) * f32(i);
+    let texel = coverTexture(i32(pattern.w), i32(detail.x), detail.z, rest * s + offset, footprint.dx * s, footprint.dy * s, i * 3u + 101u);
+    let m = coverMask(rest, pattern.x, pattern.y, weight, footprint.size, i) * texel.colour.a;
+    out.amount += m;
+    out.albedo += texel.colour.rgb * m;
+    out.roughness += pattern.z * m;
+    out.slope += texel.slope * detail.y * m;
+  }
+  if (out.amount > 0.0) {
+    out.albedo /= out.amount;
+    out.roughness /= out.amount;
+    out.slope /= out.amount;
+  }
+  out.amount = min(out.amount, 1.0);
   return out;
 }
 
@@ -785,10 +950,14 @@ fn sceneAbove(input: VertexOutput, below: FromBelow) -> vec4f {
 // the light behind that passes through (waterTransmittance), as grey. View 4,
 // how far the drawn surface stands from the lens patch (under-water.wgsl):
 // red above it, green below, full at 2 cm; blue past the patch. View 5, the
-// sea's tint weights as read: red, green, blue for tints 0, 1, 2.
+// sea's tint weights as read: red, green, blue for tints 0, 1, 2. View 6,
+// the water covers' weights as read: red, green, blue for covers 0, 1, 2.
 fn refractionDebug(input: VertexOutput, water: WaterSample, NoV: f32, view: f32) -> vec3f {
+  if (view > 5.5) {
+    return textureSampleLevel(biomeMap, surfaceSampler, surfaceUV(input.uv), BIOME_COVERS, 0.0).xyz * 4.0;
+  }
   if (view > 4.5) {
-    return textureSampleLevel(tintMap, surfaceSampler, surfaceUV(input.uv), 0.0).xyz * 4.0;
+    return textureSampleLevel(biomeMap, surfaceSampler, surfaceUV(input.uv), BIOME_TINTS, 0.0).xyz * 4.0;
   }
   if (view > 3.5) {
     let offset = (underWater.viewToWorld * vec4f(input.viewPosition, 0.0)).xyz;
@@ -831,10 +1000,11 @@ fn fs_absorb(input: VertexOutput, @builtin(front_facing) front: bool) -> @locati
   let N = ocean.normal;
   let V = normalize(-input.viewPosition);
   let NoV = clamp(dot(N, V), 1e-4, 1.0);
-  // Foam hides the water beneath it.
+  // Foam and the covers hide the water beneath them.
   let foam = waterFoam(ocean, footprint.size, water);
+  let cover = waterCover(input.uv, input.rest, footprint);
   let seen = refractedPixel(input, N, water.depth);
-  let passed = (1.0 - waterFresnel(NoV)) * waterTransmittanceTo(water, seenDepth(input, water, seen), NoV) * (1.0 - foam);
+  let passed = (1.0 - waterFresnel(NoV)) * waterTransmittanceTo(water, seenDepth(input, water, seen), NoV) * (1.0 - foam) * (1.0 - cover.amount);
   if (waves.origin.w < -0.5) {
     return vec4f(shoreDistanceDebug(input.uv), 1.0);
   }
@@ -849,7 +1019,7 @@ fn fs_absorb(input: VertexOutput, @builtin(front_facing) front: bool) -> @locati
   if (!front) {
     let below = fromBelow(input.viewPosition, N);
     let above = sceneAbove(input, below);
-    return vec4f(above.rgb * (1.0 - below.fresnel) * (1.0 - foam), water.coverage);
+    return vec4f(above.rgb * (1.0 - below.fresnel) * (1.0 - foam) * (1.0 - cover.amount), water.coverage);
   }
   return vec4f(textureLoad(refraction, seen, 0).rgb * passed, water.coverage);
 }
@@ -865,12 +1035,17 @@ fn fs_light(input: VertexOutput, @builtin(front_facing) front: bool) -> @locatio
   // Raindrops ring the open water, their crests a faint foam. Only this
   // draw binds the rain.
   let patter = rainPatter(ocean.normal, viewPosition, 1.0);
-  let normal = patter.normal;
+  let cover = waterCover(input.uv, input.rest, footprint);
+  // Where a film lies, its normal map tilts the surface along world x and z.
+  let filmTilt = uniforms.normalMatrix * vec3f(cover.slope.x, 0.0, cover.slope.y);
+  let normal = normalize(patter.normal + filmTilt * cover.amount);
   let foam = max(waterFoam(ocean, footprint.size, water), patter.crest * RAIN_RING_FOAM);
   // The unresolved slopes spread the microfacets: α² grows by their variance,
-  // so the highlight they would have made widens rather than aliases.
+  // so the highlight they would have made widens rather than aliases. A cover
+  // is a rough film over the water, and foam is over both.
   let waterAlpha = sqrt(min(pow(perceptualRoughnessToAlpha(params.roughness), 2.0) + ocean.variance, 1.0));
-  let alpha = mix(waterAlpha, perceptualRoughnessToAlpha(FOAM_ROUGHNESS), foam);
+  let filmAlpha = mix(waterAlpha, perceptualRoughnessToAlpha(max(cover.roughness, params.roughness)), cover.amount);
+  let alpha = mix(filmAlpha, perceptualRoughnessToAlpha(FOAM_ROUGHNESS), foam);
   let roughness = sqrt(alpha);
   let V = normalize(-viewPosition);
   let NoV = clamp(dot(normal, V), 1e-4, 1.0);
@@ -888,15 +1063,16 @@ fn fs_light(input: VertexOutput, @builtin(front_facing) front: bool) -> @locatio
   // The scatter comes from under the surface, so it is lit along the
   // vertical, not by each ripple's tilt: shading it by the wave normal makes
   // painted plastic. The waves show through the reflection and the Fresnel.
-  // Foam is a surface layer, so it takes the wave normal.
+  // Foam and the covers are surface layers, so they take the wave normal.
   let up = normalize(uniforms.normalMatrix * vec3f(0.0, 1.0, 0.0));
   let trough = smoothstep(0.0, TROUGH_DEPTH, -input.height) * waves.grid.z;
   let scatter = water.scatter * (vec3f(1.0) - transmittance) * mix(1.0, TROUGH_SCATTER, trough);
-  surface.normal = normalize(mix(up, normal, foam));
+  surface.normal = normalize(mix(up, normal, max(foam, cover.amount)));
   surface.specularNormal = normal;
   surface.geometricNormal = normal;
   surface.viewPosition = viewPosition;
-  surface.diffuseColor = mix(scatter, vec3f(FOAM_ALBEDO * mix(FOAM_TEXTURE_SHADE, 1.0, ocean.foamTexture)), foam);
+  let film = mix(scatter, cover.albedo, cover.amount);
+  surface.diffuseColor = mix(film, vec3f(FOAM_ALBEDO * mix(FOAM_TEXTURE_SHADE, 1.0, ocean.foamTexture)), foam);
   surface.f0 = vec3f(WATER_F0);
   surface.alpha = alpha;
 
@@ -915,7 +1091,7 @@ fn fs_light(input: VertexOutput, @builtin(front_facing) front: bool) -> @locatio
   let ibl = evaluateIblTerms(surface, roughness);
   // Only deep water glows: where the bed shows, the light passes through.
   let glow = crestGlow(input.height, normal, V, water.scatter) * sunShadow
-           * (1.0 - waterFresnel(NoV)) * (1.0 - foam) * (vec3f(1.0) - transmittance);
+           * (1.0 - waterFresnel(NoV)) * (1.0 - foam) * (1.0 - cover.amount) * (vec3f(1.0) - transmittance);
 
   // Last, so every shadow and cube sample above runs in uniform control flow.
   if (water.coverage <= 0.0 || !facesCamera(front, input.viewPosition)) {
@@ -932,7 +1108,7 @@ fn fs_light(input: VertexOutput, @builtin(front_facing) front: bool) -> @locatio
     return vec4f((vec3f(saturate(ocean.coverage * FOAM_COVERAGE * water.foam)) + churned) * water.coverage, 1.0);
   }
   if (!front) {
-    return vec4f(lightFromBelow(input, normal, foam) * water.coverage, 1.0);
+    return vec4f(lightFromBelow(input, normal, foam, cover) * water.coverage, 1.0);
   }
   // What the surface mirrors of the opaque scene takes the cube's place.
   let reflection = screenReflection(viewPosition, normal, input.Position.xy, roughness, i32(waves.grid.w));
@@ -944,7 +1120,7 @@ fn fs_light(input: VertexOutput, @builtin(front_facing) front: bool) -> @locatio
 // The surface seen from below: the sky through Snell's window where no scene
 // stands in front of it, the water below mirrored outside it, and the foam,
 // a dim layer lit by the light through it.
-fn lightFromBelow(input: VertexOutput, N: vec3f, foam: f32) -> vec3f {
+fn lightFromBelow(input: VertexOutput, N: vec3f, foam: f32, cover: WaterCover) -> vec3f {
   let below = fromBelow(input.viewPosition, N);
   let toWorld = mat3x3f(iblParams.viewToWorld[0].xyz, iblParams.viewToWorld[1].xyz, iblParams.viewToWorld[2].xyz);
   // The cube holds irradiance over π.
@@ -958,5 +1134,8 @@ fn lightFromBelow(input: VertexOutput, N: vec3f, foam: f32) -> vec3f {
   let mirror = waterInScatter(normalize(toWorld * below.mirror), 0.0, bedBelow, ENDLESS_WATER, sky) * below.fresnel;
   let lit = (underWater.sun.rgb * underWater.sun.a + sky) / WATER_PI;
   let foamLight = FOAM_ALBEDO * FOAM_BELOW * lit;
-  return mix((window + mirror) * iblParams.intensity, foamLight, foam);
+  // A cover is a dark film overhead: little of the light through it gets in.
+  let coverLight = cover.albedo * COVER_BELOW * lit;
+  let open = mix((window + mirror) * iblParams.intensity, coverLight, cover.amount);
+  return mix(open, foamLight, foam);
 }

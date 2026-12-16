@@ -3,11 +3,16 @@ import { ISharedUniformBuffer } from '../../../types/IUniformBuffer';
 import { Camera } from '../../core/Camera';
 import { Mesh } from '../../core/Mesh';
 import {
+  MAX_WATER_COVERS,
   MAX_WATER_TINTS,
   MAX_WATER_TYPES,
+  WaterCover,
   WaterTint,
   WaterType,
+  getWaterCoverLayer,
+  getWaterCoverNormal,
 } from '../../renderers/terrain/Water';
+import { WATER_COVER_ARRAY } from '../../renderers/water/WaterCoverTextures';
 
 // WaterParams layout — must match water.wgsl:
 //   texels          f32               offset 0
@@ -18,13 +23,19 @@ import {
 //   extinction      array<vec4f, 4>   offset 80
 //   tintScatter     array<vec4f, 4>   offset 144 (a unused)
 //   tintExtinction  array<vec4f, 4>   offset 208
-//   baseLevel       f32               offset 272
-//   fade            f32               offset 276
+//   coverPattern    array<vec4f, 4>   offset 272 (scale, softness, roughness,
+//                                                texture layer)
+//   coverDetail     array<vec4f, 4>   offset 336 (normal layer or -1,
+//                                                strength, green sign)
+//   baseLevel       f32               offset 400
+//   fade            f32               offset 404
 const SCATTER_OFFSET = 4;
 const EXTINCTION_OFFSET = SCATTER_OFFSET + MAX_WATER_TYPES * 4;
 const TINT_SCATTER_OFFSET = EXTINCTION_OFFSET + MAX_WATER_TYPES * 4;
 const TINT_EXTINCTION_OFFSET = TINT_SCATTER_OFFSET + MAX_WATER_TINTS * 4;
-const BASE_LEVEL_OFFSET = TINT_EXTINCTION_OFFSET + MAX_WATER_TINTS * 4;
+const COVER_PATTERN_OFFSET = TINT_EXTINCTION_OFFSET + MAX_WATER_TINTS * 4;
+const COVER_DETAIL_OFFSET = COVER_PATTERN_OFFSET + MAX_WATER_COVERS * 4;
+const BASE_LEVEL_OFFSET = COVER_DETAIL_OFFSET + MAX_WATER_COVERS * 4;
 const FADE_OFFSET = BASE_LEVEL_OFFSET + 1;
 const PARAMS_FLOATS = BASE_LEVEL_OFFSET + 4;
 
@@ -39,11 +50,12 @@ export interface WaterGridPlacement {
 // Perceptual roughness of the calm surface. The floor the BRDF allows is 0.045.
 export const WATER_ROUGHNESS = 0.06;
 
-/** Packs a water palette and the sea's tints into WaterParams. Unused slots
- *  stay zero. */
+/** Packs a water palette, the sea's tints and the climate's water covers
+ *  into WaterParams. Unused slots stay zero. */
 export function packWaterParams(
   palette: readonly WaterType[],
   tints: readonly WaterTint[],
+  covers: readonly WaterCover[],
   texels: number,
   grid: WaterGridPlacement,
   out: Float32Array = new Float32Array(PARAMS_FLOATS)
@@ -79,6 +91,19 @@ export function packWaterParams(
     out[e + 2] = tint.absorption[2];
     out[e + 3] = tint.turbidity;
   }
+  for (let i = 0; i < Math.min(covers.length, MAX_WATER_COVERS); i++) {
+    const cover = covers[i];
+    const p = COVER_PATTERN_OFFSET + i * 4;
+    out[p] = cover.patternScale;
+    out[p + 1] = cover.softness;
+    out[p + 2] = cover.roughness;
+    out[p + 3] = getWaterCoverLayer(cover.texture);
+    const normal = getWaterCoverNormal(cover.texture);
+    const d = COVER_DETAIL_OFFSET + i * 4;
+    out[d] = normal.layer;
+    out[d + 1] = cover.normalStrength ?? 1;
+    out[d + 2] = normal.ySign;
+  }
   return out;
 }
 
@@ -89,9 +114,10 @@ export class WaterUniforms implements ISharedUniformBuffer {
 
   private _surfaceTexture: GPUTexture | null = null;
   private _typeTexture: GPUTexture | null = null;
-  private _tintTexture: GPUTexture | null = null;
+  private _biomeTexture: GPUTexture | null = null;
   private _palette: readonly WaterType[] = [];
   private _tints: readonly WaterTint[] = [];
+  private _covers: readonly WaterCover[] = [];
   private _grid: WaterGridPlacement = { originX: 0, originZ: 0, baseLevel: 0 };
   private _wavesBuffer: GPUBuffer | null = null;
   private _paramsBuffer: GPUBuffer | null = null;
@@ -119,10 +145,12 @@ export class WaterUniforms implements ISharedUniformBuffer {
     return this.refracts && this._refraction !== renderer.refraction.texture;
   }
 
-  setTextures(surface: GPUTexture, types: GPUTexture, tints: GPUTexture) {
+  /** `biome` is the two-layer array of tint and cover weights
+   *  (WaterMapTextures.biome). */
+  setTextures(surface: GPUTexture, types: GPUTexture, biome: GPUTexture) {
     this._surfaceTexture = surface;
     this._typeTexture = types;
-    this._tintTexture = tints;
+    this._biomeTexture = biome;
     this.requiresBuild = true;
   }
 
@@ -134,6 +162,12 @@ export class WaterUniforms implements ISharedUniformBuffer {
   /** The sea's tints, which the tint texture weighs. */
   set tints(tints: readonly WaterTint[]) {
     this._tints = tints;
+    this.requiresBuild = true;
+  }
+
+  /** The climate's water covers, which the cover texture weighs. */
+  set covers(covers: readonly WaterCover[]) {
+    this._covers = covers;
     this.requiresBuild = true;
   }
 
@@ -182,6 +216,7 @@ export class WaterUniforms implements ISharedUniformBuffer {
     packWaterParams(
       this._palette,
       this._tints,
+      this._covers,
       surface.width,
       this._grid,
       this._paramsData
@@ -256,7 +291,16 @@ export class WaterUniforms implements ISharedUniformBuffer {
         },
         // Only the shading draws read the water's optics (water.wgsl
         // sampleWater).
-        { binding: 16, resource: this._tintTexture!.createView() }
+        {
+          binding: 16,
+          resource: this._biomeTexture!.createView({ dimension: '2d-array' }),
+        },
+        {
+          binding: 18,
+          resource: renderer.textureManager
+            .get(WATER_COVER_ARRAY)
+            .gpuTexture.createView({ dimension: '2d-array' }),
+        }
       );
     }
     this.bindGroup = device.createBindGroup({

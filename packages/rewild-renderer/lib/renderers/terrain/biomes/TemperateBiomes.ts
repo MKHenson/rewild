@@ -1,4 +1,5 @@
 import type { BiomeParams } from './BiomeTypes';
+import { DUCKWEED, LAKE_WATER } from '../Water';
 import {
   CROWS,
   GRANITE_STREAM_STONES,
@@ -76,6 +77,16 @@ export const PLAIN: BiomeParams = {
   ],
   // Flocks of hens in the sward.
   creatures: [{ creature: 'chicken', density: 0.3, group: [2, 5], spread: 5 }],
+  // A little duckweed along the banks of its lakes and ponds.
+  waterCovers: [
+    {
+      cover: DUCKWEED.name,
+      amount: 0.3,
+      waterType: LAKE_WATER,
+      shore: { from: 20, to: 4 },
+      noise: { scale: 20, seedSalt: 251, band: { from: 0.4, to: 0.55 } },
+    },
+  ],
 };
 
 // Wooded ground — the plain's wet counterpart, taller and busier over a tighter
@@ -161,6 +172,16 @@ export const FOREST: BiomeParams = {
     ...TAN_LAKE_STONES,
   ],
   creatures: [{ ...CROWS, density: 0.1, group: [1, 3] }],
+  // Shaded, still water: duckweed over the shallows.
+  waterCovers: [
+    {
+      cover: DUCKWEED.name,
+      amount: 0.5,
+      waterType: LAKE_WATER,
+      depth: { from: 3, to: 1 },
+      noise: { scale: 12, seedSalt: 263, band: { from: 0.45, to: 0.6 } },
+    },
+  ],
 };
 
 export const MOUNTAIN: BiomeParams = {

@@ -1,24 +1,30 @@
-import { LAKE, OCEAN } from '../../renderers/terrain/Water';
+import {
+  DUCKWEED,
+  LAKE,
+  OCEAN,
+  getWaterCoverLayer,
+  getWaterCoverNormal,
+} from '../../renderers/terrain/Water';
 import { KELP_WATER } from '../../renderers/terrain/biomes/WaterBiomes';
 import { packWaterParams } from './WaterUniforms';
 
 describe('packWaterParams', () => {
-  const packed = packWaterParams([OCEAN, LAKE], [KELP_WATER], 61, {
+  const packed = packWaterParams([OCEAN, LAKE], [KELP_WATER], [DUCKWEED], 61, {
     originX: 480,
     originZ: -960,
     baseLevel: 12.5,
   });
 
   it('matches the WaterParams struct size', () => {
-    // 16-byte header, four arrays of four vec4f, then the base level padded
+    // 16-byte header, six arrays of four vec4f, then the base level padded
     // to 16.
-    expect(packed.byteLength).toBe(16 + 64 * 4 + 16);
+    expect(packed.byteLength).toBe(16 + 64 * 6 + 16);
   });
 
   it('writes the grid placement', () => {
     expect(packed[2]).toBe(480);
     expect(packed[3]).toBe(-960);
-    expect(packed[68]).toBe(12.5);
+    expect(packed[100]).toBe(12.5);
   });
 
   it('writes the texel count and a calm roughness', () => {
@@ -48,6 +54,27 @@ describe('packWaterParams', () => {
       KELP_WATER.absorption.map(Math.fround)
     );
     expect(packed[55]).toBe(Math.fround(KELP_WATER.turbidity));
+  });
+
+  it('packs pattern, softness, roughness and texture layer per cover slot', () => {
+    expect(Array.from(packed.subarray(68, 72))).toEqual(
+      [
+        DUCKWEED.patternScale,
+        DUCKWEED.softness,
+        DUCKWEED.roughness,
+        getWaterCoverLayer(DUCKWEED.texture),
+      ].map(Math.fround)
+    );
+    expect(Array.from(packed.subarray(72, 84))).toEqual(new Array(12).fill(0));
+  });
+
+  it('packs a cover’s normal map layer, strength and green sign', () => {
+    const normal = getWaterCoverNormal(DUCKWEED.texture);
+    expect(Array.from(packed.subarray(84, 87))).toEqual([
+      normal.layer,
+      DUCKWEED.normalStrength ?? 1,
+      normal.ySign,
+    ]);
   });
 
   it('leaves unused slots empty', () => {

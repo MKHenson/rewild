@@ -60,6 +60,9 @@ export interface WaterMap {
   /** 0..255: scale on the surf's strength (SeaBiomeParams.surf), 255 for
    *  full surf. */
   surf: Uint8Array;
+  /** RGBA8: how much of the surface each of the climate's water covers
+   *  (ClimateConfig.waterCovers) covers. */
+  coverWeights: Uint8Array;
   /** The record of every body that covers a texel here. */
   bodies: WaterBody[];
 }
@@ -224,6 +227,7 @@ export function buildWaterMap(
     wet: built.takeWet(),
     tintWeights: built.takeTintWeights(),
     surf: built.takeSurf(),
+    coverWeights: built.takeCoverWeights(),
     bodies,
   };
   built.free();
@@ -244,6 +248,7 @@ export function waterMapTransferables(water: WaterMap | null): ArrayBuffer[] {
     water.wet.buffer,
     water.tintWeights.buffer,
     water.surf.buffer,
+    water.coverWeights.buffer,
   ] as ArrayBuffer[];
 }
 

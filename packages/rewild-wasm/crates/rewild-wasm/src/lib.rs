@@ -771,6 +771,13 @@ impl WaterMapBuild {
         std::mem::take(&mut self.0.surf)
     }
 
+    /// RGBA8: how much of the surface each of the climate's water covers
+    /// covers.
+    #[wasm_bindgen(js_name = takeCoverWeights)]
+    pub fn take_cover_weights(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.0.cover_weights)
+    }
+
     /// The first texel each covering body owns, in texel order.
     #[wasm_bindgen(js_name = bodyTexels)]
     pub fn body_texels(&self) -> Vec<u32> {

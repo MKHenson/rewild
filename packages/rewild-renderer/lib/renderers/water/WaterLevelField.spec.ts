@@ -37,6 +37,7 @@ function lakeMap(baseLevel: number): WaterMap {
     wet: new Uint8Array(texels),
     tintWeights: new Uint8Array(texels * 4),
     surf: new Uint8Array(texels).fill(255),
+    coverWeights: new Uint8Array(texels * 4),
     bodies: [],
   };
   // World texel (1, 1) of chunk (0, 0): column 3, row 1.

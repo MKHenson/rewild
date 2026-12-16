@@ -2,13 +2,16 @@
 //! what lives there. Picked by the land's temperature bands and by zone, which
 //! takes the place of moisture. Land biomes still shape the ground.
 
-use crate::climate::{resolve_axis, AxisBands, ClimateSample};
-use crate::config::{Band, ClimateAxis, ClimateConfig, SeaConfig};
+use crate::climate::{resolve_axis, resolve_biomes, AxisBands, ClimateSample};
+use crate::config::{Band, ClimateAxis, ClimateConfig, SeaConfig, WaterCoverRule};
 use crate::splat::{band_coverage, selector_coverage};
 use math::{fast_min, smoothstep01, ParkMiller, Simplex};
 
 /// Tints a water map blends: one RGBA8 texel.
 pub const MAX_WATER_TINTS: usize = 4;
+
+/// Covers a water map holds: one RGBA8 texel.
+pub const MAX_WATER_COVERS: usize = 4;
 
 /// The water at one point, as the sea biomes read it.
 #[derive(Clone, Copy)]
@@ -110,10 +113,41 @@ impl SeaResolver {
     }
 }
 
-/// What the sea biomes do to the water over them, one point after another:
-/// the tints they give it and the surf they allow. Scratch for one pass.
+/// What the biomes do to the water: the tints and surf of the sea biomes
+/// under it, and the films land and sea biomes lay on it.
+#[derive(Clone, Copy)]
+pub struct BiomeWaterSample {
+    /// Weights over `SeaConfig::tints`, summing to at most 1.
+    pub tints: [f64; MAX_WATER_TINTS],
+    /// 0..1 per `ClimateConfig::water_covers` entry: how much of the surface
+    /// it covers. They sum to at most 1.
+    pub covers: [f64; MAX_WATER_COVERS],
+    /// Scale on the surf's strength.
+    pub surf: f64,
+}
+
+impl Default for BiomeWaterSample {
+    fn default() -> Self {
+        Self { tints: [0.0; MAX_WATER_TINTS], covers: [0.0; MAX_WATER_COVERS], surf: 1.0 }
+    }
+}
+
+/// A cover rule, its names resolved.
+struct CoverRule {
+    /// Index in `ClimateConfig::water_covers`.
+    cover: usize,
+    /// Index in the water palette; `usize::MAX` for a type it lacks, which
+    /// weighs nothing.
+    water_type: Option<usize>,
+    /// Its noise field's offset, where it has a selector.
+    offset: Option<(f64, f64)>,
+}
+
+/// What the biomes do to the water, one point after another. Scratch for one
+/// pass.
 pub struct BiomeWater {
-    resolver: SeaResolver,
+    /// None for a climate with no sea biomes.
+    resolver: Option<SeaResolver>,
     /// Per sea biome, the index of the tint over its water.
     biome_tints: Vec<Option<usize>>,
     /// Per sea biome, the scale on the surf over it.
@@ -122,6 +156,10 @@ pub struct BiomeWater {
     offsets: Vec<Option<(f64, f64)>>,
     /// Per tint, its edge field's offset, where it has one.
     edge_offsets: Vec<Option<(f64, f64)>>,
+    /// Per land biome, its cover rules.
+    land_covers: Vec<Vec<CoverRule>>,
+    /// Per sea biome, its cover rules.
+    sea_covers: Vec<Vec<CoverRule>>,
 }
 
 /// A noise field's offset for `seed_salt`.
@@ -136,29 +174,73 @@ fn field(simplex: &Simplex, offset: (f64, f64), scale: f64, wx: f64, wy: f64) ->
     (simplex.noise((wx + offset.0) / scale, (wy - offset.1) / scale) + 1.0) * 0.5
 }
 
+fn cover_rules(climate: &ClimateConfig, seed: f64, rules: &[WaterCoverRule]) -> Vec<CoverRule> {
+    rules
+        .iter()
+        .filter_map(|r| {
+            let cover = climate.water_covers.iter().position(|c| c.name == r.cover)?;
+            let water_type = r
+                .water_type
+                .as_ref()
+                .map(|name| climate.water.iter().position(|w| &w.name == name).unwrap_or(usize::MAX));
+            let offset = r.noise.as_ref().map(|n| field_offset(seed, n.seed_salt));
+            Some(CoverRule { cover, water_type, offset })
+        })
+        .collect()
+}
+
+/// How much of the surface `rule` covers over `water` at (`wx`, `wy`).
+fn cover_amount(rule: &WaterCoverRule, prepared: &CoverRule, simplex: &Simplex, water: &SeaWater, wx: f64, wy: f64) -> f64 {
+    let typed = prepared.water_type.map_or(1.0, |t| water.types.get(t).copied().unwrap_or(0.0));
+    let mut amount = rule.amount
+        * typed
+        * selector_coverage(rule.depth.as_ref(), water.depth)
+        * selector_coverage(rule.shore.as_ref(), water.shore);
+    if let (Some(noise), Some(offset)) = (&rule.noise, prepared.offset) {
+        if amount > 0.0 {
+            amount *= band_coverage(&noise.band, field(simplex, offset, noise.scale, wx, wy));
+        }
+    }
+    amount
+}
+
 impl BiomeWater {
-    /// None for a climate whose sea biomes neither tint their water nor
-    /// change its surf.
+    /// None for a climate whose biomes neither tint the water, change its
+    /// surf nor lay covers on it.
     pub fn new(climate: &ClimateConfig, seed: f64) -> Option<Self> {
-        let sea = climate.sea.as_ref()?;
-        let biome_tints: Vec<Option<usize>> = sea
-            .biomes
+        let sea_biomes = climate.sea.as_ref().map_or(&[][..], |s| &s.biomes[..]);
+        let tints = climate.sea.as_ref().map_or(&[][..], |s| &s.tints[..]);
+        let biome_tints: Vec<Option<usize>> = sea_biomes
             .iter()
-            .map(|b| b.tint.as_ref().and_then(|name| sea.tints.iter().position(|t| &t.name == name)))
+            .map(|b| b.tint.as_ref().and_then(|name| tints.iter().position(|t| &t.name == name)))
             .collect();
-        let biome_surf: Vec<f64> = sea.biomes.iter().map(|b| b.surf.unwrap_or(1.0)).collect();
-        if biome_tints.iter().all(Option::is_none) && biome_surf.iter().all(|&s| s == 1.0) {
+        let biome_surf: Vec<f64> = sea_biomes.iter().map(|b| b.surf.unwrap_or(1.0)).collect();
+        let land_covers: Vec<Vec<CoverRule>> =
+            climate.biomes.iter().map(|b| cover_rules(climate, seed, &b.water_covers)).collect();
+        let sea_covers: Vec<Vec<CoverRule>> =
+            sea_biomes.iter().map(|b| cover_rules(climate, seed, &b.water_covers)).collect();
+        let changes_sea = biome_tints.iter().any(Option::is_some)
+            || biome_surf.iter().any(|&s| s != 1.0)
+            || sea_covers.iter().any(|r| !r.is_empty());
+        if !changes_sea && land_covers.iter().all(Vec::is_empty) {
             return None;
         }
-        let offsets = sea.tints.iter().map(|t| t.noise.as_ref().map(|n| field_offset(seed, n.seed_salt))).collect();
-        let edge_offsets = sea.tints.iter().map(|t| t.edge.as_ref().map(|e| field_offset(seed, e.seed_salt))).collect();
-        Some(Self { resolver: SeaResolver::new(climate)?, biome_tints, biome_surf, offsets, edge_offsets })
+        let offsets = tints.iter().map(|t| t.noise.as_ref().map(|n| field_offset(seed, n.seed_salt))).collect();
+        let edge_offsets = tints.iter().map(|t| t.edge.as_ref().map(|e| field_offset(seed, e.seed_salt))).collect();
+        Some(Self {
+            resolver: SeaResolver::new(climate),
+            biome_tints,
+            biome_surf,
+            offsets,
+            edge_offsets,
+            land_covers,
+            sea_covers,
+        })
     }
 
-    /// The tint weights over `water` at world sample (`wx`, `wy`) into
-    /// `tints`, and the scale on the surf there. The weights sum to at most
-    /// 1, and clear water takes the rest. Water no sea biome holds keeps full
-    /// surf. `values` are the climate there.
+    /// What the biomes do to `water` at world sample (`wx`, `wy`), into
+    /// `out`. Water no sea biome holds keeps no tint and full surf. `values`
+    /// are the climate there.
     #[allow(clippy::too_many_arguments)]
     pub fn sample(
         &mut self,
@@ -168,41 +250,97 @@ impl BiomeWater {
         water: &SeaWater,
         wx: f64,
         wy: f64,
-        tints: &mut [f64; MAX_WATER_TINTS],
-    ) -> f64 {
-        tints.fill(0.0);
-        let Some(sea) = &climate.sea else {
-            return 1.0;
-        };
-        let held = self.resolver.resolve_water(sea, &climate.temperature, values, water);
-        if held <= 0.0 {
-            return 1.0;
-        }
-        let mut surf = 1.0 - held;
-        for (b, &weight) in self.resolver.weights.iter().enumerate() {
-            surf += weight * self.biome_surf[b];
-            if let Some(t) = self.biome_tints[b] {
-                tints[t] += weight;
+        out: &mut BiomeWaterSample,
+    ) {
+        *out = BiomeWaterSample::default();
+        if let (Some(resolver), Some(sea)) = (self.resolver.as_mut(), &climate.sea) {
+            let held = resolver.resolve_water(sea, &climate.temperature, values, water);
+            if held > 0.0 {
+                out.surf = 1.0 - held;
+                for (b, &weight) in resolver.weights.iter().enumerate() {
+                    if weight <= 0.0 {
+                        continue;
+                    }
+                    out.surf += weight * self.biome_surf[b];
+                    if let Some(t) = self.biome_tints[b] {
+                        out.tints[t] += weight;
+                    }
+                    for (r, rule) in self.sea_covers[b].iter().enumerate() {
+                        let config = &sea.biomes[b].water_covers[r];
+                        out.covers[rule.cover] += weight * cover_amount(config, rule, simplex, water, wx, wy);
+                    }
+                }
+                for (t, tint) in sea.tints.iter().enumerate() {
+                    if out.tints[t] <= 0.0 {
+                        continue;
+                    }
+                    out.tints[t] *= selector_coverage(tint.depth.as_ref(), water.depth);
+                    if let (Some(edge), Some(offset)) = (&tint.edge, self.edge_offsets[t]) {
+                        let threshold = field(simplex, offset, edge.scale, wx, wy) * (1.0 - edge.width);
+                        out.tints[t] = smoothstep01((out.tints[t] - threshold) / edge.width);
+                    }
+                    if let (Some(noise), Some(offset)) = (&tint.noise, self.offsets[t]) {
+                        out.tints[t] *= band_coverage(&noise.band, field(simplex, offset, noise.scale, wx, wy));
+                    }
+                }
             }
         }
-        for (t, tint) in sea.tints.iter().enumerate() {
-            if tints[t] <= 0.0 {
-                continue;
-            }
-            tints[t] *= selector_coverage(tint.depth.as_ref(), water.depth);
-            if let (Some(edge), Some(offset)) = (&tint.edge, self.edge_offsets[t]) {
-                let threshold = field(simplex, offset, edge.scale, wx, wy) * (1.0 - edge.width);
-                tints[t] = smoothstep01((tints[t] - threshold) / edge.width);
-            }
-            if let (Some(noise), Some(offset)) = (&tint.noise, self.offsets[t]) {
-                tints[t] *= band_coverage(&noise.band, field(simplex, offset, noise.scale, wx, wy));
+
+        if self.land_covers.iter().any(|r| !r.is_empty()) {
+            let blend = resolve_biomes(climate, values);
+            for i in 0..blend.count {
+                let (b, weight) = (blend.biomes[i], blend.weights[i]);
+                for (r, rule) in self.land_covers[b].iter().enumerate() {
+                    let config = &climate.biomes[b].water_covers[r];
+                    out.covers[rule.cover] += weight * cover_amount(config, rule, simplex, water, wx, wy);
+                }
             }
         }
-        surf
+
+        let mut total = 0.0;
+        for c in out.covers.iter_mut() {
+            *c = c.clamp(0.0, 1.0);
+            total += *c;
+        }
+        if total > 1.0 {
+            for c in out.covers.iter_mut() {
+                *c /= total;
+            }
+        }
     }
 }
 
+/// The climate's covers and the rules that lay them.
+fn validate_covers(climate: &ClimateConfig) -> Result<(), String> {
+    let covers = &climate.water_covers;
+    if covers.len() > MAX_WATER_COVERS {
+        return Err(format!("The climate has {} water covers but a water map holds {MAX_WATER_COVERS}.", covers.len()));
+    }
+    for (i, cover) in covers.iter().enumerate() {
+        if covers[..i].iter().any(|c| c.name == cover.name) {
+            return Err(format!("The climate names water cover '{}' twice.", cover.name));
+        }
+    }
+    let land = climate.biomes.iter().map(|b| (&b.name, &b.water_covers));
+    let sea = climate.sea.iter().flat_map(|s| s.biomes.iter().map(|b| (&b.name, &b.water_covers)));
+    for (biome, rules) in land.chain(sea) {
+        for rule in rules {
+            if !covers.iter().any(|c| c.name == rule.cover) {
+                return Err(format!("Biome '{biome}' lays water cover '{}', which the climate lacks.", rule.cover));
+            }
+            if !(0.0..=1.0).contains(&rule.amount) {
+                return Err(format!("Biome '{biome}' needs its '{}' cover amount within 0..1.", rule.cover));
+            }
+            if rule.noise.as_ref().is_some_and(|n| !(n.scale > 0.0)) {
+                return Err(format!("Biome '{biome}' needs a noise scale above 0 on its '{}' cover.", rule.cover));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate(climate: &ClimateConfig) -> Result<(), String> {
+    validate_covers(climate)?;
     let Some(sea) = &climate.sea else {
         return Ok(());
     };
