@@ -583,6 +583,7 @@ export class TerrainChunk implements IComponent {
         water,
         this.waterTextures!,
         resolveClimatePreset(this.climatePreset).water ?? [],
+        resolveClimatePreset(this.climatePreset).sea?.tints ?? [],
         (this.chunkSize - 1) * TERRAIN_METERS_PER_SAMPLE,
         this.targetLod
       );

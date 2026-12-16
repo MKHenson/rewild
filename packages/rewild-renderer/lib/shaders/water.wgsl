@@ -57,6 +57,7 @@ const FOAM_BELOW: f32 = 0.3;
 const REFRACTION_REACH: f32 = 3.0;
 
 const MAX_WATER_TYPES: u32 = 4u;
+const MAX_WATER_TINTS: u32 = 4u;
 // Metres per texel of the finest cascade.
 const FINEST_TEXEL: f32 = 0.0277;
 
@@ -187,6 +188,10 @@ struct WaterParams {
   scatter : array<vec4f, 4>,
   // Per palette entry: rgb absorption per metre, a = turbidity per metre.
   extinction : array<vec4f, 4>,
+  // Per sea tint, as `scatter` without the foam.
+  tintScatter : array<vec4f, 4>,
+  // Per sea tint, as `extinction`.
+  tintExtinction : array<vec4f, 4>,
   // World height the level and terrain heights are relative to.
   baseLevel : f32,
   // How far the chunk has faded in over the horizon ring, 0 to 1.
@@ -262,6 +267,8 @@ const WATER_REACTIVE: f32 = 0.75;
 // Churned foam (SurfaceFoam), wrapped every SURFACE_FOAM_SPAN metres. Bound for
 // the shading draws only.
 @group(1) @binding(15) var surfaceFoamMap : texture_2d<f32>;
+// Weights over the sea's tints. Bound for the shading draws only.
+@group(1) @binding(16) var tintMap : texture_2d<f32>;
 @group(2) @binding(0) var<storage, read> lighting : LightingUniforms;
 @group(3) @binding(0) var cloudShadowMap: texture_2d<f32>;
 @group(3) @binding(1) var cloudShadowSampler: sampler;
@@ -315,6 +322,23 @@ fn sampleWater(uv: vec2f) -> WaterSample {
     out.foam += params.scatter[i].a * weights[i];
     out.extinction += (e.rgb + vec3f(e.a)) * weights[i];
   }
+
+  // A sea biome's tint takes the place of the palette's optics by its weight.
+  // The waves and the foam stay the palette's. Rounding can lift the tints'
+  // sum a little past 1, and they take at most the whole.
+  let raw = textureSample(tintMap, surfaceSampler, suv);
+  let sum = raw.x + raw.y + raw.z + raw.w;
+  let tints = raw / max(sum, 1.0);
+  let tinted = min(sum, 1.0);
+  var scatter = out.scatter * (1.0 - tinted);
+  var extinction = out.extinction * (1.0 - tinted);
+  for (var i: u32 = 0u; i < MAX_WATER_TINTS; i++) {
+    let e = params.tintExtinction[i];
+    scatter += params.tintScatter[i].rgb * tints[i];
+    extinction += (e.rgb + vec3f(e.a)) * tints[i];
+  }
+  out.scatter = scatter;
+  out.extinction = extinction;
   return out;
 }
 
@@ -760,8 +784,12 @@ fn sceneAbove(input: VertexOutput, below: FromBelow) -> vec4f {
 // types 0, 1, 2; yellow where all four sum to under 0.5. View 3, the share of
 // the light behind that passes through (waterTransmittance), as grey. View 4,
 // how far the drawn surface stands from the lens patch (under-water.wgsl):
-// red above it, green below, full at 2 cm; blue past the patch.
+// red above it, green below, full at 2 cm; blue past the patch. View 5, the
+// sea's tint weights as read: red, green, blue for tints 0, 1, 2.
 fn refractionDebug(input: VertexOutput, water: WaterSample, NoV: f32, view: f32) -> vec3f {
+  if (view > 4.5) {
+    return textureSampleLevel(tintMap, surfaceSampler, surfaceUV(input.uv), 0.0).xyz * 4.0;
+  }
   if (view > 3.5) {
     let offset = (underWater.viewToWorld * vec4f(input.viewPosition, 0.0)).xyz;
     let at = (offset.xz - underWater.lens.zw) / underWater.lens.y;

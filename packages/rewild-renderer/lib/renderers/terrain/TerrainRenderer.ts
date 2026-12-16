@@ -359,6 +359,7 @@ export class TerrainRenderer implements WaterQuerySource {
   /** Foam churned up where things break the water. Made in init. */
   surfaceFoam!: SurfaceFoam;
   private sampleOceanDepthDelegate = this.sampleOceanDepth.bind(this);
+  private sampleSurfDelegate = this.sampleSurf.bind(this);
   private waterMapAtDelegate = this.waterMapAt.bind(this);
   private oceanType = -1;
   /** The water palette entry streams are, or -1 for none. */
@@ -1005,14 +1006,37 @@ export class TerrainRenderer implements WaterQuerySource {
       this._seaLevel - this.chunkHeight(chunk.heights, cx, cy, x, z);
     if (depth <= 0) return 0;
 
+    const t = this.oceanTexel(water, cx, cy, x, z);
+    const ocean = water.coverage[t] * water.typeWeights[t * 4 + this.oceanType];
+    return ocean >= 0.5 * 255 * 255 ? depth : 0;
+  }
+
+  // The scale on the surf at world (x, z), from the water map texel nearest
+  // it. Call just after sampleOceanDepth for the same point: it reads the
+  // chunk that cached.
+  private sampleSurf(x: number, z: number): number {
+    const water = this.oceanChunk?.water;
+    if (!water) return 1;
+    const t = this.oceanTexel(water, this.oceanChunkX, this.oceanChunkY, x, z);
+    return water.surf[t] / 255;
+  }
+
+  // The texel of chunk (cx, cy)'s water map nearest world (x, z).
+  private oceanTexel(
+    water: WaterMap,
+    cx: number,
+    cy: number,
+    x: number,
+    z: number
+  ): number {
+    const span = this.chunkSize;
     const texels = (this.mapChunkSizeLod - 1) / water.step;
     const mx = Math.round(((x - cx * span + span / 2) / span) * texels);
     const my = Math.round(((cy * span + span / 2 - z) / span) * texels);
-    const t =
+    return (
       Math.min(water.size - 1, Math.max(0, mx)) +
-      Math.min(water.size - 1, Math.max(0, my)) * water.size;
-    const ocean = water.coverage[t] * water.typeWeights[t * 4 + this.oceanType];
-    return ocean >= 0.5 * 255 * 255 ? depth : 0;
+      Math.min(water.size - 1, Math.max(0, my)) * water.size
+    );
   }
 
   private resetOceanCache() {
@@ -1471,7 +1495,9 @@ export class TerrainRenderer implements WaterQuerySource {
 
   private updateWaterWaves(renderer: Renderer, camera: Camera) {
     const wind = renderer.sky.skyRenderer.wind.vec;
-    const palette = resolveClimatePreset(this._climatePreset).water ?? [];
+    const climate = resolveClimatePreset(this._climatePreset);
+    const palette = climate.water ?? [];
+    const tints = climate.sea?.tints ?? [];
     const deltaSeconds = renderer.delta / 1000;
     const waves = this.waterWaves.waves;
     waves.update(palette);
@@ -1501,7 +1527,8 @@ export class TerrainRenderer implements WaterQuerySource {
       deltaSeconds,
       eye.x,
       eye.z,
-      this.sampleOceanDepthDelegate
+      this.sampleOceanDepthDelegate,
+      this.sampleSurfDelegate
     );
     this.surfaceFoam.update(renderer.device, deltaSeconds, eye.x, eye.z);
     this.waterLevels.update(
@@ -1511,7 +1538,8 @@ export class TerrainRenderer implements WaterQuerySource {
       eye.z,
       (this.mapChunkSizeLod - 1) / WATER_MAP_STEP,
       this.waterMapAtDelegate,
-      palette
+      palette,
+      tints
     );
 
     // Distances are measured from where chunk LODs were last chosen, so a
@@ -1594,6 +1622,7 @@ export class TerrainRenderer implements WaterQuerySource {
       renderer.device,
       this.waterQuery,
       palette,
+      tints,
       eye.x,
       eye.y,
       eye.z,

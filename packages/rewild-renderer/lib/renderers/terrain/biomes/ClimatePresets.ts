@@ -31,8 +31,8 @@ export const DEFAULT_CONTINENT: ContinentConfig = {
   coastalMoisture: 0.15,
   coastalMoistureReach: 0.08,
   shallows: [
-    // Rock pools: shallow a few hundred metres out, over hills that crest as
-    // sandbars.
+    // Rock pools: shallow a few hundred metres out, over humps about 40 to
+    // 80 m across that crest as sandbars and bars of rock.
     {
       name: ROCK_POOLS,
       scale: 5000 / TERRAIN_METERS_PER_SAMPLE,
@@ -41,8 +41,8 @@ export const DEFAULT_CONTINENT: ContinentConfig = {
       reach: 0.05,
       depth: 1.2,
       rise: 0.002,
-      hills: 2.5,
-      hillScale: 120 / TERRAIN_METERS_PER_SAMPLE,
+      hills: 3,
+      hillScale: 80 / TERRAIN_METERS_PER_SAMPLE,
     },
     // Strand: one long, even slope out to chest deep, with broad swells whose
     // crests near the beach stand clear as sandbars, and a wide flat beach

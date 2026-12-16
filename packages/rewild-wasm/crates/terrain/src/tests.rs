@@ -1106,7 +1106,7 @@ mod scatter {
         ScatterLayer {
             name: name.into(),
             footprint,
-            jitter: Jitter { scale: Band { from: 0.8, to: 1.2 }, yaw: None, tilt: Some(10.0) },
+            jitter: Jitter { scale: Band { from: 0.8, to: 1.2 }, yaw: None, tilt: Some(10.0), position: None },
             align_to_normal: Some(align),
             y_offset: Some(0.25),
             collider: None,
@@ -1166,6 +1166,35 @@ mod scatter {
                 })
             })
             .collect()
+    }
+
+    fn spacings(position: Option<f64>) -> f64 {
+        let mut c = lake_climate();
+        c.lakes = None;
+        for biome in c.biomes.iter_mut() {
+            biome.scatter = vec![rule("rock", 1.0)];
+        }
+        let mut rock = layer("rock", 2.0, 1.0);
+        rock.jitter.position = position;
+        let g = ground(c.clone());
+        let s = ScatterGenerator::new(c, vec![rock], 9001.0, 0.0, 2.0).unwrap();
+        let heights = g.generate(SIZE, SIZE, 0.0, 0.0);
+        let placed = s.generate(&g, &heights, SIZE, 0.0, 0.0, ScatterRequest::default()).unwrap();
+        let points: Vec<(f64, f64)> = placed[0].data.chunks(INSTANCE_STRIDE).map(|d| (d[0] as f64, d[2] as f64)).collect();
+        assert!(points.len() > 100);
+        let mut closest = f64::INFINITY;
+        for (i, a) in points.iter().enumerate() {
+            for b in &points[i + 1..] {
+                closest = closest.min(((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt());
+            }
+        }
+        closest
+    }
+
+    #[test]
+    fn keeps_neighbours_a_footprint_apart_at_half_the_cell() {
+        assert!(spacings(None) < 1.0, "the whole cell lets neighbours crowd");
+        assert!(spacings(Some(0.5)) >= 2.0 - 1e-3);
     }
 
     mod rules {
@@ -1664,7 +1693,7 @@ mod climate_rules {
         let tree = ScatterLayer {
             name: "tree".into(),
             footprint: 20.0,
-            jitter: Jitter { scale: Band { from: 1.0, to: 1.0 }, yaw: None, tilt: None },
+            jitter: Jitter { scale: Band { from: 1.0, to: 1.0 }, yaw: None, tilt: None, position: None },
             align_to_normal: None,
             y_offset: None,
             collider: None,
@@ -1700,8 +1729,10 @@ mod sea {
     use super::*;
     use crate::scatter::{Jitter, ScatterGenerator, ScatterLayer, ScatterRequest};
     use crate::climate::ClimateSample;
-    use crate::sea::{SeaResolver, SeaWater};
-    use crate::{Region, SplatGenerator, SplatSpec};
+    use crate::sea::{BiomeWater, SeaResolver, SeaWater, MAX_WATER_TINTS};
+    use crate::water::build_map;
+    use crate::{NeighbourWet, Region, SplatGenerator, SplatSpec};
+    use math::Simplex;
 
     const SIZE: usize = 65;
     const OCEAN: [f64; 4] = [1.0, 0.0, 0.0, 0.0];
@@ -1712,6 +1743,8 @@ mod sea {
             name: name.into(),
             layers: vec![Layer { material: material.into(), slope: None, height: None, noise: None }],
             scatter,
+            tint: None,
+            surf: None,
         }
     }
 
@@ -1750,6 +1783,7 @@ mod sea {
                 bed("lake-bed", "silt", Vec::new()),
             ],
             cells: vec![vec![0, 2, 3], vec![1, 2, 3]],
+            tints: Vec::new(),
         }
     }
 
@@ -1893,7 +1927,7 @@ mod sea {
         vec![ScatterLayer {
             name: "weed".into(),
             footprint: 1.0,
-            jitter: Jitter { scale: Band { from: 1.0, to: 1.0 }, yaw: None, tilt: None },
+            jitter: Jitter { scale: Band { from: 1.0, to: 1.0 }, yaw: None, tilt: None, position: None },
             align_to_normal: None,
             y_offset: None,
             collider: None,
@@ -1918,6 +1952,141 @@ mod sea {
         let mut dry = sea_climate(-1.0);
         dry.sea.as_mut().unwrap().zones[0].depth = None;
         assert_eq!(placed(dry), 0, "dry ground grows no weed");
+    }
+
+    fn tint(name: &str) -> WaterTint {
+        WaterTint { name: name.into(), depth: None, noise: None, edge: None }
+    }
+
+    /// `sea_climate` with the cold shallows and the open water tinted, as
+    /// tints 0 and 1.
+    fn tinted_climate(coast: f64) -> ClimateConfig {
+        let mut c = sea_climate(coast);
+        let sea = c.sea.as_mut().unwrap();
+        sea.tints = vec![tint("algae"), tint("blue")];
+        sea.biomes[0].tint = Some("algae".into());
+        sea.biomes[2].tint = Some("blue".into());
+        c
+    }
+
+    fn sample_at(c: &ClimateConfig, temperature: f64, at: &SeaWater, wx: f64) -> ([f64; MAX_WATER_TINTS], f64) {
+        let mut biome_water = BiomeWater::new(c, 9001.0).unwrap();
+        let values = ClimateSample { temperature, ..Default::default() };
+        let mut out = [0.0; MAX_WATER_TINTS];
+        let surf = biome_water.sample(c, &Simplex::new(9001.0), &values, at, wx, 0.0, &mut out);
+        (out, surf)
+    }
+
+    fn tints_at(c: &ClimateConfig, temperature: f64, at: &SeaWater, wx: f64) -> [f64; MAX_WATER_TINTS] {
+        sample_at(c, temperature, at, wx).0
+    }
+
+    #[test]
+    fn weighs_the_water_up_to_the_waterline_without_the_handover() {
+        let c = sea_climate(0.4);
+        let mut resolver = SeaResolver::new(&c).unwrap();
+        let values = ClimateSample { temperature: 0.1, ..Default::default() };
+        let at = SeaWater { coverage: 0.5, ..water(0.1, &OCEAN) };
+        let sea = c.sea.as_ref().unwrap();
+        assert!(resolver.resolve(sea, &c.temperature, &values, &at) < 0.5);
+        assert_eq!(resolver.resolve_water(sea, &c.temperature, &values, &at), 1.0);
+        assert_eq!(resolver.weights, vec![1.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn tints_the_water_of_the_biomes_that_name_a_tint() {
+        let c = tinted_climate(0.4);
+        assert_eq!(tints_at(&c, 0.1, &water(3.0, &OCEAN), 0.0), [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(tints_at(&c, 0.9, &water(3.0, &OCEAN), 0.0), [0.0; 4], "warm shallows stay clear");
+        assert_eq!(tints_at(&c, 0.9, &water(20.0, &OCEAN), 0.0), [0.0, 1.0, 0.0, 0.0]);
+        let (_, zones) = resolve(&c, 0.1, &water(10.0, &OCEAN));
+        let blend = tints_at(&c, 0.1, &water(10.0, &OCEAN), 0.0);
+        assert!((blend[0] - zones[0]).abs() < 1e-12 && (blend[1] - zones[2]).abs() < 1e-12);
+        assert!(BiomeWater::new(&sea_climate(0.4), 9001.0).is_none());
+    }
+
+    #[test]
+    fn fades_a_tint_by_its_depth_band() {
+        let mut c = tinted_climate(0.4);
+        c.sea.as_mut().unwrap().tints[0].depth = Some(Selector::One(Band { from: 4.0, to: 1.5 }));
+        assert_eq!(tints_at(&c, 0.1, &water(1.0, &OCEAN), 0.0)[0], 1.0);
+        let mid = tints_at(&c, 0.1, &water(2.75, &OCEAN), 0.0)[0];
+        assert!(mid > 0.0 && mid < 1.0);
+        assert_eq!(tints_at(&c, 0.1, &water(5.0, &OCEAN), 0.0)[0], 0.0);
+    }
+
+    #[test]
+    fn leaves_clear_patches_between_a_noisy_tint() {
+        let mut c = tinted_climate(0.4);
+        c.sea.as_mut().unwrap().tints[0].noise =
+            Some(NoiseSelector { scale: 10.0, seed_salt: 5.0, band: Band { from: 0.4, to: 0.6 } });
+        let at = water(3.0, &OCEAN);
+        let samples: Vec<f64> = (0..400).map(|i| tints_at(&c, 0.1, &at, i as f64 * 3.0)[0]).collect();
+        assert!(samples.iter().any(|&w| w == 0.0), "no clear water");
+        assert!(samples.iter().any(|&w| w == 1.0), "no fully tinted water");
+    }
+
+    #[test]
+    fn ragged_edges_a_tint_without_touching_its_full_or_empty_water() {
+        let mut c = tinted_climate(0.4);
+        c.sea.as_mut().unwrap().tints[0].depth = Some(Selector::One(Band { from: 12.0, to: 2.0 }));
+        c.sea.as_mut().unwrap().tints[0].edge = Some(EdgeNoise { scale: 10.0, seed_salt: 7.0, width: 0.2 });
+        let along = |depth: f64| -> Vec<f64> {
+            let at = water(depth, &OCEAN);
+            (0..400).map(|i| tints_at(&c, 0.1, &at, i as f64 * 3.0)[0]).collect()
+        };
+        assert!(along(1.5).iter().all(|&w| (w - 1.0).abs() < 1e-12), "full water stays tinted");
+        assert!(along(13.0).iter().all(|&w| w == 0.0), "empty water stays clear");
+        let mid = along(7.0);
+        assert!(mid.iter().any(|&w| w > 0.99) && mid.iter().any(|&w| w < 0.01), "the edge does not wander");
+    }
+
+    #[test]
+    fn scales_the_surf_by_the_biomes_over_the_water() {
+        let mut c = sea_climate(0.4);
+        c.sea.as_mut().unwrap().biomes[0].surf = Some(0.4);
+        assert_eq!(sample_at(&c, 0.1, &water(3.0, &OCEAN), 0.0).1, 0.4);
+        assert_eq!(sample_at(&c, 0.9, &water(3.0, &OCEAN), 0.0).1, 1.0, "warm shallows keep full surf");
+        let (_, zones) = resolve(&c, 0.1, &water(10.0, &OCEAN));
+        let blend = sample_at(&c, 0.1, &water(10.0, &OCEAN), 0.0).1;
+        assert!((blend - (zones[0] * 0.4 + (1.0 - zones[0]))).abs() < 1e-12);
+        let mut wild = c.clone();
+        wild.sea.as_mut().unwrap().biomes[0].surf = Some(1.5);
+        assert!(HeightGenerator::new(wild, 1.0, 0.0, 2.0).is_err());
+    }
+
+    #[test]
+    fn rejects_bad_tints() {
+        let mut unknown = tinted_climate(0.4);
+        unknown.sea.as_mut().unwrap().biomes[1].tint = Some("kelp".into());
+        assert!(HeightGenerator::new(unknown, 1.0, 0.0, 2.0).is_err());
+        let mut twice = tinted_climate(0.4);
+        twice.sea.as_mut().unwrap().tints[1].name = "algae".into();
+        assert!(HeightGenerator::new(twice, 1.0, 0.0, 2.0).is_err());
+        let mut many = tinted_climate(0.4);
+        many.sea.as_mut().unwrap().tints = ["a", "b", "c", "d", "e"].map(tint).to_vec();
+        many.sea.as_mut().unwrap().biomes[0].tint = Some("a".into());
+        many.sea.as_mut().unwrap().biomes[2].tint = Some("b".into());
+        assert!(HeightGenerator::new(many, 1.0, 0.0, 2.0).is_err());
+    }
+
+    #[test]
+    fn writes_the_tints_and_surf_into_the_water_map() {
+        let g = ground(tinted_climate(2.0));
+        let heights = vec![-30.0f32; SIZE * SIZE];
+        let map = build_map(&g, SIZE, 4, 0.0, 0.0, &heights, ChunkWater::default(), NeighbourWet::default()).unwrap();
+        let texels = map.water.size * map.water.size;
+        assert_eq!(map.tint_weights.len(), texels * 4);
+        for t in 0..texels {
+            assert_eq!(&map.tint_weights[t * 4..t * 4 + 4], &[0, 255, 0, 0], "texel {t} is not open water");
+        }
+        let clear = build_map(&ground(sea_climate(2.0)), SIZE, 4, 0.0, 0.0, &heights, ChunkWater::default(), NeighbourWet::default()).unwrap();
+        assert!(clear.tint_weights.iter().all(|&w| w == 0));
+        assert!(map.surf.iter().all(|&s| s == 255) && clear.surf.iter().all(|&s| s == 255));
+        let mut calm = tinted_climate(2.0);
+        calm.sea.as_mut().unwrap().biomes[2].surf = Some(0.2);
+        let calm = build_map(&ground(calm), SIZE, 4, 0.0, 0.0, &heights, ChunkWater::default(), NeighbourWet::default()).unwrap();
+        assert!(calm.surf.iter().all(|&s| s == 51), "open water holds a fifth of the surf");
     }
 
     #[test]

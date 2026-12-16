@@ -53,6 +53,8 @@ function makeMap(): WaterMap {
     flow,
     shore,
     wet: new Uint8Array(texels),
+    tintWeights: new Uint8Array(texels * 4),
+    surf: new Uint8Array(texels).fill(255),
     bodies: [],
   };
 }
@@ -87,6 +89,15 @@ describe('sampleWaterMap', () => {
     sampleWaterMap(makeMap(), 0.25, 0, out);
     expect(out.typeWeights[0]).toBeCloseTo(0.75);
     expect(out.typeWeights[1]).toBeCloseTo(0.25);
+  });
+
+  it('filters the tint weights bilinearly, without normalising them', () => {
+    const water = makeMap();
+    for (let t = 0; t < 9; t++) water.tintWeights[t * 4] = t % 3 === 0 ? 255 : 0;
+    const out = createWaterQuerySample();
+    sampleWaterMap(water, 0.25, 0, out);
+    expect(out.tintWeights[0]).toBeCloseTo(0.75);
+    expect(out.tintWeights[1]).toBe(0);
   });
 
   it('reads a texel with no weights as the first type', () => {

@@ -2901,6 +2901,28 @@ describe('rock', () => {
     expect(() => scatterLayerEntry(layer)).not.toThrow();
   });
 
+  it('emits the jitter position only below the whole cell', () => {
+    const rock = build();
+    expect(rockLayer(rockParams(), rock).jitter.position).toBeUndefined();
+    const spaced = rockParams({ positionJitter: 0.5 });
+    const layer = rockLayer(spaced, rock);
+    expect(layer.jitter.position).toBe(0.5);
+    expect(Object.keys(layer.jitter).at(-1)).toBe('position');
+    expect(() => rockParams({ positionJitter: 1.5 })).toThrow(/positionJitter must be within 0\.\.1/);
+  });
+
+  it('regenerates the river stones as scatter-layers.json holds them', async () => {
+    const library = JSON.parse(await readFile(join(import.meta.dirname, '../../templates/scatter-layers.json'), 'utf8'));
+    for (const name of ['river-granite-01', 'river-granite-02', 'river-tan-01', 'river-tan-02']) {
+      const config = JSON.parse(await readFile(join(import.meta.dirname, 'templates', `${name}.json`), 'utf8'));
+      const params = resolveParams(parseConfig({ ...config, lods: [], subdivisions: 4 }, `${name}.json`));
+      const layer = rockLayer(params, buildRock(params));
+      const entry = library[name.replace(/-/g, '_')];
+      expect(layer.jitter).toEqual(entry.jitter);
+      expect(layer.footprint).toBe(entry.footprint);
+    }
+  });
+
   it('writes one opaque material', () => {
     const params = rockParams({ subdivisions: 3 });
     const gltf = readGltf(writeGlb({ name: params.name, mesh: buildRock(params).mesh, textures: STONE_TEXTURES, alphaCutoff: 0 }));

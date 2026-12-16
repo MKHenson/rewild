@@ -1,4 +1,9 @@
-import { MAX_WATER_TYPES, WaterType } from '../terrain/Water';
+import {
+  MAX_WATER_TINTS,
+  MAX_WATER_TYPES,
+  WaterTint,
+  WaterType,
+} from '../terrain/Water';
 import type { ProbeCopy } from './WaterProbe';
 import {
   PROBE_RESULT_FLOATS,
@@ -61,10 +66,14 @@ export function refractedSunCosine(sunUp: number): number {
 }
 
 /** The palette's extinction (absorption plus turbidity) and in-water glow
- *  for `weights`, into `extinction` and `inScatter`. */
+ *  for `weights`, into `extinction` and `inScatter`. The sea's `tints` take
+ *  the palette's place by `tintWeights`, which sum to at most 1, as in
+ *  water.wgsl sampleWater. */
 export function blendWaterOptics(
   palette: readonly WaterType[],
   weights: ArrayLike<number>,
+  tints: readonly WaterTint[],
+  tintWeights: ArrayLike<number>,
   extinction: Float64Array,
   inScatter: Float64Array
 ): void {
@@ -77,6 +86,24 @@ export function blendWaterOptics(
     for (let c = 0; c < 3; c++) {
       extinction[c] += (type.absorption[c] + type.turbidity) * w;
       inScatter[c] += type.inScatter[c] * w;
+    }
+  }
+
+  let tinted = 0;
+  for (let t = 0; t < MAX_WATER_TINTS; t++) tinted += tintWeights[t] ?? 0;
+  if (tinted <= 0) return;
+  const clear = 1 - Math.min(tinted, 1);
+  for (let c = 0; c < 3; c++) {
+    extinction[c] *= clear;
+    inScatter[c] *= clear;
+  }
+  for (let t = 0; t < Math.min(tints.length, MAX_WATER_TINTS); t++) {
+    const w = tintWeights[t];
+    if (!w) continue;
+    const tint = tints[t];
+    for (let c = 0; c < 3; c++) {
+      extinction[c] += (tint.absorption[c] + tint.turbidity) * w;
+      inScatter[c] += tint.inScatter[c] * w;
     }
   }
 }
@@ -161,6 +188,7 @@ export class UnderWater {
     device: GPUDevice,
     query: WaterQuery,
     palette: readonly WaterType[],
+    tints: readonly WaterTint[],
     eyeX: number,
     eyeY: number,
     eyeZ: number,
@@ -197,6 +225,8 @@ export class UnderWater {
       blendWaterOptics(
         palette,
         sample.typeWeights,
+        tints,
+        sample.tintWeights,
         this.extinction,
         this.inScatter
       );

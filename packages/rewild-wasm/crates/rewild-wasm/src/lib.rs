@@ -759,6 +759,18 @@ impl WaterMapBuild {
         std::mem::take(&mut self.0.wet)
     }
 
+    /// RGBA8 weights over the sea's tints.
+    #[wasm_bindgen(js_name = takeTintWeights)]
+    pub fn take_tint_weights(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.0.tint_weights)
+    }
+
+    /// 0..255: scale on the surf's strength, 255 for full surf.
+    #[wasm_bindgen(js_name = takeSurf)]
+    pub fn take_surf(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.0.surf)
+    }
+
     /// The first texel each covering body owns, in texel order.
     #[wasm_bindgen(js_name = bodyTexels)]
     pub fn body_texels(&self) -> Vec<u32> {

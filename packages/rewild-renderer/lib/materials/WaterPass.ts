@@ -10,7 +10,7 @@ import { Camera } from '../core/Camera';
 import { Lighting } from './uniforms/Lighting';
 import { EnvironmentUniforms } from './uniforms/EnvironmentUniforms';
 import { WaterGridPlacement, WaterUniforms } from './uniforms/WaterUniforms';
-import { WaterType } from '../renderers/terrain/Water';
+import { WaterTint, WaterType } from '../renderers/terrain/Water';
 import { composeShader } from '../utils/shaderDefines';
 
 const waterGroupIndex = 1;
@@ -130,13 +130,17 @@ export class WaterPass implements IMaterialPass {
     return [this.waterUniforms, this.depth.water, this.absorb.water];
   }
 
-  setTextures(surface: GPUTexture, types: GPUTexture) {
+  setTextures(surface: GPUTexture, types: GPUTexture, tints: GPUTexture) {
     for (const water of this.allWaterUniforms)
-      water.setTextures(surface, types);
+      water.setTextures(surface, types, tints);
   }
 
   set palette(palette: readonly WaterType[]) {
     for (const water of this.allWaterUniforms) water.palette = palette;
+  }
+
+  set tints(tints: readonly WaterTint[]) {
+    for (const water of this.allWaterUniforms) water.tints = tints;
   }
 
   set grid(grid: WaterGridPlacement) {

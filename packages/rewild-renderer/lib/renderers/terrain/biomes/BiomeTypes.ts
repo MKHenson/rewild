@@ -1,5 +1,5 @@
 import type { WeatherClimateId } from '../../../atmosphere/WeatherTypes';
-import type { WaterType } from '../Water';
+import type { WaterTint, WaterType } from '../Water';
 
 // A smoothstep band over a per-sample value: `from` → 0, `to` → 1. `from` > `to`
 // inverts the ramp, so one band expresses both "fades in" and "fades out".
@@ -251,6 +251,12 @@ export interface SeaBiomeParams {
   layers: BiomeLayer[];
   scatter?: SeaScatter[];
   creatures?: BiomeCreatures[];
+  /** The SeaConfig.tints entry over this biome's water. Without it, the
+   *  water stays clear. */
+  tint?: string;
+  /** 0..1: scale on the strength of the surf over this biome: its breaking
+   *  waves and swash. Without it, 1. */
+  surf?: number;
 }
 
 // Biomes under the water. cells[temperatureBand][zone] is an index into
@@ -261,6 +267,8 @@ export interface SeaConfig {
   zones: SeaZone[];
   biomes: SeaBiomeParams[];
   cells: number[][];
+  /** Tints the biomes give their water, at most MAX_WATER_TINTS. */
+  tints?: WaterTint[];
 }
 
 // One climate dimension (temperature or moisture): a low-frequency noise field

@@ -30,6 +30,10 @@ export interface ScatterJitter {
   yaw?: SelectorBand;
   /** Maximum random lean from upright, in degrees, applied after alignment. */
   tilt?: number;
+  /** 0..1: the share of its cell, about the centre, an instance may stand in.
+   *  Neighbours stay (1 - position) × 2 × footprint apart. Omitted ⇒ the
+   *  whole cell, where neighbours can touch. */
+  position?: number;
 }
 
 // Vertex-stage foliage motion driven by the weather's wind. Per-vertex weights
@@ -515,6 +519,12 @@ export function validateScatterLayers(
     if (layer.jitter.scale.from <= 0)
       throw new Error(
         `Scatter layer '${layer.name}' scale range must be positive.`
+      );
+
+    const position = layer.jitter.position;
+    if (position !== undefined && !(position >= 0 && position <= 1))
+      throw new Error(
+        `Scatter layer '${layer.name}' jitter position must be within 0..1.`
       );
 
     if (layer.jitter.tilt !== undefined && layer.jitter.tilt < 0)

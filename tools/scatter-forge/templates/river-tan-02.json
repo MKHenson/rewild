@@ -41,8 +41,10 @@
   "undulationSize": 0.06,
   "subdivisions": 20,
   "cullDistance": 400,
-  "scaleMin": 0.4,
-  "scaleMax": 2.2,
+  "scaleMin": 0.6,
+  "scaleMax": 1.4,
+  "footprint": 1.8,
+  "positionJitter": 0.4,
   "lods": [
     {
       "distance": 40,

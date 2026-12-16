@@ -71,6 +71,9 @@ struct ShoreState {
   spent : f32,
   // Metres crest to trough, faded and varied.
   height : f32,
+  // Metres crest to trough the swell brings in from deep water here: the
+  // waves' height times the field's strength.
+  swell : f32,
   variation : f32,
   // Crest bend in radians, and its gradient per metre.
   wobble : vec3f,
@@ -86,21 +89,27 @@ fn shoreState(shore: vec4f, rest: vec2f, depth: f32) -> ShoreState {
   out.breaking = 0.0;
   out.spent = 0.0;
   out.height = 0.0;
+  out.swell = 0.0;
   out.variation = 0.0;
   out.wobble = vec3f(0.0);
-  let fade = (1.0 - smoothstep(SHORE_FADE_SHALLOW, SHORE_FADE_DEEP, depth)) * shore.w;
+  let shallow = 1.0 - smoothstep(SHORE_FADE_SHALLOW, SHORE_FADE_DEEP, depth);
+  let fade = shallow * shore.w;
   if (fade <= 0.0 || depth <= 0.0 || waves.shoreSize.x <= 0.0 || out.slowness < 1e-4) {
     return out;
   }
   out.fade = fade;
   out.toCoast = shore.yz / out.slowness;
-  let open = waves.shoreSize.x * pow(SHORE_REF_DEPTH / max(depth, 0.05), 0.25);
+  // The field's strength holds the sea biomes' surf (ShoreField): a reef
+  // takes the swell's height before it comes in, so the waves are smaller
+  // and break later, in shallower water.
+  out.swell = waves.shoreSize.x * shore.w;
+  let open = out.swell * pow(SHORE_REF_DEPTH / max(depth, 0.05), 0.25);
   let ratio = open / max(BREAK_INDEX * depth, 1e-3);
   out.breaking = smoothstep(0.6, 1.0, ratio);
   out.spent = smoothstep(SPENT_FROM, SPENT_TO, ratio);
   let limit = mix(BREAK_INDEX, SPENT_INDEX, out.spent) * depth;
   out.variation = mix(SHORE_LOW, 1.0, shoreNoise(rest, SHORE_NOISE_CELL, SHORE_NOISE_CELLS, 1u).x * 0.5 + 0.5);
-  out.height = min(open, limit) * fade * out.variation;
+  out.height = min(open, limit) * shallow * out.variation;
   out.wobble = shoreNoise(rest, SHORE_NOISE_CELL, SHORE_NOISE_CELLS, 0u) * SHORE_WOBBLE;
   return out;
 }

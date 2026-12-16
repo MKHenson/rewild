@@ -4,7 +4,7 @@ import { Mesh } from '../../core/Mesh';
 import { Transform } from '../../core/Transform';
 import { WaterPass } from '../../materials/WaterPass';
 import { WaterMap, packWaterSurface } from '../terrain/WaterMap';
-import { WaterType } from '../terrain/Water';
+import { WaterTint, WaterType } from '../terrain/Water';
 import { getWaterGrid, waterGridQuads } from './WaterGrid';
 
 // Interaction layer the water sits on, so scene raycasts (picking, the camera's
@@ -19,20 +19,28 @@ class WaterMesh extends Mesh {
   localBounds = new Box3();
 }
 
-// A chunk's water map on the GPU: (level, terrain height, coverage, 0) and the
-// palette weights. The chunk's water and its terrain both read them.
+// A chunk's water map on the GPU: (level, terrain height, coverage, 0), the
+// palette weights and the tint weights. The chunk's water and its terrain
+// both read the first two. Only the water reads the tints.
 export class WaterMapTextures {
   surface: GPUTexture | null = null;
   types: GPUTexture | null = null;
+  tints: GPUTexture | null = null;
   private packed: Uint16Array | null = null;
 
   /** Uploads `water`, replacing the textures when its size changed. */
   upload(device: GPUDevice, water: WaterMap) {
     this.packed = packWaterSurface(water, this.packed ?? undefined);
 
-    if (!this.surface || !this.types || this.surface.width !== water.size) {
+    if (
+      !this.surface ||
+      !this.types ||
+      !this.tints ||
+      this.surface.width !== water.size
+    ) {
       this.surface?.destroy();
       this.types?.destroy();
+      this.tints?.destroy();
       const size = [water.size, water.size];
       const usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST;
       this.surface = device.createTexture({
@@ -43,6 +51,12 @@ export class WaterMapTextures {
       });
       this.types = device.createTexture({
         label: 'water-types',
+        size,
+        format: 'rgba8unorm',
+        usage,
+      });
+      this.tints = device.createTexture({
+        label: 'water-tints',
         size,
         format: 'rgba8unorm',
         usage,
@@ -62,13 +76,21 @@ export class WaterMapTextures {
       { bytesPerRow: water.size * 4 },
       extent
     );
+    device.queue.writeTexture(
+      { texture: this.tints },
+      water.tintWeights as BufferSource,
+      { bytesPerRow: water.size * 4 },
+      extent
+    );
   }
 
   dispose() {
     this.surface?.destroy();
     this.types?.destroy();
+    this.tints?.destroy();
     this.surface = null;
     this.types = null;
+    this.tints = null;
   }
 }
 
@@ -86,12 +108,14 @@ export class ChunkWater {
     water: WaterMap,
     textures: WaterMapTextures,
     palette: readonly WaterType[],
+    tints: readonly WaterTint[],
     span: number,
     lod: number
   ) {
     this.span = span;
     this.pass = new WaterPass();
     this.pass.palette = palette;
+    this.pass.tints = tints;
     this.pass.wavesBuffer = renderer.terrainRenderer.waterWaves.buffer(
       renderer.device
     );
@@ -115,7 +139,7 @@ export class ChunkWater {
 
   /** Takes a newer water map for the same chunk, already in `textures`. */
   update(water: WaterMap, textures: WaterMapTextures) {
-    this.pass.setTextures(textures.surface!, textures.types!);
+    this.pass.setTextures(textures.surface!, textures.types!, textures.tints!);
 
     const half = this.span / 2;
     this.mesh.localBounds.min.set(-half, -BOUNDS_MARGIN, -half);

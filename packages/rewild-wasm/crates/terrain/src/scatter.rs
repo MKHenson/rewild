@@ -72,6 +72,16 @@ pub struct Jitter {
     pub yaw: Option<Band>,
     /// Most degrees of lean from upright.
     pub tilt: Option<f64>,
+    /// 0..1: the share of its cell, about the centre, an instance may stand
+    /// in. Neighbours stay `(1 - position) × 2 × footprint` apart. The whole
+    /// cell without it.
+    pub position: Option<f64>,
+}
+
+impl Jitter {
+    fn spread(&self) -> f64 {
+        self.position.map_or(1.0, |p| p.clamp(0.0, 1.0))
+    }
 }
 
 /// An inclusive box of chunk samples.
@@ -208,14 +218,18 @@ struct Candidate {
 }
 
 impl Candidate {
-    fn of(cell_x: i64, cell_y: i64, cell_size: f64, slot: usize, seed: i32) -> Self {
+    /// The candidate of cell (`cell_x`, `cell_y`), within `spread` of the
+    /// cell about its centre (`Jitter::position`).
+    fn of(cell_x: i64, cell_y: i64, cell_size: f64, spread: f64, slot: usize, seed: i32) -> Self {
         let hash = cell_hash(cell_x, cell_y, slot, seed);
-        Self {
-            x: (cell_x as f64 + hash01(hash, 0)) * cell_size,
-            y: (cell_y as f64 + hash01(hash, 1)) * cell_size,
-            hash,
-            roll: hash01(hash, 2),
-        }
+        let at = |cell: i64, h: f64| {
+            if spread >= 1.0 {
+                (cell as f64 + h) * cell_size
+            } else {
+                (cell as f64 + 0.5 + (h - 0.5) * spread) * cell_size
+            }
+        };
+        Self { x: at(cell_x, hash01(hash, 0)), y: at(cell_y, hash01(hash, 1)), hash, roll: hash01(hash, 2) }
     }
 }
 
@@ -427,7 +441,7 @@ impl ScatterGenerator {
 
         for cell_y in cell(area.v0)..=cell(area.v1) {
             for cell_x in cell(area.u0)..=cell(area.u1) {
-                let candidate = Candidate::of(cell_x, cell_y, cell_size, slot, self.seed);
+                let candidate = Candidate::of(cell_x, cell_y, cell_size, layer.jitter.spread(), slot, self.seed);
                 if candidate.roll >= ceiling || !area.contains(candidate.x, candidate.y) {
                     continue;
                 }
@@ -560,7 +574,7 @@ impl ScatterGenerator {
                 if chunk.kills.binary_search(&key).is_ok() {
                     continue;
                 }
-                let candidate = Candidate::of(cell_x, cell_y, cell_size, slot, self.seed);
+                let candidate = Candidate::of(cell_x, cell_y, cell_size, jitter.spread(), slot, self.seed);
                 let hash = candidate.hash;
                 if candidate.roll >= ceiling {
                     continue;

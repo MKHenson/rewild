@@ -1,5 +1,11 @@
 import { toFloat16, fromFloat16 } from '../../utils/float16';
-import { LAKE, MAX_WATER_TYPES, OCEAN } from '../terrain/Water';
+import {
+  LAKE,
+  MAX_WATER_TINTS,
+  MAX_WATER_TYPES,
+  OCEAN,
+} from '../terrain/Water';
+import { KELP_WATER } from '../terrain/biomes/WaterBiomes';
 import type { WaterMap } from '../terrain/WaterMap';
 import {
   WATER_LEVEL_TEXEL,
@@ -29,6 +35,8 @@ function lakeMap(baseLevel: number): WaterMap {
     flow: new Int8Array(texels * 2),
     shore: new Uint8Array(texels),
     wet: new Uint8Array(texels),
+    tintWeights: new Uint8Array(texels * 4),
+    surf: new Uint8Array(texels).fill(255),
     bodies: [],
   };
   // World texel (1, 1) of chunk (0, 0): column 3, row 1.
@@ -48,6 +56,7 @@ describe('fillWaterLevels', () => {
       (cx, cy) => maps.get(`${cx},${cy}`) ?? null,
       CHUNK_TEXELS,
       [OCEAN, LAKE],
+      [KELP_WATER],
       -2,
       -2,
       size,
@@ -56,6 +65,7 @@ describe('fillWaterLevels', () => {
       levels,
       optics,
       new Float64Array(MAX_WATER_TYPES),
+      new Float64Array(MAX_WATER_TINTS),
       new Float64Array(3),
       new Float64Array(3)
     );
@@ -81,6 +91,18 @@ describe('fillWaterLevels', () => {
       );
   });
 
+  it('gives a tinted texel its tint’s extinction by its weight', () => {
+    const map = lakeMap(100);
+    map.tintWeights[8 * 4] = 255;
+    const { optics } = fill(new Map([['0,0', map]]));
+    const g = at(1, 1) * 4;
+    for (let c = 0; c < 3; c++)
+      expect(fromFloat16(optics[g + c])).toBeCloseTo(
+        KELP_WATER.absorption[c] + KELP_WATER.turbidity,
+        2
+      );
+  });
+
   it('leaves texels with no water map dry', () => {
     const { levels } = fill(new Map());
     expect(levels.every((v) => v === 0)).toBe(true);
@@ -99,7 +121,7 @@ const device = {
 
 describe('WaterLevelField.invalidate', () => {
   const update = (field: WaterLevelField, seconds: number) =>
-    field.update(device, seconds, 0, 0, CHUNK_TEXELS, () => null, []);
+    field.update(device, seconds, 0, 0, CHUNK_TEXELS, () => null, [], []);
 
   function built(): WaterLevelField {
     const field = new WaterLevelField();

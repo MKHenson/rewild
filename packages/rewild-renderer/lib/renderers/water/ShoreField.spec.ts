@@ -125,12 +125,15 @@ function closeRight(depth: Float32Array): void {
   for (let y = 0; y < SIZE; y++) depth[SIZE - 1 + y * SIZE] = 0;
 }
 
-function pack(depth: Float32Array): Uint16Array {
+function pack(
+  depth: Float32Array,
+  surf: Float32Array | null = null
+): Uint16Array {
   const times = solve(depth);
   const reached = new Uint8Array(SIZE * SIZE);
   extendArrival(times, SIZE, TEXEL, reached);
   const out = new Uint16Array(SIZE * SIZE * 4);
-  packShoreField(times, reached, SIZE, TEXEL, out);
+  packShoreField(times, reached, SIZE, TEXEL, out, surf);
   return out;
 }
 
@@ -150,6 +153,14 @@ describe('packShoreField', () => {
       expect(at(x, 16, 0) - at(x - 1, 16, 0)).toBeLessThan(TEXEL);
       expect(at(x, 16, 3)).toBe(0);
     }
+  });
+
+  it('scales the strength by the surf', () => {
+    const surf = new Float32Array(SIZE * SIZE).fill(1);
+    surf[15 + 16 * SIZE] = 0.25;
+    const out = pack(beach(), surf);
+    expect(fromFloat16(out[(15 + 16 * SIZE) * 4 + 3])).toBe(0.25);
+    expect(fromFloat16(out[(14 + 16 * SIZE) * 4 + 3])).toBe(1);
   });
 
   it('has no step in time at the edge of water the waves cannot reach', () => {
@@ -173,7 +184,7 @@ describe('packShoreField', () => {
   });
 });
 
-function packSwash(depth: Float32Array) {
+function packSwash(depth: Float32Array, surf: Float32Array | null = null) {
   const times = solve(depth);
   const reached = new Uint8Array(SIZE * SIZE);
   extendArrival(times, SIZE, TEXEL, reached);
@@ -185,7 +196,8 @@ function packSwash(depth: Float32Array) {
     SIZE,
     out,
     new Int8Array(SIZE * SIZE),
-    new Int32Array(SIZE * SIZE)
+    new Int32Array(SIZE * SIZE),
+    surf
   );
   return {
     time: (x: number, y: number) => fromFloat16(out[(x + y * SIZE) * 2]),
@@ -204,6 +216,15 @@ describe('packSwashField', () => {
     }
     expect(reach(24 + SWASH_REACH_TEXELS, 16)).toBe(0);
     expect(time(15, 16)).toBeCloseTo(times[15 + 16 * SIZE], 1);
+  });
+
+  it('takes the surf of the water it carries from', () => {
+    const surf = new Float32Array(SIZE * SIZE).fill(1);
+    // The waterline column.
+    for (let y = 0; y < SIZE; y++) surf[23 + y * SIZE] = 0.5;
+    const { reach } = packSwash(beach(), surf);
+    expect(reach(23, 16)).toBe(0.5);
+    expect(reach(24, 16)).toBe(0.5);
   });
 
   it('stays out of water the waves cannot reach', () => {

@@ -83,6 +83,11 @@ export interface ShorePoint {
 /** Metres of ocean at world (x, z): 0 on land, in lakes or on unknown ground. */
 export type OceanDepthSampler = (x: number, z: number) => number;
 
+/** 0..1 scale on the surf's strength at world (x, z), from the sea biomes
+ *  (SeaBiomeParams.surf). Called just after the depth sampler for the same
+ *  point. */
+export type SurfSampler = (x: number, z: number) => number;
+
 // Fast sweeping: settles `times` toward the arrival time of a front that
 // takes `costs[i]` seconds to cross texel i. A texel costing 0 keeps its time.
 function sweep(times: Float32Array, costs: Float32Array, size: number): void {
@@ -200,14 +205,15 @@ function slope(
  * Packs extended `times` into f16 texels of (seconds from deep water, its
  * world x and z gradient, strength). Texel x runs along world +x and y along
  * +z. Strength is 0 where the waves do not reach and fades toward the grid's
- * edge.
+ * edge, times the texel's `surf` scale.
  */
 export function packShoreField(
   times: Float32Array,
   reached: Uint8Array,
   size: number,
   texel: number,
-  out: Uint16Array
+  out: Uint16Array,
+  surf: Float32Array | null = null
 ): void {
   const zero = toFloat16(0);
   out.fill(zero);
@@ -215,7 +221,9 @@ export function packShoreField(
     for (let x = 0; x < size; x++) {
       const i = x + y * size;
       if (times[i] === Infinity) continue;
-      const strength = reached[i] ? edgeStrength(x, y, size) : 0;
+      const strength = reached[i]
+        ? edgeStrength(x, y, size) * (surf ? surf[i] : 1)
+        : 0;
       out[i * 4] = toFloat16(times[i]);
       out[i * 4 + 1] = toFloat16(
         slope(times, i, x > 0, x < size - 1, 1, texel)
@@ -239,7 +247,7 @@ function edgeStrength(x: number, y: number, size: number): number {
  * Writes the waterline the waves reach: each reached texel of water with land
  * beside it, as world x and z and its strength, into `xs`, `zs` and
  * `strengths`. Texel (0, 0) is centred on world (`originX`, `originZ`).
- * Returns how many it wrote.
+ * Strengths take the texel's `surf` scale. Returns how many it wrote.
  */
 export function collectShore(
   depth: Float32Array,
@@ -250,7 +258,8 @@ export function collectShore(
   originZ: number,
   xs: Float32Array,
   zs: Float32Array,
-  strengths: Float32Array
+  strengths: Float32Array,
+  surf: Float32Array | null = null
 ): number {
   let count = 0;
   for (let y = 0; y < size; y++)
@@ -265,7 +274,7 @@ export function collectShore(
       if (!shore) continue;
       xs[count] = originX + x * texel;
       zs[count] = originZ + y * texel;
-      strengths[count] = edgeStrength(x, y, size);
+      strengths[count] = edgeStrength(x, y, size) * (surf ? surf[i] : 1);
       count++;
     }
   return count;
@@ -276,8 +285,8 @@ export function collectShore(
  * nearest water it reaches, its strength there). Reached texels keep their
  * own. Ground up to SWASH_REACH_TEXELS from them takes the nearest one's, so
  * the swash up a beach keeps time with the crests at its waterline. Water the
- * waves do not reach (`depth` > 0) gets none. `steps` and `sources` are
- * scratch, one per texel.
+ * waves do not reach (`depth` > 0) gets none. Strengths take the source
+ * texel's `surf` scale. `steps` and `sources` are scratch, one per texel.
  */
 export function packSwashField(
   times: Float32Array,
@@ -286,7 +295,8 @@ export function packSwashField(
   size: number,
   out: Uint16Array,
   steps: Int8Array,
-  sources: Int32Array
+  sources: Int32Array,
+  surf: Float32Array | null = null
 ): void {
   const texels = size * size;
   for (let i = 0; i < texels; i++) {
@@ -321,7 +331,8 @@ export function packSwashField(
     }
     out[i * 2] = toFloat16(times[source]);
     out[i * 2 + 1] = toFloat16(
-      edgeStrength(source % size, Math.floor(source / size), size)
+      edgeStrength(source % size, Math.floor(source / size), size) *
+        (surf ? surf[source] : 1)
     );
   }
 }
@@ -348,6 +359,7 @@ export class ShoreField {
   };
 
   private depth = new Float32Array(SHORE_FIELD_TEXELS * SHORE_FIELD_TEXELS);
+  private surf = new Float32Array(SHORE_FIELD_TEXELS * SHORE_FIELD_TEXELS);
   private times = new Float32Array(SHORE_FIELD_TEXELS * SHORE_FIELD_TEXELS);
   private costs = new Float32Array(SHORE_FIELD_TEXELS * SHORE_FIELD_TEXELS);
   private reached = new Uint8Array(SHORE_FIELD_TEXELS * SHORE_FIELD_TEXELS);
@@ -435,7 +447,8 @@ export class ShoreField {
     deltaSeconds: number,
     eyeX: number,
     eyeZ: number,
-    sample: OceanDepthSampler
+    sample: OceanDepthSampler,
+    sampleSurf: SurfSampler = () => 1
   ): void {
     this.age += deltaSeconds;
     if (this.row < 0) {
@@ -463,7 +476,14 @@ export class ShoreField {
       return;
     }
     if (this.stage === EXTENDED) {
-      packShoreField(this.times, this.reached, size, texel, this.packed);
+      packShoreField(
+        this.times,
+        this.reached,
+        size,
+        texel,
+        this.packed,
+        this.surf
+      );
       device.queue.writeTexture(
         { texture: this.texture },
         this.packed as BufferSource,
@@ -477,7 +497,8 @@ export class ShoreField {
         size,
         this.packedSwash,
         this.swashSteps,
-        this.swashSources
+        this.swashSources,
+        this.surf
       );
       device.queue.writeTexture(
         { texture: this.swashTexture },
@@ -494,7 +515,8 @@ export class ShoreField {
         originZ,
         this.shoreX,
         this.shoreZ,
-        this.shoreStrength
+        this.shoreStrength,
+        this.surf
       );
       this.centreX = this.buildX;
       this.centreZ = this.buildZ;
@@ -506,8 +528,13 @@ export class ShoreField {
 
     const end = Math.min(size, this.row + ROWS_PER_FRAME);
     for (let y = this.row; y < end; y++)
-      for (let x = 0; x < size; x++)
-        this.depth[x + y * size] = sample(originX + x * texel, originZ + y * texel);
+      for (let x = 0; x < size; x++) {
+        const wx = originX + x * texel;
+        const wz = originZ + y * texel;
+        const i = x + y * size;
+        this.depth[i] = sample(wx, wz);
+        this.surf[i] = this.depth[i] > 0 ? sampleSurf(wx, wz) : 1;
+      }
     this.row = end;
     if (this.row < size) return;
 

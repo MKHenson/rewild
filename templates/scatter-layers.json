@@ -1940,18 +1940,19 @@
     },
     "jitter": {
       "scale": {
-        "from": 0.4,
-        "to": 2.2
+        "from": 1.3,
+        "to": 3.0
       },
       "yaw": {
         "from": 0,
         "to": 360
       },
-      "tilt": 8
+      "tilt": 8,
+      "position": 0.5
     },
     "alignToNormal": 1,
     "yOffset": -0.22,
-    "footprint": 1.2,
+    "footprint": 4.0,
     "collider": {
       "type": "hull",
       "points": [
@@ -2051,18 +2052,19 @@
     },
     "jitter": {
       "scale": {
-        "from": 0.4,
-        "to": 2.2
+        "from": 0.6,
+        "to": 1.4
       },
       "yaw": {
         "from": 0,
         "to": 360
       },
-      "tilt": 8
+      "tilt": 8,
+      "position": 0.4
     },
     "alignToNormal": 1,
     "yOffset": -0.19,
-    "footprint": 1,
+    "footprint": 1.8,
     "collider": {
       "type": "hull",
       "points": [
@@ -2162,18 +2164,19 @@
     },
     "jitter": {
       "scale": {
-        "from": 0.4,
-        "to": 2.2
+        "from": 1.3,
+        "to": 3.0
       },
       "yaw": {
         "from": 0,
         "to": 360
       },
-      "tilt": 8
+      "tilt": 8,
+      "position": 0.5
     },
     "alignToNormal": 1,
     "yOffset": -0.23,
-    "footprint": 1.1,
+    "footprint": 4.0,
     "collider": {
       "type": "hull",
       "points": [
@@ -2273,18 +2276,19 @@
     },
     "jitter": {
       "scale": {
-        "from": 0.4,
-        "to": 2.2
+        "from": 0.6,
+        "to": 1.4
       },
       "yaw": {
         "from": 0,
         "to": 360
       },
-      "tilt": 8
+      "tilt": 8,
+      "position": 0.4
     },
     "alignToNormal": 1,
     "yOffset": -0.17,
-    "footprint": 1,
+    "footprint": 1.8,
     "collider": {
       "type": "hull",
       "points": [
