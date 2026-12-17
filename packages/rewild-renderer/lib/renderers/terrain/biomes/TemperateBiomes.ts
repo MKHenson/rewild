@@ -77,14 +77,14 @@ export const PLAIN: BiomeParams = {
   ],
   // Flocks of hens in the sward.
   creatures: [{ creature: 'chicken', density: 0.3, group: [2, 5], spread: 5 }],
-  // A little duckweed along the banks of its lakes and ponds.
+  // Duckweed along the banks of its lakes and ponds.
   waterCovers: [
     {
       cover: DUCKWEED.name,
-      amount: 0.3,
+      amount: 0.4,
       waterType: LAKE_WATER,
       shore: { from: 20, to: 4 },
-      noise: { scale: 20, seedSalt: 251, band: { from: 0.4, to: 0.55 } },
+      noise: { scale: 20, seedSalt: 251, band: { from: 0.3, to: 0.45 } },
     },
   ],
 };
@@ -176,10 +176,10 @@ export const FOREST: BiomeParams = {
   waterCovers: [
     {
       cover: DUCKWEED.name,
-      amount: 0.5,
+      amount: 0.6,
       waterType: LAKE_WATER,
       depth: { from: 3, to: 1 },
-      noise: { scale: 12, seedSalt: 263, band: { from: 0.45, to: 0.6 } },
+      noise: { scale: 12, seedSalt: 263, band: { from: 0.35, to: 0.5 } },
     },
   ],
 };

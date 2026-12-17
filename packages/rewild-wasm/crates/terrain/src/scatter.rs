@@ -12,8 +12,8 @@ use std::f64::consts::PI;
 
 use serde::Deserialize;
 
-use crate::climate::{ocean_coverage, resolve_biomes, ClimateField, ClimateGrid, ClimateSample};
-use crate::config::{Band, ClimateConfig, CoastConfig, ScatterRule};
+use crate::climate::{ocean_coverage, reachable_biomes, resolve_biomes, ClimateField, ClimateGrid, ClimateSample};
+use crate::config::{Band, ClimateConfig, CoastConfig, ScatterRule, Selector};
 use crate::grid::{gradient_at, nearest_index, sample_bilinear, slope_at};
 use crate::lakes::{field_origin, lake_to_world};
 use crate::paint::{ActiveBiomes, PaintMask};
@@ -482,7 +482,7 @@ impl ScatterGenerator {
 
         let climate = &self.climate;
         let origin = field_origin(size, size, offset_x, offset_y);
-        let chunk = Chunk {
+        let mut chunk = Chunk {
             heights,
             size,
             origin,
@@ -497,7 +497,28 @@ impl ScatterGenerator {
             with_ids: request.with_ids,
             shore: request.shore.as_ref(),
             ground: request.ground.filter(|g| g.len() == heights.len()).unwrap_or(heights),
+            reachable: Vec::new(),
+            single_biome: None,
+            wet: false,
+            water_top: f64::INFINITY,
+            water_floor: None,
         };
+        chunk.wet = chunk.water.may_have_water();
+        if chunk.wet {
+            chunk.water_top = chunk.water.highest_level();
+            chunk.water_floor = chunk.water.only_sea_level();
+        }
+        chunk.reachable = vec![chunk.biome_mask.is_some(); climate.biomes.len()];
+        if chunk.biome_mask.is_none() {
+            let (lo, hi) = chunk.grid.bounds();
+            for b in reachable_biomes(climate, &lo, &hi) {
+                chunk.reachable[b] = true;
+            }
+            let mut reached = chunk.reachable.iter().enumerate().filter(|(_, &r)| r).map(|(b, _)| b);
+            if let (Some(b), None) = (reached.next(), reached.next()) {
+                chunk.single_biome = Some(b);
+            }
+        }
         let mut active = ActiveBiomes::new(climate, chunk.biome_mask);
         let mut sea = SeaResolver::new(climate);
         let mut results = Vec::new();
@@ -561,19 +582,45 @@ impl ScatterGenerator {
         }
 
         // A candidate is accepted when its roll falls below its density, and
-        // no density exceeds the layer's densest rule unless paint raises it.
-        // Rolls above that need nothing sampled. The slack covers rounding in
-        // the biome weights' sum.
+        // unless paint raises it no density exceeds the layer's densest rule,
+        // nor, within the chunk, the densest land rule of a biome its climate
+        // reaches plus the densest sea rule where it can hold water: each set
+        // of weights sums to at most 1. Rolls above that need nothing sampled,
+        // and a layer with none below it is skipped. The slack covers rounding
+        // in the biome weights' sum.
         let painted = chunk.density_mask.is_some_and(|m| !m.is_channel_empty(slot));
-        let ceiling = if painted { 1.0 } else { rules.max_density * (1.0 + 1e-9) };
+        let land_max = (0..climate.biomes.len())
+            .filter(|&b| chunk.reachable[b])
+            .filter_map(|b| rules.rule[b].map(|r| climate.biomes[b].scatter[r].density))
+            .fold(0.0, f64::max);
+        let sea_on = rules.sea_any && chunk.wet;
+        let sea_max = match (&climate.sea, sea_on) {
+            (Some(sea), true) => (0..sea.biomes.len())
+                .filter_map(|b| rules.sea_rule[b].map(|r| sea.biomes[b].scatter[r].density))
+                .fold(0.0, f64::max),
+            _ => 0.0,
+        };
+        let ceiling = if painted { 1.0 } else { (rules.max_density.min(land_max + sea_max)) * (1.0 + 1e-9) };
 
         let mut out = LayerInstances { slot, count: 0, data: Vec::new(), ids: Vec::new() };
+        if ceiling <= 0.0 {
+            return Ok(out);
+        }
+        let land_on = land_max > 0.0;
+        // The sea rules grow only where the water's depth falls inside one of
+        // their windows, so a candidate whose ground stands too high for any
+        // water to cover it that deep, or too low under a sea at one level,
+        // samples no water for them.
+        let (sea_lo, sea_hi) = match (&climate.sea, sea_on) {
+            (Some(sea), true) => (0..sea.biomes.len())
+                .filter_map(|b| rules.sea_rule[b].map(|r| depth_window(sea.biomes[b].scatter[r].water_depth.as_ref())))
+                .fold((f64::INFINITY, 0.0), |(lo, hi), (l, h)| (lo.min(l), f64::max(hi, h))),
+            _ => (0.0, 0.0),
+        };
+        let sea_top = chunk.water_top - sea_lo + WATER_SLACK;
+        let sea_bottom = chunk.water_floor.map_or(f64::NEG_INFINITY, |floor| floor - sea_hi - WATER_SLACK);
         for cell_y in from_y..=to_y {
             for cell_x in from_x..=to_x {
-                let key = kill_key(slot, (cell_x - cell_x0) as u32, (cell_y - cell_y0) as u32);
-                if chunk.kills.binary_search(&key).is_ok() {
-                    continue;
-                }
                 let candidate = Candidate::of(cell_x, cell_y, cell_size, jitter.spread(), slot, self.seed);
                 let hash = candidate.hash;
                 if candidate.roll >= ceiling {
@@ -583,18 +630,32 @@ impl ScatterGenerator {
                 if global_x < start_x || global_x >= end_x || global_y < start_y || global_y >= end_y {
                     continue;
                 }
+                let key = kill_key(slot, (cell_x - cell_x0) as u32, (cell_y - cell_y0) as u32);
+                if chunk.kills.binary_search(&key).is_ok() {
+                    continue;
+                }
                 let (sx, sy) = (global_x - start_x, global_y - start_y);
                 let (nx, ny) = (nearest_index(sx, size), nearest_index(sy, size));
                 let height = sample_bilinear(chunk.heights, size, sx, sy);
-                let slope = slope_at(chunk.heights, size, size, nx, ny, mps);
+                let sea_here = sea_on && height < sea_top && height > sea_bottom;
+                let mut slope = if land_on || sea_here { slope_at(chunk.heights, size, size, nx, ny, mps) } else { f64::NAN };
 
                 // The biome-weighted sum of the rules that grow this layer, so
                 // scatter fades in across a climate transition.
                 let mut density = 0.0;
-                if rules.any {
+                if land_on || sea_here {
                     let (wx, wy) = (sx + chunk.origin.0, sy + chunk.origin.1);
-                    let values = chunk.grid.at(wx, wy);
-                    active.resolve(climate, &values, chunk.biome_mask, sx, sy);
+                    let needs_values = sea_here || chunk.single_biome.is_none();
+                    let values = if needs_values { chunk.grid.at(wx, wy) } else { ClimateSample::default() };
+                    match (land_on, chunk.single_biome) {
+                        (false, _) => active.count = 0,
+                        (true, Some(b)) => {
+                            active.biomes[0] = b;
+                            active.weights[0] = 1.0;
+                            active.count = 1;
+                        }
+                        (true, None) => active.resolve(climate, &values, chunk.biome_mask, sx, sy),
+                    }
                     let mut water: Option<(WaterPoint, f64)> = None;
                     for b in 0..active.count {
                         let biome = active.biomes[b];
@@ -624,7 +685,7 @@ impl ScatterGenerator {
                             * rule_water(rule, point.level - height, point.coverage, type_weight, beach, shore);
                     }
 
-                    if let (true, Some(resolver), Some(sea)) = (rules.sea_any, sea.as_mut(), &climate.sea) {
+                    if let (true, Some(resolver), Some(sea)) = (sea_here, sea.as_mut(), &climate.sea) {
                         let point = water.map_or_else(|| chunk.water.sample_with_streams(sx, sy), |(point, _)| point);
                         let depth = point.level - height;
                         let shore = chunk.shore.map_or(0.0, |mask| mask.sample_channel(0, sx, sy) * 255.0);
@@ -656,6 +717,9 @@ impl ScatterGenerator {
                 }
                 if density <= 0.0 || candidate.roll >= density {
                     continue;
+                }
+                if slope.is_nan() {
+                    slope = slope_at(chunk.heights, size, size, nx, ny, mps);
                 }
 
                 // Yaw about world up, leaned by the tilt jitter, then laid onto
@@ -716,4 +780,36 @@ struct Chunk<'c> {
     with_ids: bool,
     shore: Option<&'c PaintMask<'c>>,
     ground: &'c [f32],
+    /// Per biome, whether it can take weight anywhere in the chunk.
+    reachable: Vec<bool>,
+    /// The one biome the whole chunk lies in, where it lies in one.
+    single_biome: Option<usize>,
+    /// Whether any point of the chunk can hold water.
+    wet: bool,
+    /// No water surface in the chunk stands above this.
+    water_top: f64,
+    /// The level of every water surface in the chunk, where they share one.
+    water_floor: Option<f64>,
+}
+
+/// Rounding slack on the water bounds.
+const WATER_SLACK: f64 = 1e-6;
+
+/// The depths a selector can cover, exclusive of both ends: below the `from`
+/// of its falling bands and above the `from` of its rising ones.
+fn depth_window(selector: Option<&Selector>) -> (f64, f64) {
+    let bands: &[Band] = match selector {
+        None => &[],
+        Some(Selector::One(band)) => std::slice::from_ref(band),
+        Some(Selector::All(bands)) => bands,
+    };
+    let (mut lo, mut hi) = (0.0, f64::INFINITY);
+    for band in bands {
+        if band.to < band.from {
+            hi = hi.min(band.from);
+        } else if band.to > band.from {
+            lo = f64::max(lo, band.from);
+        }
+    }
+    (lo, hi)
 }

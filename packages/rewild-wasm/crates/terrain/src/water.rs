@@ -305,6 +305,40 @@ impl WaterSampler {
         self
     }
 
+    /// False when no point of the chunk can hold water: no pour or stream
+    /// reaches it and the ocean stops short of it.
+    pub fn may_have_water(&self) -> bool {
+        if !self.pours.is_empty() || !self.streams.is_empty() {
+            return true;
+        }
+        match (&self.continent, self.ocean_type) {
+            (Some(c), Some(_)) => ocean_coverage(c, self.grid.bounds().0.continent) > 0.0,
+            _ => false,
+        }
+    }
+
+    /// No surface `sample_with_streams` gives stands above this.
+    pub fn highest_level(&self) -> f64 {
+        let mut level = self.pours.iter().map(|p| p.level).fold(self.sea_level, f64::max);
+        if !self.streams.is_empty() {
+            level = self.stream_map().surface.iter().map(|&s| s as f64).fold(level, f64::max);
+        }
+        level
+    }
+
+    /// The sea level where every surface `sample_with_streams` gives stands
+    /// at it: no pour or stream reaches the chunk.
+    pub fn only_sea_level(&self) -> Option<f64> {
+        (self.pours.is_empty() && self.streams.is_empty()).then_some(self.sea_level)
+    }
+
+    fn stream_map(&self) -> &StreamMap {
+        self.stream_map.get_or_init(|| {
+            let start = (self.origin.0 + 0.5, self.origin.1 + 0.5);
+            StreamMap::build(&self.streams, self.size, start, self.meters_per_sample, None)
+        })
+    }
+
     // The ground at chunk sample (x, y).
     fn ground(&self, heights: &[f32], x: f64, y: f64) -> f64 {
         sample_bilinear(heights, self.size, x, y)
@@ -403,11 +437,7 @@ impl WaterSampler {
         if self.streams.is_empty() {
             return water;
         }
-        let map = self.stream_map.get_or_init(|| {
-            let start = (self.origin.0 + 0.5, self.origin.1 + 0.5);
-            StreamMap::build(&self.streams, self.size, start, self.meters_per_sample, None)
-        });
-        let (coverage, surface) = map.at(x, y);
+        let (coverage, surface) = self.stream_map().at(x, y);
         if coverage <= 0.0 || (water.coverage > 0.0 && water.level >= surface) {
             return water;
         }
