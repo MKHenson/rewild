@@ -423,14 +423,15 @@ const POOL_KELP: SeaScatter[] = [
 // part of the surf reaches them.
 const ROCK_POOL_SURF = 0.4;
 
-// Sand over the shallows' hills, packed with stone in three sizes: large
+// Sand over the shallows' hills, strewn with stone in three sizes: large
 // stones over most of the pools, the tallest standing clear of the water,
-// medium ones between them and small cobbles between those. Each size keeps
-// its own kind apart (jitter.position in the library), and a smaller stone
-// against a larger reads as one resting on it. In a cool sea, kelp grows in
-// stands. `rock` shows through the sand in patches about 50 m across,
-// mottles the sand between them every dozen metres or so, and covers the
-// humps' steep sides. The sand keeps what the rock leaves. `stones` are the
+// medium ones between them and small cobbles between those. The stones fill
+// only some of their cells, so they lie in uneven groups rather than rows.
+// Each size keeps its own kind apart (jitter.position in the library), and a
+// smaller stone against a larger reads as one resting on it. With `kelp`,
+// kelp grows in stands. `rock` shows through the sand in patches about 50 m
+// across, mottles the sand between them every dozen metres or so, and covers
+// the humps' steep sides. The sand keeps what the rock leaves. `stones` are the
 // large and medium pool stone layers, `cobbles` the small one. `tint` names
 // the sea's tint over the pools, and `algae` a water cover that floats in
 // patches over their shallows, where the tint turns the water green.
@@ -460,14 +461,14 @@ export function rockPools(
     scatter: [
       {
         layer: stones.large,
-        density: 1,
+        density: 0.6,
         slope: { from: 32, to: 18 },
         waterDepth: { from: 4.5, to: 3.5 },
         noise: { scale: 30, seedSalt: 193, band: { from: 0.25, to: 0.32 } },
       },
       {
         layer: stones.medium,
-        density: 0.9,
+        density: 0.6,
         slope: { from: 32, to: 18 },
         waterDepth: { from: 4.5, to: 3.5 },
         noise: { scale: 18, seedSalt: 197, band: { from: 0.2, to: 0.3 } },
@@ -486,11 +487,11 @@ export function rockPools(
     surf: ROCK_POOL_SURF,
     waterCovers: algae
       ? [
-          // Whole to a metre deep and gone by 3 m, so most of the pools
-          // carry it, in the same patches as the green tint.
+          // To a metre deep and gone by 3 m, in the same patches as the
+          // tint, with open water between its drift lines.
           {
             cover: algae,
-            amount: 0.85,
+            amount: 0.7,
             depth: { from: 3, to: 1 },
             noise: POOL_PATCHES,
           },
@@ -566,8 +567,9 @@ export const ARID_SEA: SeaConfig = {
       'tiger_rock_1k',
       { large: 'river_tan_01', medium: 'river_tan_02' },
       'sandstone_cobbles_01',
-      false,
-      ROCK_POOL_SAND.name
+      true,
+      ROCK_POOL_SAND.name,
+      SEA_SCUM.name
     ),
     strand('aerial_beach_02'),
   ],

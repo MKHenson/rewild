@@ -164,6 +164,7 @@ export const ARID_CLIMATE: ClimateConfig = {
     [0], // warm → dunes
   ],
   sea: ARID_SEA,
+  waterCovers: [SEA_SCUM],
 };
 
 // Game content: designed in code, never persisted. A world stores only which

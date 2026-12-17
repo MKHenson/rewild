@@ -170,6 +170,12 @@ export interface WaterCover {
   patternScale: number;
   // 0..1 of the noise: how soft the patches' edges are. Small is crisp.
   softness: number;
+  // 0..1: how far the patches stretch into streaks along the shore, as drift
+  // lines. Without it, 0: round patches.
+  streak?: number;
+  // 0..1: how much of the water the film hides where its texture is opaque,
+  // so a thin scum lets the bed show through. Without it, 1.
+  opacity?: number;
 }
 
 // How much of the water's surface a biome lays one cover over. Rules add up
@@ -259,13 +265,14 @@ export const SILTY_LAKE: WaterType = {
 
 export const SILTY_STREAM: WaterType = { ...SILTY_LAKE, name: STREAM_WATER };
 
-// Duckweed: a mat of tiny fronds, with open water showing between them.
+// Duckweed: a mat of tiny, waxy fronds, with open water showing between them.
 export const DUCKWEED: WaterCover = {
   name: 'duckweed',
   texture: 'duckweed',
-  roughness: 0.6,
+  normalStrength: 2,
+  roughness: 0.3,
   patternScale: 1.5,
-  softness: 0.05,
+  softness: 0.12,
 };
 
 // Scum afloat in rock pools: strands of weed and algae with foam caught
@@ -273,9 +280,12 @@ export const DUCKWEED: WaterCover = {
 export const SEA_SCUM: WaterCover = {
   name: 'sea-scum',
   texture: 'sea-scum',
+  normalStrength: 2,
   roughness: 0.45,
   patternScale: 2,
   softness: 0.15,
+  streak: 0.8,
+  opacity: 0.6,
 };
 
 /** Index of the named type in the climate's water palette, or -1. */
@@ -345,10 +355,15 @@ export function validateWaterPalette(climate: ClimateConfig): void {
   // Generation checks the covers' names, count and rules; their looks are
   // only read here.
   for (const cover of climate.waterCovers ?? []) {
-    const unit = [cover.roughness, cover.softness];
+    const unit = [
+      cover.roughness,
+      cover.softness,
+      cover.streak ?? 0,
+      cover.opacity ?? 1,
+    ];
     if (unit.some((v) => !(v >= 0 && v <= 1)) || !(cover.patternScale > 0))
       throw new Error(
-        `Water cover '${cover.name}' needs a roughness and softness within 0..1, and a pattern scale above 0.`
+        `Water cover '${cover.name}' needs a roughness, softness, streak and opacity within 0..1, and a pattern scale above 0.`
       );
     getWaterCoverLayer(cover.texture);
     if (cover.normalStrength !== undefined && !(cover.normalStrength >= 0))

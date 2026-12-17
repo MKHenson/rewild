@@ -27,15 +27,17 @@ import { WATER_COVER_ARRAY } from '../../renderers/water/WaterCoverTextures';
 //                                                texture layer)
 //   coverDetail     array<vec4f, 4>   offset 336 (normal layer or -1,
 //                                                strength, green sign)
-//   baseLevel       f32               offset 400
-//   fade            f32               offset 404
+//   coverShape      array<vec4f, 4>   offset 400 (streak, opacity)
+//   baseLevel       f32               offset 464
+//   fade            f32               offset 468
 const SCATTER_OFFSET = 4;
 const EXTINCTION_OFFSET = SCATTER_OFFSET + MAX_WATER_TYPES * 4;
 const TINT_SCATTER_OFFSET = EXTINCTION_OFFSET + MAX_WATER_TYPES * 4;
 const TINT_EXTINCTION_OFFSET = TINT_SCATTER_OFFSET + MAX_WATER_TINTS * 4;
 const COVER_PATTERN_OFFSET = TINT_EXTINCTION_OFFSET + MAX_WATER_TINTS * 4;
 const COVER_DETAIL_OFFSET = COVER_PATTERN_OFFSET + MAX_WATER_COVERS * 4;
-const BASE_LEVEL_OFFSET = COVER_DETAIL_OFFSET + MAX_WATER_COVERS * 4;
+const COVER_SHAPE_OFFSET = COVER_DETAIL_OFFSET + MAX_WATER_COVERS * 4;
+const BASE_LEVEL_OFFSET = COVER_SHAPE_OFFSET + MAX_WATER_COVERS * 4;
 const FADE_OFFSET = BASE_LEVEL_OFFSET + 1;
 const PARAMS_FLOATS = BASE_LEVEL_OFFSET + 4;
 
@@ -103,6 +105,9 @@ export function packWaterParams(
     out[d] = normal.layer;
     out[d + 1] = cover.normalStrength ?? 1;
     out[d + 2] = normal.ySign;
+    const shape = COVER_SHAPE_OFFSET + i * 4;
+    out[shape] = cover.streak ?? 0;
+    out[shape + 1] = cover.opacity ?? 1;
   }
   return out;
 }

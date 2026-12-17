@@ -2,6 +2,7 @@ import {
   DUCKWEED,
   LAKE,
   OCEAN,
+  SEA_SCUM,
   getWaterCoverLayer,
   getWaterCoverNormal,
 } from '../../renderers/terrain/Water';
@@ -16,15 +17,15 @@ describe('packWaterParams', () => {
   });
 
   it('matches the WaterParams struct size', () => {
-    // 16-byte header, six arrays of four vec4f, then the base level padded
+    // 16-byte header, seven arrays of four vec4f, then the base level padded
     // to 16.
-    expect(packed.byteLength).toBe(16 + 64 * 6 + 16);
+    expect(packed.byteLength).toBe(16 + 64 * 7 + 16);
   });
 
   it('writes the grid placement', () => {
     expect(packed[2]).toBe(480);
     expect(packed[3]).toBe(-960);
-    expect(packed[100]).toBe(12.5);
+    expect(packed[116]).toBe(12.5);
   });
 
   it('writes the texel count and a calm roughness', () => {
@@ -75,6 +76,21 @@ describe('packWaterParams', () => {
       DUCKWEED.normalStrength ?? 1,
       normal.ySign,
     ]);
+  });
+
+  it('packs a cover’s streak and opacity, defaulting to round and opaque', () => {
+    expect(Array.from(packed.subarray(100, 102))).toEqual([
+      DUCKWEED.streak ?? 0,
+      DUCKWEED.opacity ?? 1,
+    ]);
+    const scum = packWaterParams([OCEAN], [], [SEA_SCUM], 61, {
+      originX: 0,
+      originZ: 0,
+      baseLevel: 0,
+    });
+    expect(Array.from(scum.subarray(100, 102))).toEqual(
+      [SEA_SCUM.streak!, SEA_SCUM.opacity!].map(Math.fround)
+    );
   });
 
   it('leaves unused slots empty', () => {
