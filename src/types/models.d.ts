@@ -260,6 +260,9 @@ declare module 'models' {
     clipSpeeds?: { [meaning: string]: number };
     /** Meanings played now and then while the creature stands still. */
     idleActions?: string[];
+    /** Clips that play over the rest on their own bones only, as a mouth
+     *  opens while the body swims on. */
+    overlay?: { clips: string[]; bones: string[] };
     /** Bone names for procedural layers. */
     bones?: {
       /** The neck bones then the head, parent first. */

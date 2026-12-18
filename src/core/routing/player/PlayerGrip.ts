@@ -16,6 +16,11 @@ export class PlayerGrip {
     return this.captor !== null;
   }
 
+  /** What holds the player, if anything. */
+  get holder(): Captor | null {
+    return this.captor;
+  }
+
   /** False while another holds the player. */
   hold(captor: Captor, chance: number): boolean {
     if (this.captor && this.captor !== captor) return false;

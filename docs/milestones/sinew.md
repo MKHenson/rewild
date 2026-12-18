@@ -102,6 +102,7 @@ A creature template is a normal asset template with these extra fields:
 | `locomotion`  | Named sets of walking clips. See [Locomotion sets](#locomotion-sets).                |
 | `clipSpeeds`  | The ground speed, in m/s, each walking clip moves the body at.                       |
 | `idleActions` | Meanings it plays now and then while it stands still, such as `look` or `scratch`.   |
+| `overlay`     | `clips` that play over everything else on `bones` only. See [Overlays](#overlays).    |
 | `bones`       | `lookAt`: the neck bones then the head. `legs`: each leg's bones, for foot planting. |
 
 **Clip names.** When code asks for `idle`, the template's `clips` map is checked first. If it has no
@@ -151,6 +152,19 @@ any set. Changing set crossfades over a quarter of a second.
 An **action** is a clip played over walking, such as `eat`. It fades in, plays, and fades out when
 it ends or is stopped.
 
+### Overlays
+
+An **overlay** is a clip that moves only a few bones and leaves the rest to whatever else plays,
+such as a whale shark's mouth opening while its fins keep swimming. An action takes weight from
+walking; an overlay takes none. Its weight moves its bones from the blend underneath toward it.
+
+```json
+"overlay": { "clips": ["open_mouth", "close_mouth"], "bones": ["Head", "Jaw"] }
+```
+
+One overlay plays at a time, and a new one crossfades from the last. With `hold` it stays on its
+last frame, so a mouth that opens stays open until the clip that closes it plays.
+
 ### Idle variety
 
 While a creature stands still, every 4 to 10 seconds it plays one of its `idleActions`. Moving
@@ -165,6 +179,7 @@ animator.play('eat'); // fade in an action, once
 animator.play('eat', true); // loop it
 animator.stop('eat'); // fade it out
 animator.isPlaying('eat');
+animator.overlay('mouth-open', true); // play an overlay, held on its last frame
 animator.setLocomotion('flee'); // crossfade to a locomotion set
 animator.resolveClip('idle'); // the model's clip name for a meaning, or null
 ```

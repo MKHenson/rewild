@@ -94,6 +94,19 @@ export const GREAT_WHITES: BiomeCreatures = {
   travel: [60, 120],
 };
 
+// Lone whale sharks over the reef and in open water, rarer than great whites,
+// cruising slowly. Deep enough water for an 11 m body.
+export const WHALE_SHARKS: BiomeCreatures = {
+  creature: 'whale-shark',
+  density: 0.05,
+  group: [1, 1],
+  spread: 1,
+  drift: 0.8,
+  settle: [20, 40],
+  travel: [60, 120],
+  depth: { from: 6, to: 8 },
+};
+
 // Orca pods along the coast and out to open water, rare and far-ranging. The
 // home travels at their cruising speed, so the pod keeps with it.
 export const ORCAS: BiomeCreatures = {
@@ -363,7 +376,7 @@ export function kelpForest(
     name: 'kelp-forest',
     layers: rockySand(sand, rock, 0.55),
     scatter: [...KELP, BED_PEBBLES],
-    creatures: [SARDINES, MACKERELS, GREAT_WHITES, ORCAS],
+    creatures: [SARDINES, MACKERELS, GREAT_WHITES, WHALE_SHARKS, ORCAS],
     tint,
   };
 }
@@ -383,7 +396,7 @@ export function coralReef(sand: string, rock: string): SeaBiomeParams {
         noise: { scale: 50, seedSalt: 179, band: { from: 0.8, to: 0.9 } },
       },
     ],
-    creatures: [SARDINES, MACKERELS, GREAT_WHITES, ORCAS],
+    creatures: [SARDINES, MACKERELS, GREAT_WHITES, WHALE_SHARKS, ORCAS],
   };
 }
 
@@ -392,7 +405,15 @@ export function sandFlats(sand: string): SeaBiomeParams {
     name: 'sand-flats',
     layers: [{ material: sand }],
     scatter: [{ ...BED_PEBBLES, density: 0.05 }],
-    creatures: [TUNA, SARDINES, MACKERELS, JELLYFISH, GREAT_WHITES, ORCAS],
+    creatures: [
+      TUNA,
+      SARDINES,
+      MACKERELS,
+      JELLYFISH,
+      GREAT_WHITES,
+      WHALE_SHARKS,
+      ORCAS,
+    ],
   };
 }
 
@@ -400,7 +421,15 @@ export function openOcean(bed: string): SeaBiomeParams {
   return {
     name: 'open-ocean',
     layers: [{ material: bed }],
-    creatures: [TUNA, SARDINES, MACKERELS, JELLYFISH, GREAT_WHITES, ORCAS],
+    creatures: [
+      TUNA,
+      SARDINES,
+      MACKERELS,
+      JELLYFISH,
+      GREAT_WHITES,
+      WHALE_SHARKS,
+      ORCAS,
+    ],
   };
 }
 

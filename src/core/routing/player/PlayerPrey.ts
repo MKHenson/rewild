@@ -48,6 +48,11 @@ export class PlayerPrey implements Prey {
     return player.grip.hold(captor, struggle);
   }
 
+  holdOn(_i: number, captor: Captor): boolean {
+    if (this.player.dead) return false;
+    return this.player.grip.hold(captor, 1);
+  }
+
   holds(_i: number, captor: Captor): boolean {
     return this.player.grip.holds(captor);
   }

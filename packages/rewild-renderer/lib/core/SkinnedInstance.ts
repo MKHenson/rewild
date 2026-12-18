@@ -92,6 +92,12 @@ export class SkinnedInstance {
     this.model.player.stopAll(this.handle, fade);
   }
 
+  /** Plays `clip` over the others on `bones` only, for every instance of the
+   *  model. */
+  setOverlay(clip: string, bones: string[]): void {
+    this.model.player.setOverlay(clip, bones);
+  }
+
   setClipRate(clip: string, rate: number): void {
     this.model.player.setRate(this.handle, clip, rate);
   }

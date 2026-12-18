@@ -9,7 +9,8 @@ export interface Captor {
 }
 
 /** A creature's jaws: `reach` model metres ahead of its pivot along its
- *  nose, and `drop` under that line, sized by its scale. */
+ *  nose, `drop` under that line and `side` toward its +X, sized by its
+ *  scale. A hold elsewhere on its body, as a fin, works the same way. */
 export class Jaws implements Captor {
   holding = false;
 
@@ -18,7 +19,8 @@ export class Jaws implements Captor {
     private readonly reach: number,
     private readonly drop: number,
     /** The mode that holds, so it lets go once another takes the body. */
-    private readonly mode: string
+    private readonly mode: string,
+    private readonly side = 0
   ) {}
 
   mouth(out: Vector3): boolean {
@@ -42,10 +44,13 @@ export class Jaws implements Captor {
     const cos = Math.cos(system.pitch);
     const sin = Math.sin(system.pitch);
     const along = cos * reach + sin * drop;
+    const side = this.side * system.scale;
+    const sinH = Math.sin(system.heading);
+    const cosH = Math.cos(system.heading);
     return out.set(
-      system.x + Math.sin(system.heading) * along,
+      system.x + sinH * along + cosH * side,
       system.y + sin * reach - cos * drop,
-      system.z + Math.cos(system.heading) * along
+      system.z + cosH * along - sinH * side
     );
   }
 }

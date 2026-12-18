@@ -234,6 +234,41 @@
       }
     },
     {
+      "name": "whale-shark",
+      "type": "asset",
+      "preset": "whale-shark",
+      "clips": {
+        "idle": "swim",
+        "walk": "swim",
+        "mouth-open": "open_mouth",
+        "mouth-close": "close_mouth"
+      },
+      "clipSpeeds": { "swim": 1 },
+      "overlay": {
+        "clips": ["open_mouth", "close_mouth", "mouth_gaping"],
+        "bones": ["Head", "Jaw"]
+      },
+      "bones": {
+        "spine": [
+          "Spine_1",
+          "Spine_2",
+          "Spine_3",
+          "Spine_4",
+          "Spine_5",
+          "Spine_6",
+          "Spine_7",
+          "Spine_8",
+          "Spine_9",
+          "Flipper_1",
+          "Flipper_2",
+          "Flipper_3"
+        ]
+      },
+      "resource": {
+        "geometryId": "whale-shark"
+      }
+    },
+    {
       "name": "orca",
       "type": "asset",
       "preset": "orca",

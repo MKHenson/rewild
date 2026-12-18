@@ -367,6 +367,8 @@ export interface MovementSettings {
   /** A fright the player gives it as they come close, the smaller it is the
    *  likelier. */
   skittish?: SkittishSettings;
+  /** A fright the player gives it as they touch its `body`. Needs `body`. */
+  touch?: TouchSettings;
   modes: {
     wander?: WanderSettings;
     evade?: SeekSettings;
@@ -376,7 +378,76 @@ export interface MovementSettings {
     hunt?: HuntSettings;
     play?: PlaySettings;
     inspect?: InspectSettings;
+    filter?: FilterSettings;
+    tow?: TowSettings;
   };
+}
+
+/** It flees a player that touches it, as a whale shark sinks away from a
+ *  diver who bumps it. */
+export interface TouchSettings {
+  /** Metres from its body within which the player touches it. */
+  gap: number;
+  /** Seconds it flees for, picked in this range. */
+  time: [number, number];
+}
+
+/**
+ * Bouts of filter feeding with its mouth open: it skims the surface, and
+ * swims through schools it feeds on near it, taking the members it passes.
+ * Its mouth opens and closes with the `mouth-open` and `mouth-close`
+ * overlays.
+ */
+export interface FilterSettings {
+  /** Seconds between bouts, picked in this range. */
+  every: [number, number];
+  /** Seconds a bout lasts, picked in this range. */
+  length: [number, number];
+  /** m/s it feeds at. */
+  speed: number;
+  /** Model metres under the surface its pivot skims at. */
+  skim: number;
+  /** Metres from its home it skims to, at most. */
+  roam: number;
+  /** Schools it swims through, each with its appetite: it notices one
+   *  within `radius` × appetite. */
+  prey: Appetite;
+  radius: number;
+  /** Model metres ahead of its pivot its mouth lies, and under its nose
+   *  line. */
+  mouth: number;
+  drop: number;
+  /** Model metres from its mouth within which it takes members. */
+  gulp: number;
+  /** Members a second it takes, at most. */
+  rate: number;
+  /** Members it takes before a bout ends. */
+  meal: number;
+}
+
+/**
+ * Lets the player hold on to it, as to a whale shark's fin: it carries them
+ * calmly at the surface a while, then dives with them and shakes them off.
+ * The player lets go when they like.
+ */
+export interface TowSettings {
+  /** Model metres from its pivot the player's eye holds at: ahead (negative
+   *  behind), under its line (negative over) and to its +X side. */
+  hold: number;
+  drop: number;
+  side: number;
+  /** Model metres round the hold within which the player can take it. */
+  grip: number;
+  /** Model metres under the surface its pivot keeps while it is calm. */
+  skim: number;
+  /** m/s it swims at while calm, and as it dives. */
+  speed: number;
+  diveSpeed: number;
+  /** Seconds it is calm for, and dives for, picked in these ranges. */
+  calm: [number, number];
+  dive: [number, number];
+  /** Seconds after a tow before it lets the player hold on again. */
+  cooldown: number;
 }
 
 /**
@@ -1114,6 +1185,113 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
     },
     retaliate: { chance: 0.5, below: 0.3, against: ['player'] },
   },
+  'whale-shark': {
+    driver: 'swim',
+    swim: {
+      stiff: 0.3,
+      wavelength: 1.1,
+      head: 0.1,
+      amplitude: 0.3,
+      stride: 4.5,
+      hoverBeat: 0.3,
+      maxBeat: 1.2,
+      turnCurve: 0.5,
+      flop: { delay: 0.1, bounce: 0.4 },
+    },
+    movement: {
+      walkSpeed: 1,
+      runSpeed: 3,
+      turnRate: 0.35,
+      acceleration: 0.8,
+      cruiseSpeed: 0.8,
+      glide: 4,
+      climbSpeed: 0.6,
+      pitch: 0.3,
+      stamina: { easy: 1.5, sprint: 20, recover: 30 },
+      body: { nose: 2.8, tail: 8.6, radius: 1 },
+      touch: { gap: 0.3, time: [6, 10] },
+      modes: {
+        wander: {
+          radius: 40,
+          wait: [0, 0],
+          actions: [],
+          circle: true,
+          rise: 0.5,
+        },
+        filter: {
+          every: [40, 120],
+          length: [30, 60],
+          speed: 0.8,
+          skim: 0.6,
+          roam: 40,
+          prey: { 'sardine-school': 1, 'sardine-shoal': 1 },
+          radius: 40,
+          mouth: 2.7,
+          drop: 0.3,
+          gulp: 1.2,
+          rate: 4,
+          meal: 40,
+        },
+        tow: {
+          hold: -3.2,
+          drop: -1,
+          side: 0.6,
+          grip: 1.2,
+          skim: 0.6,
+          speed: 1.2,
+          diveSpeed: 1.8,
+          calm: [12, 20],
+          dive: [6, 10],
+          cooldown: 30,
+        },
+        inspect: {
+          level: [0.1, 0.5],
+          rise: 120,
+          threshold: 0.3,
+          after: 0.2,
+          rest: [180, 360],
+          radius: 30,
+          still: 1.5,
+          visit: [15, 25],
+          circle: [8, 14],
+          speed: 1,
+        },
+        evade: {
+          radius: 6,
+          release: 20,
+          player: false,
+          speed: 2.5,
+          spookGroup: false,
+        },
+      },
+    },
+    habitat: [
+      {
+        type: 'water',
+        bedMargin: 2.5,
+        surfaceMargin: 0.6,
+        swim: { from: 'surface', band: [0.6, 10] },
+        depth: { from: 6, to: 8 },
+        waterTypes: ['ocean'],
+        spawnRadius: 250,
+        despawnRadius: 300,
+        groupSpacing: 400,
+      },
+    ],
+    health: 1500,
+    size: [0.6, 1],
+    food: 80,
+    bleed: {
+      effect: 'blood',
+      size: 2,
+      below: 0.5,
+      every: [0.15, 0.3],
+      trickle: 0.5,
+    },
+    stranded: { act: 'pose', damage: 1 },
+    death: { drift: 'sink', despawn: 240 },
+    fright: 0.8,
+  },
   orca: {
     driver: 'swim',
     swim: {
@@ -1205,10 +1383,20 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           rest: true,
         },
         hunt: {
-          prey: { tuna: 1, 'great-white-shark': 1, player: 0.05 },
+          prey: {
+            tuna: 1,
+            'great-white-shark': 1,
+            'whale-shark': 0.3,
+            player: 0.05,
+          },
           radius: 30,
           starvingRadius: 120,
-          meals: { tuna: 0.6, 'great-white-shark': 2.5, player: 0.3 },
+          meals: {
+            tuna: 0.6,
+            'great-white-shark': 2.5,
+            'whale-shark': 3,
+            player: 0.3,
+          },
           digest: 1200,
           eagerness: 0.1,
           release: 100,

@@ -326,4 +326,62 @@ describe('ClipPlayer', () => {
 
     expect(hipX(poses, b)).toBeCloseTo(1);
   });
+
+  describe('overlays', () => {
+    /** Holds the hip at x 4 and the leg turned 90 degrees about z. */
+    function mouth(): GltfClip {
+      const s = Math.SQRT1_2;
+      return {
+        name: 'mouth',
+        duration: 1,
+        channels: [
+          ...slide('mouth', 4, 4).channels,
+          {
+            joint: 1,
+            path: 'rotation',
+            interpolation: 'LINEAR',
+            times: new Float32Array([0, 1]),
+            values: new Float32Array([0, 0, s, s, 0, 0, s, s]),
+          },
+        ],
+      };
+    }
+
+    function overlaid() {
+      const { poses, player } = setup([slide('walk', 0, 2), mouth()]);
+      player.setOverlay('mouth', ['leg']);
+      const handle = poses.add();
+      player.fadeTo(handle, 'walk', 1);
+      return { poses, player, handle };
+    }
+
+    it('moves only its own bones, and leaves the blend at full weight', () => {
+      const { poses, player, handle } = overlaid();
+      player.fadeTo(handle, 'mouth', 1);
+
+      player.update(0.25);
+
+      expect(hipX(poses, handle)).toBeCloseTo(0.5);
+      const [x, y, z, w] = legRotation(poses, handle);
+      expect([x, y]).toEqual([0, 0]);
+      expect(z).toBeCloseTo(Math.SQRT1_2);
+      expect(w).toBeCloseTo(Math.SQRT1_2);
+    });
+
+    it('moves its bones by its weight from the blend toward it', () => {
+      const { poses, player, handle } = overlaid();
+      player.fadeTo(handle, 'mouth', 0.5);
+
+      player.update(0.25);
+
+      const [, , z, w] = legRotation(poses, handle);
+      expect((2 * Math.atan2(z, w) * 180) / Math.PI).toBeCloseTo(45, 0);
+    });
+
+    it('throws on a bone the skeleton lacks', () => {
+      const { player } = setup([mouth()]);
+
+      expect(() => player.setOverlay('mouth', ['jaw'])).toThrow(/jaw/);
+    });
+  });
 });
