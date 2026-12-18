@@ -491,6 +491,8 @@ Predators, registered in the same file:
 showHunts(); // live predators, nearest first: hunt phase, the prey it hunts, kills, pack size, fullness, seconds left of the phase
 startHunt(); // the nearest predator ends its rest and hunts what it wants most within reach, whatever its hunger, the player included
 startHunt(1); // the second nearest
+showSchoolHunts(); // schools that hunt other schools, nearest first: state, the prey it hunts, seconds in, catches, members chasing prey of their own, seconds of rest left
+startSchoolHunt(); // the nearest school that hunts ends its rest and looks for prey now
 setFullness(0); // the nearest predator is empty: it hunts soonest and looks furthest
 setFullness(1, 1); // the second nearest is full and does not hunt
 goToCreature(0, 'great-white-shark'); // swim near a shark to watch it hunt, or be hunted

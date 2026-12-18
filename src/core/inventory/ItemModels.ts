@@ -44,9 +44,11 @@ export class ItemModels {
     if (!model) return null;
     let instance: ItemInstance | null;
     if (!isGltfModel(model)) instance = this.shape(item, model);
-    else if (this.renderer.geometryManager.hasModel(model.geometryId))
+    else if (this.renderer.geometryManager.hasModel(model.geometryId)) {
       instance = this.loaded(model.geometryId);
-    else instance = model.standIn ? this.shape(item, model.standIn) : null;
+      const scale = model.scale ?? 1;
+      instance.transform.scale.set(scale, scale, scale);
+    } else instance = model.standIn ? this.shape(item, model.standIn) : null;
     instance?.transform.traverse((t) => {
       const c = t.component as { castShadow?: boolean } | null;
       if (!c) return;

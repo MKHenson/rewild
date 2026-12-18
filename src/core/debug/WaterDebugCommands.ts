@@ -229,7 +229,7 @@ export function registerWaterDebugCommands(renderer: Renderer) {
     console.log(
       'setWaterLens — water on the lens is now',
       lens.settings,
-      '\nKeys: underWater, the blur radius over the frame height where the lens is in water in a calm (0 clear, as goggles); underWaterGale, the same at windiness 1, ramping between; recovery, seconds the view takes to clear after surfacing; wind, the blur radius over the frame height at the corners in full wind; windStart, the windiness 0..1 it starts at; windClear, 0..1 of the way to the corners it starts (below 0 it reaches the centre); windSwing, how far windClear swings either way as the eye refocuses.'
+      '\nKeys: underWater, the blur radius over the frame height where the lens is in water in a calm, on what is blurFar metres away or further (0 clear, as goggles); underWaterGale, the same at windiness 1, ramping between; blurNear, the metres under which the view through water stays sharp; blurFar, the metres from which it takes the full blur; wobble, how far the view under water bends over the frame height in a calm; wobbleGale, the same at windiness 1; recovery, seconds the view takes to clear after surfacing; wind, the blur radius over the frame height at the corners in full wind; windStart, the windiness 0..1 it starts at; windClear, 0..1 of the way to the corners it starts (below 0 it reaches the centre); windSwing, how far windClear swings either way as the eye refocuses.'
     );
   };
 

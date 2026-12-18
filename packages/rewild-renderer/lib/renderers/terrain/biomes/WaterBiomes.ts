@@ -37,9 +37,17 @@ export const TROUT: BiomeCreatures = {
 // Sardines in schools, from the reef out to open water.
 export const SARDINES: BiomeCreatures = {
   creature: 'sardine-school',
-  density: 3,
+  density: 1.5,
   school: [50, 150],
   spread: 5,
+};
+
+// Mackerel in schools, from the reef out to open water.
+export const MACKERELS: BiomeCreatures = {
+  creature: 'mackerel-school',
+  density: 1.5,
+  school: [50, 150],
+  spread: 10,
 };
 
 // Small shoals of sardines over the sandy shallows.
@@ -355,7 +363,7 @@ export function kelpForest(
     name: 'kelp-forest',
     layers: rockySand(sand, rock, 0.55),
     scatter: [...KELP, BED_PEBBLES],
-    creatures: [SARDINES, GREAT_WHITES, ORCAS],
+    creatures: [SARDINES, MACKERELS, GREAT_WHITES, ORCAS],
     tint,
   };
 }
@@ -375,7 +383,7 @@ export function coralReef(sand: string, rock: string): SeaBiomeParams {
         noise: { scale: 50, seedSalt: 179, band: { from: 0.8, to: 0.9 } },
       },
     ],
-    creatures: [SARDINES, GREAT_WHITES, ORCAS],
+    creatures: [SARDINES, MACKERELS, GREAT_WHITES, ORCAS],
   };
 }
 
@@ -384,7 +392,7 @@ export function sandFlats(sand: string): SeaBiomeParams {
     name: 'sand-flats',
     layers: [{ material: sand }],
     scatter: [{ ...BED_PEBBLES, density: 0.05 }],
-    creatures: [TUNA, SARDINES, JELLYFISH, GREAT_WHITES, ORCAS],
+    creatures: [TUNA, SARDINES, MACKERELS, JELLYFISH, GREAT_WHITES, ORCAS],
   };
 }
 
@@ -392,7 +400,7 @@ export function openOcean(bed: string): SeaBiomeParams {
   return {
     name: 'open-ocean',
     layers: [{ material: bed }],
-    creatures: [TUNA, SARDINES, JELLYFISH, GREAT_WHITES, ORCAS],
+    creatures: [TUNA, SARDINES, MACKERELS, JELLYFISH, GREAT_WHITES, ORCAS],
   };
 }
 

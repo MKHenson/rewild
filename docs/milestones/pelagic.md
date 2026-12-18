@@ -226,6 +226,10 @@ When the camera goes below the surface:
 
 - **The view fills with the water's colour.** Near things are clear and far things fade away. The
   water glows toward the sun.
+- **The view softens with distance.** Within `blurNear` metres the view is sharp; past it, it
+  blurs more the further away it is, fully at `blurFar`, and more in wind. A near fish does not
+  smear over the blurred view behind it. The view also wobbles gently as under a moving surface,
+  more on far things and in wind.
 - **The surface shows from below.** Looking up, you see the sky through a bright circle (Snell's
   window). Outside it, the surface is a mirror of the water below.
 - **The waterline on the lens.** When the surface crosses the camera, the screen splits into an

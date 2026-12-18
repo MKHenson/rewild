@@ -1,4 +1,4 @@
-import { Vector3 } from 'rewild-common';
+import { Vector3, smoothstep } from 'rewild-common';
 import { SwimSettings } from './CreaturePresets';
 import { CreatureWorld, Habitat, HeightRange } from './Habitat';
 import { HerdHome } from './HerdHome';
@@ -44,6 +44,8 @@ const FEAR_FLOOR = 0.05;
 const WANDER_TURN = 1.5;
 /** Part of the rate it builds at that a bait ball's pressure fades at. */
 const PRESSURE_FADE = 0.5;
+/** Seconds the player's measured speed takes to settle. */
+const PLAYER_SPEED_SMOOTHING = 0.2;
 
 /** No water with room to swim. */
 const COLUMN_DRY = 0;
@@ -119,6 +121,15 @@ export class School {
   offsetX = 0;
   offsetY = 0;
   offsetZ = 0;
+  /** Its home follows (chaseX, chaseZ) and holds at chaseY, in place of its
+   *  drift, calm members swim at `chaseSpeed`, and each is drawn straight at
+   *  its aim, or the chase point without one, by `chasePull`, however near. */
+  chase = false;
+  chaseX = 0;
+  chaseY = 0;
+  chaseZ = 0;
+  chaseSpeed = 0;
+  chasePull = 0;
 
   readonly px: Float64Array;
   readonly py: Float64Array;
@@ -132,6 +143,12 @@ export class School {
   readonly pitch: Float32Array;
   /** Each member's body wave. */
   readonly gaits: SwimGaits;
+  /** 1 for a member that chases a point of its own, (aimX, aimY, aimZ),
+   *  in place of the chase point. */
+  readonly aim: Uint8Array;
+  readonly aimX: Float64Array;
+  readonly aimY: Float64Array;
+  readonly aimZ: Float64Array;
 
   readonly home: HerdHome;
   /** The middle of the swim band at the home. */
@@ -185,9 +202,21 @@ export class School {
   private meanX = 0;
   private meanY = 0;
   private meanZ = 0;
+  /** Bounds of the members when the grid was last built. */
+  private minX = -Infinity;
+  private minY = -Infinity;
+  private minZ = -Infinity;
+  private maxX = Infinity;
+  private maxY = Infinity;
+  private maxZ = Infinity;
   private readonly range: HeightRange = { min: 0, max: 0 };
   private readonly player = new Vector3();
+  private readonly lastPlayer = new Vector3();
+  private playerSeen = false;
+  /** m/s the player has been moving at, smoothed. */
+  playerSpeed = 0;
   private readonly threat: ThreatSample = createThreatSample();
+  private readonly predator: ThreatSample = createThreatSample();
   private readonly pull: FlockPull;
   private readonly ballPull: FlockPull | null;
   /** The band of the last column read, when it has one. */
@@ -227,6 +256,10 @@ export class School {
     this.heading = new Float32Array(n);
     this.pitch = new Float32Array(n);
     this.gaits = new SwimGaits(swim, n, random);
+    this.aim = new Uint8Array(n);
+    this.aimX = new Float64Array(n);
+    this.aimY = new Float64Array(n);
+    this.aimZ = new Float64Array(n);
     this.ax = new Float32Array(n);
     this.ay = new Float32Array(n);
     this.az = new Float32Array(n);
@@ -256,12 +289,14 @@ export class School {
     const fromY = this.homeY;
     const fromZ = home.z;
     this.updateBall(dt);
-    if (!this.balled) home.update(dt);
+    if (this.chase) home.follow(this.chaseX, this.chaseZ, dt);
+    else if (!this.balled) home.update(dt);
     const { range } = this;
     if (this.habitat.heightRange?.(home.x, home.z, range)) {
       const rise = this.balled ? this.steering.ball!.rise : 0;
-      this.homeY =
-        (range.min + range.max) / 2 + ((range.max - range.min) / 2) * rise;
+      this.homeY = this.chase
+        ? Math.max(range.min, Math.min(range.max, this.chaseY))
+        : (range.min + range.max) / 2 + ((range.max - range.min) / 2) * rise;
     }
 
     let distance = Infinity;
@@ -269,7 +304,8 @@ export class School {
       const dx = home.x - this.player.x;
       const dz = home.z - this.player.z;
       distance = Math.sqrt(dx * dx + dz * dz);
-    }
+      this.trackPlayer(dt);
+    } else this.playerSeen = false;
     const far = distance > STEER_LOD_DISTANCE;
     this.far = far;
     this.asPoint = far && !seen;
@@ -400,7 +436,79 @@ export class School {
     this.pace[i] = this.pace[last];
     this.wanderAngle[i] = this.wanderAngle[last];
     this.lastHeading[i] = this.lastHeading[last];
+    this.aim[i] = this.aim[last];
+    this.aimX[i] = this.aimX[last];
+    this.aimY[i] = this.aimY[last];
+    this.aimZ[i] = this.aimZ[last];
     this.gaits.move(last, i);
+  }
+
+  /** The middle of its members into `out`, as of the last steering sweep
+   *  once it has steered; false with none. */
+  middle(out: Vector3): boolean {
+    const { count, px, py, pz } = this;
+    if (count === 0) return false;
+    if (this.stamp > 0) {
+      out.set(
+        this.meanX + this.offsetX,
+        this.meanY + this.offsetY,
+        this.meanZ + this.offsetZ
+      );
+      return true;
+    }
+    let x = 0;
+    let y = 0;
+    let z = 0;
+    for (let i = 0; i < count; i++) {
+      x += px[i];
+      y += py[i];
+      z += pz[i];
+    }
+    out.set(
+      x / count + this.offsetX,
+      y / count + this.offsetY,
+      z / count + this.offsetZ
+    );
+    return true;
+  }
+
+  /**
+   * The member nearest (x, y, z) within `reach` metres, its place into `out`,
+   * or -1. A point far outside the members' bounds is turned away unscanned.
+   */
+  nearestMember(
+    x: number,
+    y: number,
+    z: number,
+    reach: number,
+    out: Vector3
+  ): number {
+    const { count, px, py, pz, offsetX, offsetY, offsetZ } = this;
+    if (count === 0) return -1;
+    const slack = reach + this.steering.fleeSpeed * FAR_STEER_INTERVAL;
+    if (
+      x < this.minX + offsetX - slack ||
+      x > this.maxX + offsetX + slack ||
+      y < this.minY + offsetY - slack ||
+      y > this.maxY + offsetY + slack ||
+      z < this.minZ + offsetZ - slack ||
+      z > this.maxZ + offsetZ + slack
+    )
+      return -1;
+    let best = reach * reach;
+    let found = -1;
+    for (let i = 0; i < count; i++) {
+      const dx = px[i] + offsetX - x;
+      const dy = py[i] + offsetY - y;
+      const dz = pz[i] + offsetZ - z;
+      const d = dx * dx + dy * dy + dz * dz;
+      if (d >= best) continue;
+      best = d;
+      found = i;
+    }
+    if (found >= 0)
+      out.set(px[found] + offsetX, py[found] + offsetY, pz[found] + offsetZ);
+    return found;
   }
 
   /** Spawns the members around the home. False while the water is not loaded. */
@@ -448,6 +556,7 @@ export class School {
       this.fear[i] = 0;
       this.felt[i] = 0;
       this.caught[i] = 0;
+      this.aim[i] = 0;
       const pace = steering.pace ?? 0;
       this.pace[i] = 1 + (this.random() * 2 - 1) * pace;
       if (steering.wander) this.wanderAngle[i] = this.random() * TWO_PI;
@@ -487,6 +596,12 @@ export class School {
     this.meanX = sumX / (count || 1);
     this.meanY = sumY / (count || 1);
     this.meanZ = sumZ / (count || 1);
+    this.minX = x0;
+    this.minY = y0;
+    this.minZ = z0;
+    this.maxX = x1;
+    this.maxY = y1;
+    this.maxZ = z1;
 
     // Room for the look-ahead and the sweep's travel, so their columns cache.
     const { lookAhead, fleeSpeed } = this.steering;
@@ -586,6 +701,9 @@ export class School {
       }
 
       pull.gather(vx[i], vy[i], vz[i]);
+      const gx = pull.x;
+      const gy = pull.y;
+      const gz = pull.z;
       const hx = home.x - x;
       const hy = this.homeY - y;
       const hz = home.z - z;
@@ -593,10 +711,27 @@ export class School {
       pull.x += (meanX - x) * regroup;
       pull.y += (meanY - y) * regroup;
       pull.z += (meanZ - z) * regroup;
+      const holdX = pull.x - gx;
+      const holdY = pull.y - gy;
+      const holdZ = pull.z - gz;
       const homeDistance = Math.sqrt(hx * hx + hz * hz);
       let fx = pull.x;
       let fy = pull.y;
       let fz = pull.z;
+
+      if (this.chase) {
+        const aimed = this.aim[i] === 1;
+        const cx = (aimed ? this.aimX[i] : this.chaseX) - x;
+        const cy = (aimed ? this.aimY[i] : this.chaseY) - y;
+        const cz = (aimed ? this.aimZ[i] : this.chaseZ) - z;
+        const d = Math.sqrt(cx * cx + cy * cy + cz * cz);
+        if (d > 1e-6) {
+          const pull = this.chasePull / d;
+          fx += cx * pull;
+          fy += cy * pull;
+          fz += cz * pull;
+        }
+      }
 
       if (wander > 0) {
         const angle =
@@ -608,9 +743,9 @@ export class School {
 
       const toHomeX = homeDistance > 1e-6 ? hx / homeDistance : 0;
       const toHomeZ = homeDistance > 1e-6 ? hz / homeDistance : 0;
-      // A frightened member flees through any water it can swim in, inside
-      // its habitat or not; a calm one keeps to the habitat.
-      const keep = fear[i] > 0 ? COLUMN_PASS : COLUMN_IN;
+      // A frightened or chasing member goes through any water it can swim
+      // in, inside its habitat or not; a calm one keeps to the habitat.
+      const keep = fear[i] > 0 || this.chase ? COLUMN_PASS : COLUMN_IN;
       const code = this.column(x, z);
       if (code !== COLUMN_DRY) {
         const pad = Math.min(BAND_PAD, (this.bandMax - this.bandMin) / 4);
@@ -687,6 +822,14 @@ export class School {
           feared = caughtFear;
         }
       }
+      // A frightened member of a ball lets go of it to dodge, opening a hole
+      // round the threat while the rest hold.
+      if (this.balled && feared > 0) {
+        const loosen = Math.min(1, feared * 2);
+        fx -= holdX * loosen;
+        fy -= holdY * loosen;
+        fz -= holdZ * loosen;
+      }
       if (feared > 0 && fear[i] === 0)
         this.gaits.escape(
           i,
@@ -716,10 +859,11 @@ export class School {
     const { steering, count, px, py, pz, vx, vy, vz, gaits } = this;
     const maxPitch = Math.tan(steering.pitch);
     const speedEase = 1 - Math.exp(-dt / SPEED_SMOOTHING);
-    const calm =
-      this.home.resting && !this.balled
-        ? steering.restSpeed ?? steering.cruiseSpeed
-        : steering.cruiseSpeed;
+    const calm = this.chase
+      ? this.chaseSpeed
+      : this.home.resting && !this.balled
+      ? steering.restSpeed ?? steering.cruiseSpeed
+      : steering.cruiseSpeed;
 
     for (let i = 0; i < count; i++) {
       let ux = vx[i] + this.ax[i] * dt;
@@ -803,9 +947,35 @@ export class School {
     }
   }
 
+  /** Eases `playerSpeed` toward how fast the player moved since the last
+   *  update. */
+  private trackPlayer(dt: number): void {
+    const { player, lastPlayer } = this;
+    if (this.playerSeen) {
+      const moved = player.distanceTo(lastPlayer) / dt;
+      this.playerSpeed +=
+        (moved - this.playerSpeed) *
+        (1 - Math.exp(-dt / PLAYER_SPEED_SMOOTHING));
+    }
+    lastPlayer.copy(player);
+    this.playerSeen = true;
+  }
+
+  /** Part of its fright the player frightens with at `speed` m/s, by the
+   *  steering's `startle`. */
+  playerFright(speed: number): number {
+    const { startle } = this.steering;
+    if (!startle) return 1;
+    return (
+      startle.still + (1 - startle.still) * smoothstep(speed, 0, startle.speed)
+    );
+  }
+
   /**
    * Whether a threat is near grid cell `c`, read once a steering step from
-   * the cell's centre, wide enough to cover its corners.
+   * the cell's centre, wide enough to cover its corners. The player's fright
+   * is scaled by its speed; the nearest predator counts in its place where
+   * it frightens more.
    */
   private cellThreat(c: number): boolean {
     if (this.threatStamp[c] === this.stamp) return this.threatFound[c] === 1;
@@ -815,21 +985,49 @@ export class School {
     const y = this.gridY + ((Math.floor(c / nx) % ny) + 0.5) * cell;
     const z = this.gridZ + (Math.floor(c / (nx * ny)) + 0.5) * cell;
     const sample = this.threat;
-    const found = this.world.nearestThreat(
+    const corner = cell * HALF_DIAGONAL;
+    const { threatRadius } = this.steering;
+    let found = this.world.nearestThreat(
       x,
       y,
       z,
-      this.steering.threatRadius + cell * HALF_DIAGONAL,
+      threatRadius + corner,
       sample,
       null,
       this.kind
     );
+    let best = sample;
+    let fright = sample.fright;
+    if (found && (sample.threat === null || sample.threat.player)) {
+      const jolt = sample.threat?.jolt ?? 0;
+      fright *= this.playerFright(this.playerSpeed + jolt);
+      found = sample.distance < threatRadius * fright + corner;
+      const predator = this.predator;
+      if (
+        this.world.nearestThreat(
+          x,
+          y,
+          z,
+          threatRadius + corner,
+          predator,
+          null,
+          this.kind,
+          true
+        ) &&
+        (!found ||
+          predator.distance / predator.fright < sample.distance / fright)
+      ) {
+        best = predator;
+        fright = predator.fright;
+        found = true;
+      }
+    }
     this.threatFound[c] = found ? 1 : 0;
     if (found) {
-      this.threatX[c] = sample.x;
-      this.threatY[c] = sample.y;
-      this.threatZ[c] = sample.z;
-      this.threatFright[c] = sample.fright;
+      this.threatX[c] = best.x;
+      this.threatY[c] = best.y;
+      this.threatZ[c] = best.z;
+      this.threatFright[c] = fright;
     }
     return found;
   }

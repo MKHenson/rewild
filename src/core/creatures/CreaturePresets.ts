@@ -209,7 +209,8 @@ export interface HuntSettings {
    *  hungry, then the one that picks prey calls the members within this many
    *  metres, and the pack spreads round the prey. Left out, it hunts alone. */
   pack?: number;
-  /** Metres under its swim band it dives to while it hunts. Left out, 0. */
+  /** Metres under its swim band it dives to while it hunts. Left out, it
+   *  follows its prey down as far as the bed. */
   dive?: number;
   /** Its appetite for prey hurt under a share of its health, in place of its
    *  appetite when greater. */
@@ -814,10 +815,10 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           homeRadius: 8,
         },
         hunt: {
-          prey: { 'sardine-school': 1 },
+          prey: { 'sardine-school': 1, 'mackerel-school': 1 },
           radius: 12,
           starvingRadius: 35,
-          meals: { 'sardine-school': 0.15 },
+          meals: { 'sardine-school': 0.15, 'mackerel-school': 0.5 },
           digest: 600,
           eagerness: 0.1,
           release: 25,
@@ -1031,16 +1032,15 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           rise: 0.4,
         },
         hunt: {
-          prey: { 'sardine-school': 1, tuna: 1, player: 0.15 },
-          grown: { 'sardine-school': 0, tuna: 1, player: 1.5 },
+          prey: { 'mackerel-school': 1, tuna: 1, player: 0.15 },
+          grown: { 'mackerel-school': 0.5, tuna: 1, player: 1.5 },
           wounded: { below: 0.8, appetite: { player: 3 } },
           carrion: { appetite: 2, meal: 0.5 },
-          dive: 30,
           nerve: [0.4, 0.9],
           bolt: { time: [2, 4], back: 0.75 },
           radius: 25,
           starvingRadius: 100,
-          meals: { tuna: 1 / 3, 'sardine-school': 0.05, player: 0.5 },
+          meals: { tuna: 1 / 3, 'mackerel-school': 0.15, player: 0.5 },
           digest: 900,
           eagerness: 0.2,
           release: 40,
@@ -1150,7 +1150,12 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           fed: 0.4,
           join: 0.6,
           joinRadius: 40,
-          follows: { player: 1, jellyfish: 1, 'sardine-school': 0.5 },
+          follows: {
+            player: 1,
+            jellyfish: 1,
+            'sardine-school': 0.5,
+            'mackerel-school': 0.5,
+          },
           followRadius: 30,
           speed: 5,
           leash: 30,
@@ -1213,7 +1218,6 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           runs: 5,
           rest: [30, 60],
           pack: 40,
-          dive: 30,
           lose: { distance: 35, chance: 0.25, forget: 90 },
         },
       },

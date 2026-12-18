@@ -14,10 +14,20 @@ import { FrameCopy } from '../../post-processes/FrameCopy';
 /** How water on the lens blurs the view. */
 export interface LensBlurSettings {
   /** Blur radius over the frame's height where the lens is in water, in a
-   *  calm. Goggles turn it down; 0 is clear. */
+   *  calm, on what is `blurFar` metres away or further. Goggles turn it down;
+   *  0 is clear. */
   underWater: number;
   /** The same at windiness 1; it ramps between the two with the windiness. */
   underWaterGale: number;
+  /** Metres under which the view through water stays sharp. */
+  blurNear: number;
+  /** Metres from which the view through water takes the full blur. */
+  blurFar: number;
+  /** How far the water's moving surface bends the view under it, over the
+   *  frame's height, in a calm; half of it on what is near. */
+  wobble: number;
+  /** The same at windiness 1. */
+  wobbleGale: number;
   /** Seconds the view takes to clear in air after surfacing. */
   recovery: number;
   /** Blur radius over the frame's height at the screen's corners in full
@@ -36,8 +46,12 @@ export interface LensBlurSettings {
 }
 
 export const DEFAULT_LENS_BLUR: LensBlurSettings = {
-  underWater: 0.0023,
-  underWaterGale: 0.012,
+  underWater: 0.005,
+  underWaterGale: 0.009,
+  blurNear: 0,
+  blurFar: 25,
+  wobble: 0.0062,
+  wobbleGale: 0.009,
   recovery: 3,
   wind: 0.02,
   windStart: 0.8,
@@ -48,7 +62,7 @@ export const DEFAULT_LENS_BLUR: LensBlurSettings = {
 // Mips of the frame copy: enough for the widest blur.
 const FRAME_MIPS = 7;
 // LensParams in water-lens.wgsl.
-const PARAMS_FLOATS = 28;
+const PARAMS_FLOATS = 32;
 
 /** 0..1: how hard rain lands on the lens (rainShare). */
 export function lensRain(precipitation: number, temperature: number): number {
@@ -65,6 +79,16 @@ export function underWaterBlur(
   return (
     settings.underWater + (settings.underWaterGale - settings.underWater) * t
   );
+}
+
+/** How far the view under water bends, over the frame's height, at
+ *  `windiness` 0..1: from `wobble` in a calm to `wobbleGale`. */
+export function underWaterWobble(
+  settings: LensBlurSettings,
+  windiness: number
+): number {
+  const t = Math.min(1, Math.max(0, windiness));
+  return settings.wobble + (settings.wobbleGale - settings.wobble) * t;
 }
 
 /** 0..1: how much the wind blurs the view at `windiness`, from `start` up
@@ -149,6 +173,10 @@ export class WaterLens {
   // The eye's response to the gusts, 0..1 (followGust).
   private gust = 0;
   private sinceSurfacing = Infinity;
+  /** Seconds the wobble has run. */
+  private clock = 0;
+  // The depth texture the lens group was built against.
+  private boundDepth: GPUTexture | null = null;
 
   private readonly frame = new FrameCopy('water lens frame', FRAME_MIPS);
   private params: GPUBuffer | null = null;
@@ -179,6 +207,7 @@ export class WaterLens {
     // The gusts the trees around the camera bend to (GustField).
     const gust = gustShare(gustField(eyeX, eyeZ, gustDrift));
     this.gust = followGust(this.gust, gust, seconds);
+    this.clock = (this.clock + seconds) % 3600;
     const submerged = underWater.submerged;
     if (submerged) {
       this.drops.clear();
@@ -263,6 +292,10 @@ export class WaterLens {
     this.drops.setShare(quality.dropShare);
     d[24] = quality.blurTaps;
     d[25] = quality.trailBlur ? 1 : 0;
+    d[28] = this.settings.blurNear;
+    d[29] = this.settings.blurFar;
+    d[30] = underWaterWobble(this.settings, wind[2]) * height;
+    d[31] = this.clock;
     device.queue.writeBuffer(this.params!, 0, d);
     const drops = this.drops.count;
     if (drops > 0)
@@ -303,6 +336,7 @@ export class WaterLens {
     this.dropBuffer = null;
     this.lensGroup = null;
     this.dropGroup = null;
+    this.boundDepth = null;
   }
 
   // Makes the pipelines once, and the frame copy and groups whenever the
@@ -322,7 +356,9 @@ export class WaterLens {
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
       });
     }
-    if (!this.frame.prepare(device, scene)) return;
+    const resized = this.frame.prepare(device, scene);
+    if (!resized && this.boundDepth === renderer.depthTexture) return;
+    this.boundDepth = renderer.depthTexture;
     const frameView = this.frame.view!;
     const sampler = renderer.samplerManager.get('linear-clamped');
     const underWater = renderer.terrainRenderer.underWater.buffer(device);
@@ -334,6 +370,10 @@ export class WaterLens {
         { binding: 1, resource: { buffer: underWater } },
         { binding: 2, resource: frameView },
         { binding: 3, resource: sampler },
+        {
+          binding: 5,
+          resource: renderer.depthTexture.createView({ aspect: 'depth-only' }),
+        },
       ],
     });
     this.dropGroup = device.createBindGroup({

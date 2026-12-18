@@ -232,7 +232,11 @@
   },
   "sardine": {
     "type": "gltf",
-    "url": "models/sardine.glb"
+    "url": "models/sardine/sardine.gltf"
+  },
+  "mackerel": {
+    "type": "gltf",
+    "url": "models/sardine/mackerel.gltf"
   },
   "crow": {
     "type": "gltf",

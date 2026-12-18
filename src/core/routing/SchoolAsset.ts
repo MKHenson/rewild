@@ -7,6 +7,8 @@ import { HerdHome } from '../creatures/HerdHome';
 import { Prey, gamePrey } from '../creatures/Prey';
 import { School, SchoolState } from '../creatures/School';
 import { SchoolFishPreset } from '../creatures/SchoolFishPresets';
+import { SchoolHunt } from '../creatures/SchoolHunt';
+import { gameThreats } from '../creatures/Threats';
 import { CreatureSounds } from '../creatures/CreatureSounds';
 import { SurfaceSplash, splashRate } from '../creatures/SurfaceSplash';
 import { Asset3D } from './Asset3D';
@@ -28,7 +30,8 @@ export const MEMBER_SPLASH_RATE = 0.005;
 /** Seconds between a school's splashes, at least. */
 const SCHOOL_SPLASH_GAP = 0.15;
 
-/** Metres from a member's place to the edge of its body, for blows that touch it. */
+/** Metres from a member's place to the edge of its body at scale 1, for blows
+ *  that touch it. */
 const MEMBER_RADIUS = 0.06;
 const TWO_PI = Math.PI * 2;
 const _forward = new Vector3();
@@ -61,10 +64,12 @@ export class SchoolAsset extends Asset3D implements Prey {
   /** Every school mounted in game and not yet disposed. */
   static readonly live = new Set<SchoolAsset>();
   school: School | null = null;
+  /** How it hunts other schools, if its preset hunts. */
+  hunt: SchoolHunt | null = null;
   /** Its template's name, which predators hunt it by. */
   kind = '';
   /** Metres from a member's place to the edge of its body. */
-  readonly radius = MEMBER_RADIUS;
+  readonly radius: number;
   /** The home it swims round. Null makes one where it stands, drifting as
    *  its preset says. */
   home: HerdHome | null = null;
@@ -88,6 +93,7 @@ export class SchoolAsset extends Asset3D implements Prey {
     private readonly held: boolean
   ) {
     super(new Transform());
+    this.radius = MEMBER_RADIUS * preset.scale;
     this.transform.userData.school = this;
   }
 
@@ -162,7 +168,14 @@ export class SchoolAsset extends Asset3D implements Prey {
         this.school.length,
         SCHOOL_SPLASH_GAP
       );
+      if (preset.hunt)
+        this.hunt = new SchoolHunt(preset.hunt, this.school, habitat, {
+          kind: 'creature',
+          position: (out) => this.centre(out),
+          prey: this,
+        });
     }
+    if (this.hunt) gameThreats.add(this.hunt.threat);
     this.sounds = data.gameManager.creatureSounds;
     this.kind = this.data?.templateId ?? this.presetName;
     if (this.school) this.school.kind = this.kind;
@@ -194,11 +207,9 @@ export class SchoolAsset extends Asset3D implements Prey {
     );
   }
 
+  /** The middle of its members, where predators aim. */
   centre(out: Vector3): boolean {
-    const { school } = this;
-    if (!school || school.count === 0) return false;
-    out.set(school.home.x, school.homeY, school.home.z);
-    return true;
+    return this.school?.middle(out) ?? false;
   }
 
   /** Any blow kills a member. */
@@ -223,6 +234,7 @@ export class SchoolAsset extends Asset3D implements Prey {
     const { school, batch } = this;
     if (!school || !batch) return;
     const started = performance.now();
+    this.hunt?.update(dt);
     school.update(dt, this.inView());
     steerMs += performance.now() - started;
     steered += school.steered;
@@ -292,6 +304,8 @@ export class SchoolAsset extends Asset3D implements Prey {
     this.disposed = true;
     SchoolAsset.live.delete(this);
     gamePrey.remove(this);
+    if (this.hunt) gameThreats.remove(this.hunt.threat);
+    this.hunt = null;
     cancelAnimationFrame(this.holdFrame);
     this.batch?.dispose();
     this.batch = null;

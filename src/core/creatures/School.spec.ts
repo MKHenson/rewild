@@ -115,7 +115,7 @@ describe('School', () => {
 
   it('swims as one, heading the same way', () => {
     const { school } = setup(80);
-    run(school, 10);
+    run(school, 15);
     let sx = 0;
     let sz = 0;
     for (let i = 0; i < school.count; i++) {
@@ -365,7 +365,10 @@ describe('School', () => {
   });
 
   it('keeps its home as members dodge, without spookGroup', () => {
-    const { world, school, home } = setup(60, 0.5);
+    const { world, school, home } = setup(60, 0.5, {
+      ...SARDINE.steering,
+      startle: undefined,
+    });
     home.cycle = { settle: [100, 100], travel: [20, 20] };
     home.resting = true;
     home.timer = 100;
@@ -435,7 +438,12 @@ describe('School', () => {
   });
 
   function frightenedBeyondReach(fearWave?: number): number {
-    const steering = { ...SARDINE.steering, threatRadius: 1.5, fearWave };
+    const steering = {
+      ...SARDINE.steering,
+      threatRadius: 1.5,
+      fearWave,
+      startle: undefined,
+    };
     const { world, school } = setup(120, 0, steering);
     run(school, 3);
     let edge = 0;
@@ -518,6 +526,41 @@ describe('School', () => {
     expect(school.balled).toBe(false);
   });
 
+  it('opens a hole round a threat inside its ball', () => {
+    const { world, school } = setup(100);
+    world.player = new Vector3(0, -2, 12);
+    run(school, 3);
+    const threats = new ThreatField();
+    world.threats = threats;
+    const at = new Vector3();
+    threats.add({
+      fright: 1,
+      position: (out) => {
+        out.copy(at);
+        return true;
+      },
+    });
+    for (let t = 0; !school.balled && t < 10; t += 1 / 30) {
+      at.set(school.px[0] - 1, school.py[0], school.pz[0]);
+      school.update(1 / 30);
+    }
+    expect(school.balled).toBe(true);
+    school.middle(at);
+    run(school, 2);
+    let nearest = Infinity;
+    for (let i = 0; i < school.count; i++)
+      nearest = Math.min(
+        nearest,
+        Math.hypot(
+          school.px[i] - at.x,
+          school.py[i] - at.y,
+          school.pz[i] - at.z
+        )
+      );
+    expect(nearest).toBeGreaterThan(SARDINE.steering.threatRadius * 0.4);
+    expect(school.balled).toBe(true);
+  });
+
   it('does not ball up from a brief fright', () => {
     const { world, school } = setup(60);
     run(school, 1);
@@ -536,5 +579,125 @@ describe('School', () => {
     school.kill(0);
     expect(school.count).toBe(0);
     expect(() => run(school, 1)).not.toThrow();
+  });
+
+  it('lets a still player closer than a moving one', () => {
+    const { startle, threatRadius } = SARDINE.steering;
+    const still = threatRadius * startle!.still;
+    const near = (gap: number, speed: number) => {
+      const { world, school } = setup(1);
+      run(school, 1);
+      const at = new Vector3(school.px[0] - gap, school.py[0], school.pz[0]);
+      world.player = at.clone();
+      for (let t = 0; t < 0.5; t += 1 / 30) {
+        at.x += speed / 30;
+        world.player.copy(at);
+        school.update(1 / 30);
+        if (school.state === 'evade') return true;
+      }
+      return false;
+    };
+    expect(near(still * 2, 0)).toBe(false);
+    expect(near(still * 0.5, 0)).toBe(true);
+    expect(near(threatRadius * 0.9, startle!.speed * 1.5)).toBe(true);
+  });
+
+  it('fears a predator from its whole reach, however still', () => {
+    const { world, school } = setup(1);
+    run(school, 1);
+    world.threats = new ThreatField();
+    world.threats.add({
+      fright: 1,
+      position: (out) => {
+        out.set(school.px[0] - 3, school.py[0], school.pz[0]);
+        return true;
+      },
+    });
+    run(school, 0.2);
+    expect(school.state).toBe('evade');
+  });
+
+  it('still finds a predator behind a still player', () => {
+    const { world, school } = setup(1);
+    run(school, 1);
+    const threats = new ThreatField();
+    world.threats = threats;
+    const player = new Vector3(school.px[0] - 2, school.py[0], school.pz[0]);
+    threats.add({
+      fright: 1,
+      player: true,
+      position: (out) => {
+        out.copy(player);
+        return true;
+      },
+    });
+    run(school, 0.5);
+    expect(school.state).toBe('cruise');
+    threats.add({
+      fright: 1,
+      position: (out) => {
+        out.set(player.x - 1, player.y, player.z);
+        return true;
+      },
+    });
+    run(school, 0.2);
+    expect(school.state).toBe('evade');
+  });
+
+  it('ramps the player fright from still to full with speed', () => {
+    const { school } = setup(1);
+    const { startle } = SARDINE.steering;
+    expect(school.playerFright(0)).toBe(startle!.still);
+    expect(school.playerFright(startle!.speed)).toBe(1);
+    expect(school.playerFright(startle!.speed / 2)).toBeGreaterThan(
+      startle!.still
+    );
+  });
+
+  it('gives the middle of its members, wherever its home is', () => {
+    const { school, home } = setup(40);
+    run(school, 1);
+    for (let i = 0; i < school.count; i++) school.px[i] += 12;
+    run(school, 0.2);
+    let x = 0;
+    for (let i = 0; i < school.count; i++) x += school.px[i] / school.count;
+    const out = new Vector3();
+    expect(school.middle(out)).toBe(true);
+    expect(out.x).toBeCloseTo(x, 0);
+    expect(Math.abs(out.x - home.x)).toBeGreaterThan(8);
+  });
+
+  it('finds its member nearest a point within reach', () => {
+    const { school } = setup(20);
+    run(school, 1);
+    const out = new Vector3();
+    const i = school.nearestMember(0, -4, 0, 50, out);
+    expect(i).toBeGreaterThanOrEqual(0);
+    const best = Math.hypot(school.px[i], school.py[i] + 4, school.pz[i]);
+    for (let j = 0; j < school.count; j++)
+      expect(
+        Math.hypot(school.px[j], school.py[j] + 4, school.pz[j])
+      ).toBeGreaterThanOrEqual(best);
+    expect(out.x).toBe(school.px[i]);
+    expect(school.nearestMember(0, -4, 0, best * 0.99, out)).toBe(-1);
+    expect(school.nearestMember(500, -4, 0, 10, out)).toBe(-1);
+  });
+
+  it('follows a chase in place of its drift, at the chase speed', () => {
+    const { school, home } = setup(30, 1);
+    run(school, 1);
+    school.chase = true;
+    school.chaseX = 12;
+    school.chaseY = -2;
+    school.chaseZ = 0;
+    school.chaseSpeed = 2;
+    run(school, 10);
+    expect(home.x).toBeCloseTo(12);
+    expect(home.z).toBeCloseTo(0);
+    expect(school.homeY).toBeCloseTo(-2);
+    let speed = 0;
+    for (let i = 0; i < school.count; i++)
+      speed += Math.hypot(school.vx[i], school.vz[i]);
+    expect(speed / school.count).toBeGreaterThan(1.5);
   });
 });

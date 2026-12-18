@@ -37,6 +37,11 @@ export class HerdHome {
   timer = 0;
   /** Radians left of its turn away from the edge of its habitat. */
   private turn = 0;
+  /** Followed a hunt out of its habitat. */
+  private away = false;
+  /** Where it last was inside its habitat, to head back to after a hunt. */
+  private backX: number;
+  private backZ: number;
 
   constructor(
     readonly originX: number,
@@ -47,8 +52,8 @@ export class HerdHome {
     private readonly habitat: Habitat,
     private readonly random: () => number = Math.random
   ) {
-    this.x = originX;
-    this.z = originZ;
+    this.x = this.backX = originX;
+    this.z = this.backZ = originZ;
     this.heading = heading;
   }
 
@@ -102,8 +107,10 @@ export class HerdHome {
   }
 
   /**
-   * Moves toward (x, z) at FOLLOW_SPEED, as far as its habitat allows, in
-   * place of its own drift, so the group's home goes with its hunt.
+   * Moves toward (x, z) at FOLLOW_SPEED, in place of its own drift, so the
+   * group's home goes with its hunt. A swimmer's home goes anywhere it can
+   * pass, and heads back into its habitat once the hunt ends; any other stays
+   * inside its habitat.
    */
   follow(x: number, z: number, dt: number): void {
     const dx = x - this.x;
@@ -113,9 +120,16 @@ export class HerdHome {
     const step = Math.min(distance, FOLLOW_SPEED * dt) / distance;
     const toX = this.x + dx * step;
     const toZ = this.z + dz * step;
-    if (!this.habitat.canBe(toX, toZ)) return;
+    const { habitat } = this;
+    const wide = habitat.swims && habitat.canPass;
+    if (!(wide ? habitat.canPass!(toX, toZ) : habitat.canBe(toX, toZ))) return;
+    if (habitat.canBe(this.x, this.z)) {
+      this.backX = this.x;
+      this.backZ = this.z;
+    }
     this.x = toX;
     this.z = toZ;
+    this.away = !habitat.canBe(toX, toZ);
   }
 
   /** Whether it is moving now. */
@@ -125,6 +139,10 @@ export class HerdHome {
 
   update(dt: number): void {
     if (this.speed <= 0 || dt <= 0) return;
+    if (this.away) {
+      this.goBack(dt);
+      return;
+    }
     const { cycle } = this;
     if (cycle) {
       this.timer -= dt;
@@ -165,5 +183,19 @@ export class HerdHome {
     const step = this.speed * dt;
     this.x += sin * step;
     this.z += cos * step;
+  }
+
+  /** Heads back at its speed to where it left its habitat. */
+  private goBack(dt: number): void {
+    const dx = this.backX - this.x;
+    const dz = this.backZ - this.z;
+    const distance = Math.hypot(dx, dz);
+    const step =
+      distance > 0 ? Math.min(distance, this.speed * dt) / distance : 0;
+    this.heading = Math.atan2(dx, dz);
+    this.turn = 0;
+    this.x += dx * step;
+    this.z += dz * step;
+    this.away = step < 1 && !this.habitat.canBe(this.x, this.z);
   }
 }

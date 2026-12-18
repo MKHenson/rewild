@@ -272,6 +272,14 @@
       }
     },
     {
+      "name": "mackerel-school",
+      "type": "asset",
+      "school": "mackerel",
+      "resource": {
+        "geometryId": "mackerel"
+      }
+    },
+    {
       "name": "minnow-school",
       "type": "asset",
       "school": "minnow",
