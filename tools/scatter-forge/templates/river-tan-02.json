@@ -44,7 +44,7 @@
   "scaleMin": 0.6,
   "scaleMax": 1.4,
   "footprint": 1.8,
-  "positionJitter": 0.4,
+  "positionJitter": 0.75,
   "lods": [
     {
       "distance": 40,
