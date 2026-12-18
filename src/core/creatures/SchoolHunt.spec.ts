@@ -150,6 +150,22 @@ describe('SchoolHunt', () => {
     expect(aims.size).toBeGreaterThan(1);
   });
 
+  it('chases only as a whole while far off and out of sight', () => {
+    const { sardines, mackerel, hunt } = setup();
+    hunt.resting = 0;
+    run(hunt, [sardines, mackerel], 5);
+    expect(hunt.chasers).toBeGreaterThan(0);
+    for (let t = 0; t < 1; t += 1 / 30) {
+      hunt.update(1 / 30);
+      sardines.update(1 / 30, false);
+      mackerel.update(1 / 30, false);
+    }
+    expect(mackerel.asPoint).toBe(true);
+    expect(hunt.hunting).toBe(true);
+    expect(mackerel.chase).toBe(true);
+    expect(hunt.chasers).toBe(0);
+  });
+
   it('stops every member chasing as the hunt ends', () => {
     const { sardines, mackerel, hunt } = setup();
     hunt.resting = 0;

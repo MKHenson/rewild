@@ -29,6 +29,7 @@ const _prey = new Vector3();
  * sight swims for the school's chase point. The hunt ends once it is fed or
  * runs out, the prey is gone or out of its habitat, or the school takes
  * fright. While it hunts it is a threat to its prey from each of its members.
+ * Far off and out of sight it chases only as a whole, and catches nothing.
  */
 export class SchoolHunt {
   /** The school it chases, or null while it rests. */
@@ -44,6 +45,8 @@ export class SchoolHunt {
   /** The prey member each member chases, or -1. */
   private readonly preyOf: Int32Array;
   private cooldown = 0;
+  /** Some member has prey of its own. */
+  private aimed = false;
   private cursor = 0;
   private due = 0;
   private readonly sample: PreySample = createPreySample();
@@ -125,6 +128,10 @@ export class SchoolHunt {
     school.chaseSpeed = settings.speed;
     school.chasePull = settings.pull;
     this.cooldown -= dt;
+    if (school.asPoint) {
+      this.letGo();
+      return;
+    }
     this.retarget(target, dt);
     this.chaseEach(target);
   }
@@ -140,10 +147,17 @@ export class SchoolHunt {
     this.target = null;
     const { school } = this;
     school.chase = false;
-    school.aim.fill(0);
-    this.preyOf.fill(-1);
+    this.letGo();
     const [min, max] = this.settings.rest;
     this.resting = min + this.random() * (max - min);
+  }
+
+  /** Clears every member's own prey, so the school chases only as a whole. */
+  private letGo(): void {
+    if (!this.aimed) return;
+    this.aimed = false;
+    this.school.aim.fill(0);
+    this.preyOf.fill(-1);
   }
 
   /** Starts a hunt on the prey it wants most round its home, if any. */
@@ -197,6 +211,7 @@ export class SchoolHunt {
    *  it, as the school's rate allows. */
   private chaseEach(target: Prey): void {
     const { school, settings, preyOf } = this;
+    this.aimed = true;
     const reach = settings.reach + (target.radius ?? 0);
     for (let i = 0; i < school.count; i++) {
       const p = preyOf[i];
