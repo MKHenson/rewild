@@ -422,6 +422,8 @@ A school fish preset's `hunt` makes a whole school hunt other schools, as macker
   whole school.
 - **Ending.** It rests again once it has caught `meal`, after `length` seconds, when the prey is
   gone or out of its habitat, or as soon as it takes fright itself.
+- **Far off.** A school that moves as a point, out of sight past 40 m, chases only as a whole:
+  no member picks prey of its own and nothing is caught, so a hunt nobody sees costs little.
 - **Debugging.** `showSchoolHunts()` lists them; `startSchoolHunt()` ends the nearest one's rest.
 
 ```ts
