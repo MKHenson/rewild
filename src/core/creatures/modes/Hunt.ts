@@ -11,6 +11,7 @@ import {
   Appetite,
   PLAYER_PREY,
   Prey,
+  PreyRange,
   closestMember,
   createPreySample,
   inRange,
@@ -160,6 +161,7 @@ export class Hunt implements IMovementMode {
   private lastDistance = Infinity;
   private readonly sample = createPreySample();
   private readonly centre = new Vector3();
+  private wideRange: PreyRange | null = null;
   private jaws: Jaws | null = null;
   /** Seconds until the next shake of what it holds. */
   private shakeTimer = 0;
@@ -222,7 +224,15 @@ export class Hunt implements IMovementMode {
     if (this.hunting(prey)) return true;
     const { centre, settings } = this;
     if (prey.count <= 0 || !prey.centre(centre)) return false;
-    if (!inRange(system.habitat, centre.x, centre.y, centre.z, settings.dive))
+    if (
+      !inRange(
+        this.range(system),
+        centre.x,
+        centre.y,
+        centre.z,
+        settings.dive ?? Infinity
+      )
+    )
       return false;
     this.prey = prey;
     this.pack = null;
@@ -298,14 +308,16 @@ export class Hunt implements IMovementMode {
   }
 
   enter(system: MovementSystem): void {
-    system.dive = this.settings.dive ?? 0;
+    system.dive = this.settings.dive ?? Infinity;
     system.steep = true;
+    system.wide = !!system.habitat.swims;
   }
 
   exit(system: MovementSystem): void {
     if (this.phase === 'drag') this.letGo(system, false);
     system.dive = 0;
     system.steep = false;
+    system.wide = false;
     if (this.settings.locomotion) system.animator?.setLocomotion(DEFAULT_SET);
   }
 
@@ -347,6 +359,22 @@ export class Hunt implements IMovementMode {
     return system.random() < 1 - Math.exp(-rate * HUNT_SEARCH_INTERVAL);
   }
 
+  /**
+   * Where it may hunt: for a swimmer, any water its habitat lets it pass, so
+   * only water too shallow to swim in stops it; else its habitat.
+   */
+  private range(system: MovementSystem): PreyRange {
+    const { habitat } = system;
+    if (!habitat.swims || !habitat.canPass) return habitat;
+    if (!this.wideRange)
+      this.wideRange = {
+        canBe: (x, z) => habitat.canPass!(x, z),
+        surface: habitat.surface?.bind(habitat),
+        heightRange: habitat.heightRange?.bind(habitat),
+      };
+    return this.wideRange;
+  }
+
   /** Its group, when it hunts with one. */
   private packGroup(system: MovementSystem) {
     const { group } = system;
@@ -379,8 +407,8 @@ export class Hunt implements IMovementMode {
         this.appetite(system),
         radius,
         sample,
-        system.habitat,
-        this.settings.dive,
+        this.range(system),
+        this.settings.dive ?? Infinity,
         this.settings
       )
     )
@@ -466,7 +494,13 @@ export class Hunt implements IMovementMode {
     const { prey, centre } = this;
     if (!prey || prey.count <= 0 || !prey.centre(centre)) return false;
     if (
-      !inRange(system.habitat, centre.x, centre.y, centre.z, this.settings.dive)
+      !inRange(
+        this.range(system),
+        centre.x,
+        centre.y,
+        centre.z,
+        this.settings.dive ?? Infinity
+      )
     )
       return false;
     if (this.phase === 'bolt' || this.returning) return true;
@@ -626,7 +660,7 @@ export class Hunt implements IMovementMode {
       const distance = near + system.random() * (far - near);
       this.dragX = system.x + Math.sin(angle) * distance;
       this.dragZ = system.z + Math.cos(angle) * distance;
-      if (system.habitat.canBe(this.dragX, this.dragZ)) break;
+      if (this.range(system).canBe(this.dragX, this.dragZ)) break;
     }
     this.phase = 'drag';
     this.timer = pick(system, grab.hold);
@@ -751,7 +785,7 @@ export class Hunt implements IMovementMode {
       const angle = side + (system.random() - 0.5) * spread;
       this.spotX = centre.x + Math.sin(angle) * settings.standoff;
       this.spotZ = centre.z + Math.cos(angle) * settings.standoff;
-      if (system.habitat.canBe(this.spotX, this.spotZ)) break;
+      if (this.range(system).canBe(this.spotX, this.spotZ)) break;
     }
     const distance = Math.hypot(system.x - this.spotX, system.z - this.spotZ);
     this.phase = 'place';
@@ -917,24 +951,16 @@ export function groupFullness(members: MovementSystem[]): number {
 }
 
 /**
- * Puts the middle of the members of `group` hunting in its pack into `out`.
- * False while no pack hunt is on.
+ * Puts the middle of the prey `group` hunts as a pack into `out`, for its home
+ * to follow. False while no pack hunt is on or every hunter rests.
  */
-export function packCentre(group: CreatureGroup, out: Vector3): boolean {
+export function packPrey(group: CreatureGroup, out: Vector3): boolean {
   const { pack, members } = group;
-  if (!pack) return false;
-  let count = 0;
-  out.set(0, 0, 0);
-  for (let i = 0; i < members.length; i++) {
-    const member = members[i];
-    const hunt = huntOf(member);
-    if (hunt?.pack !== pack || hunt.phase === 'rest') continue;
-    out.x += member.x;
-    out.y += member.y;
-    out.z += member.z;
-    count++;
+  if (!pack || pack.prey.count <= 0) return false;
+  let hunting = false;
+  for (let i = 0; i < members.length && !hunting; i++) {
+    const hunt = huntOf(members[i]);
+    hunting = hunt?.pack === pack && hunt.phase !== 'rest';
   }
-  if (!count) return false;
-  out.multiplyScalar(1 / count);
-  return true;
+  return hunting && pack.prey.centre(out);
 }

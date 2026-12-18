@@ -41,6 +41,8 @@ export interface GltfModel {
   radius: number;
   /** Metres its origin sits above the ground as it lies. */
   rest: number;
+  /** Uniform scale on the model. Left out, 1. */
+  scale?: number;
   /** Drawn instead while the model is not loaded. */
   standIn?: ShapeModel;
 }
@@ -153,6 +155,16 @@ export const SARDINE: ItemDef = {
   model: { geometryId: 'sardine', radius: 0.1, rest: 0.02 },
 };
 
+export const MACKEREL: ItemDef = {
+  id: 'mackerel',
+  name: 'Mackerel',
+  icon: 'ui/inventory-items/sardine.webp',
+  weight: 0.4,
+  stack: 10,
+  use: { verb: 'Eat', effect: { hunger: 6 } },
+  model: { geometryId: 'mackerel', radius: 0.3, rest: 0.05, scale: 3 },
+};
+
 export const MINNOW: ItemDef = {
   id: 'minnow',
   name: 'Minnow',
@@ -203,7 +215,7 @@ export const SPEAR: ItemDef = {
 
 /** Every item, by id. */
 export const ITEMS: ReadonlyMap<string, ItemDef> = new Map(
-  [APPLE, SANDWICH, CARDINAL_FLOWER, TROUT, SARDINE, MINNOW, CRAB, SPEAR].map(
+  [APPLE, SANDWICH, CARDINAL_FLOWER, TROUT, SARDINE, MACKEREL, MINNOW, CRAB, SPEAR].map(
     (item) => [item.id, item]
   )
 );

@@ -133,6 +133,14 @@
           ]
         },
         {
+          "name": "Mackerel School",
+          "templateId": "mackerel-school",
+          "properties": [
+            { "type": "count", "value": 150 },
+            { "type": "spread", "value": 10 }
+          ]
+        },
+        {
           "name": "Minnow School",
           "templateId": "minnow-school",
           "properties": [

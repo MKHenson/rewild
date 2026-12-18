@@ -28,6 +28,29 @@ describe('ThreatField', () => {
     expect(out.distance).toBe(3);
   });
 
+  it('asks a spread threat for its point nearest the one asking', () => {
+    const field = new ThreatField();
+    const reaches: number[] = [];
+    field.add({
+      ...threat(50, 2),
+      nearest: (x, _y, _z, reach, out) => {
+        reaches.push(reach);
+        out.set(x + 4, 0, 0);
+        return true;
+      },
+    });
+    const out = createThreatSample();
+    expect(field.nearest(10, 0, 0, 3, out)).toBe(true);
+    expect(out.x).toBe(14);
+    expect(reaches).toEqual([6]);
+  });
+
+  it('skips a spread threat with no point in reach', () => {
+    const field = new ThreatField();
+    field.add({ ...threat(1), nearest: () => false });
+    expect(field.nearest(0, 0, 0, 10, createThreatSample())).toBe(false);
+  });
+
   it('skips a threat that does not frighten the kind asking', () => {
     const field = new ThreatField();
     field.add({ ...threat(3), frightens: (kind) => kind === 'sardine' });

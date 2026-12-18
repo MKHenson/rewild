@@ -1,4 +1,4 @@
-import { LandHabitat } from './Habitat';
+import { Habitat, LandHabitat } from './Habitat';
 import { DRIFT_TURN, FOLLOW_SPEED, HerdHome } from './HerdHome';
 import { TestWorld } from './testWorld';
 
@@ -47,6 +47,33 @@ describe('HerdHome', () => {
     expect(home.x).toBeCloseTo(FOLLOW_SPEED);
     home.follow(FOLLOW_SPEED + 1, 0, 1);
     expect(home.x).toBeCloseTo(FOLLOW_SPEED + 1);
+  });
+
+  it('keeps to its habitat as it follows on land', () => {
+    const habitat: Habitat = {
+      canBe: (x) => x < 10,
+      canPass: () => true,
+    };
+    const home = new HerdHome(0, 0, 0, 1, habitat);
+    for (let i = 0; i < 10; i++) home.follow(30, 0, 1);
+    expect(home.x).toBeLessThan(10);
+  });
+
+  it("follows a swimmer's hunt out of its habitat, then heads back", () => {
+    const habitat: Habitat = {
+      swims: true,
+      canBe: (x) => x < 10,
+      canPass: (x) => x < 25,
+    };
+    const home = new HerdHome(0, 0, 0, 2, habitat);
+    for (let i = 0; i < 10; i++) home.follow(30, 0, 1);
+    expect(home.x).toBeGreaterThan(20);
+    expect(home.x).toBeLessThan(25);
+    for (let i = 0; i < 20; i++) home.update(1);
+    expect(home.x).toBeLessThan(10);
+    const x = home.x;
+    home.update(1);
+    expect(home.x).not.toBe(x);
   });
 
   it('rests, then travels, by turns', () => {

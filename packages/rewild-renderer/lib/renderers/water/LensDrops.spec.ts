@@ -13,6 +13,7 @@ import {
   followGust,
   lensRain,
   underWaterBlur,
+  underWaterWobble,
   windBlurShare,
   windFacing,
 } from './WaterLens';
@@ -146,10 +147,20 @@ describe('lensRain', () => {
 
 describe('underWaterBlur', () => {
   it('ramps from the calm blur to the gale blur with the windiness', () => {
-    expect(underWaterBlur(DEFAULT_LENS_BLUR, 0)).toBeCloseTo(0.003);
-    expect(underWaterBlur(DEFAULT_LENS_BLUR, 0.5)).toBeCloseTo(0.0075);
-    expect(underWaterBlur(DEFAULT_LENS_BLUR, 1)).toBeCloseTo(0.012);
-    expect(underWaterBlur(DEFAULT_LENS_BLUR, 2)).toBeCloseTo(0.012);
+    const settings = { ...DEFAULT_LENS_BLUR, underWater: 1, underWaterGale: 3 };
+    expect(underWaterBlur(settings, 0)).toBe(1);
+    expect(underWaterBlur(settings, 0.5)).toBe(2);
+    expect(underWaterBlur(settings, 1)).toBe(3);
+    expect(underWaterBlur(settings, 2)).toBe(3);
+  });
+});
+
+describe('underWaterWobble', () => {
+  it('ramps from the calm wobble to the gale wobble with the windiness', () => {
+    const settings = { ...DEFAULT_LENS_BLUR, wobble: 1, wobbleGale: 3 };
+    expect(underWaterWobble(settings, -1)).toBe(1);
+    expect(underWaterWobble(settings, 0.5)).toBe(2);
+    expect(underWaterWobble(settings, 1)).toBe(3);
   });
 });
 

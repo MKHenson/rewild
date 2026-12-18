@@ -1,6 +1,8 @@
 // Water on the lens (WaterLens), drawn over the composited frame before the
 // tonemap. `fs_lens` blurs each pixel by whether its lens is wet, and bends
-// the view across the waterline where the surface crosses the lens. `vs_drop`
+// the view across the waterline where the surface crosses the lens. Through
+// water the blur grows with the distance to what the pixel shows, so what is
+// near stays sharp, and the view wobbles as under a moving surface. `vs_drop`
 // and `fs_drop` draw the drops on the lens (LensDrops), left on surfacing or
 // landed in rain. Both read a copy of the frame with mips (`frame`). The
 // drops' shape and shading follow Tidewater's lens droplets (MIT).
@@ -18,6 +20,15 @@ const CONTACT_DARK: f32 = 0.65;
 const RIM_START: f32 = 2.0;
 const RIM_END: f32 = 9.0;
 const RIM_GAIN: f32 = 0.6;
+// Metres a pixel showing nothing, the sky, stands for.
+const ENDLESS: f32 = 1e4;
+// A blur tap counts fully where what it shows is at least BEHIND_FULL as far
+// as the pixel's own, and not at all under BEHIND_NONE, so a sharp near
+// object does not smear over the blurred view behind it.
+const BEHIND_NONE: f32 = 0.5;
+const BEHIND_FULL: f32 = 0.8;
+// The wobble on what is near, as a share of its strength on what is far.
+const WOBBLE_NEAR: f32 = 0.5;
 // The blur takes the centre and lensParams.quality.x taps on a ring around
 // it, each at the mip that matches the radius.
 // A drop's outline wobbles by two sine lobes around it, 3 and 5 to a turn,
@@ -59,6 +70,9 @@ struct LensParams {
   // From the quality tier (WaterQuality): x taps on the blur's ring, y 1 to
   // blur drops' trails, 0 for one sample.
   quality : vec4f,
+  // Through water: x metres under which the view stays sharp, y metres from
+  // which it takes the full blur, z the wobble in pixels, w seconds of it.
+  water : vec4f,
 }
 
 // A drop on the lens, in uv with y down: xy its centre, z its radius over the
@@ -75,11 +89,56 @@ struct Drop {
 @group(0) @binding(2) var frame : texture_2d<f32>;
 @group(0) @binding(3) var frameSampler : sampler;
 @group(0) @binding(4) var<storage, read> drops : array<Drop>;
+// At the render scale, which may be smaller than the frame.
+@group(0) @binding(5) var depthTexture : texture_depth_2d;
 
 fn viewDirection(uv: vec2f) -> vec3f {
   let clip = vec4f(uv.x * 2.0 - 1.0, (1.0 - uv.y) * 2.0 - 1.0, 1.0, 1.0);
   let world = lensParams.invViewProjection * clip;
   return normalize(world.xyz / world.w - underWater.viewToWorld[3].xyz);
+}
+
+// Metres from the eye to what the frame shows at `uv`.
+fn sceneDistance(uv: vec2f) -> f32 {
+  let size = vec2i(textureDimensions(depthTexture));
+  let texel = clamp(vec2i(uv * vec2f(size)), vec2i(0), size - 1);
+  let raw = textureLoad(depthTexture, texel, 0);
+  if (raw >= 1.0) {
+    return ENDLESS;
+  }
+  let clip = vec4f(uv.x * 2.0 - 1.0, (1.0 - uv.y) * 2.0 - 1.0, raw, 1.0);
+  let world = lensParams.invViewProjection * clip;
+  return length(world.xyz / world.w - underWater.viewToWorld[3].xyz);
+}
+
+// The view through moving water at `uv`, in -1..1: crossed waves of a few
+// sizes, so it never settles into one rhythm.
+fn wobble(uv: vec2f, time: f32) -> vec2f {
+  let p = uv * vec2f(lensParams.frame.x / lensParams.frame.y, 1.0);
+  let x = sin(p.y * 9.0 + time * 1.3) + 0.5 * sin((p.x + p.y) * 15.0 - time * 1.9);
+  let y = sin(p.x * 8.0 - time * 1.1) + 0.5 * sin((p.x - p.y) * 13.0 + time * 1.7);
+  return vec2f(x, y) / 1.5;
+}
+
+// The frame around `uv` blurred over `radius` pixels, from taps that show
+// what is no nearer than `metres` away, or not much.
+fn blurredBehind(uv: vec2f, radius: f32, metres: f32) -> vec3f {
+  if (radius < 0.5) {
+    return textureSampleLevel(frame, frameSampler, uv, 0.0).rgb;
+  }
+  let texel = 1.0 / lensParams.frame.xy;
+  let lod = max(log2(radius) - 1.0, 0.0);
+  let taps = i32(lensParams.quality.x);
+  var sum = textureSampleLevel(frame, frameSampler, uv, lod).rgb;
+  var weight = 1.0;
+  for (var i = 0; i < taps; i++) {
+    let angle = f32(i) * 6.2831853 / f32(taps) + 0.4;
+    let at = uv + vec2f(cos(angle), sin(angle)) * radius * 0.6 * texel;
+    let w = smoothstep(BEHIND_NONE, BEHIND_FULL, sceneDistance(at) / metres);
+    sum += textureSampleLevel(frame, frameSampler, at, lod).rgb * w;
+    weight += w;
+  }
+  return sum / weight;
 }
 
 // The frame around `uv` blurred over `radius` pixels.
@@ -119,8 +178,18 @@ fn fs_lens(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
   let fromCentre = length((uv - 0.5) * aspect) / length(aspect * 0.5);
   let windy = smoothstep(lensParams.wind.y, 1.0, fromCentre);
   let air = max(lensParams.frame.w, lensParams.wind.x * windy * windy);
-  let radius = select(air, lensParams.frame.z, wet);
-  var colour = blurred(uv + bend, radius);
+  var colour: vec3f;
+  if (wet) {
+    let metres = sceneDistance(uv);
+    let far = smoothstep(lensParams.water.x, lensParams.water.y, metres);
+    // Eased in across the waterline, so the view does not tear along it.
+    let inWater = smoothstep(0.0, MENISCUS_PIXELS, pixels);
+    let sway = wobble(uv, lensParams.water.w) * lensParams.water.z
+      * mix(WOBBLE_NEAR, 1.0, far) * inWater / lensParams.frame.xy;
+    colour = blurredBehind(uv + bend + sway, lensParams.frame.z * far, metres);
+  } else {
+    colour = blurred(uv + bend, air);
+  }
 
   let contact = (1.0 - smoothstep(0.0, CONTACT_PIXELS, abs(pixels))) * select(0.0, 1.0, watching);
   let rim = smoothstep(RIM_START * 0.5, RIM_START, pixels) * (1.0 - smoothstep(RIM_START, RIM_END, pixels));

@@ -15,7 +15,7 @@ import {
 } from '../creatures/Habitat';
 import { CreatureGroup } from '../creatures/CreatureGroup';
 import { HerdHome } from '../creatures/HerdHome';
-import { packCentre } from '../creatures/modes/Hunt';
+import { packPrey } from '../creatures/modes/Hunt';
 import {
   GroupRecord,
   HomeDrift,
@@ -75,7 +75,7 @@ const SCHOOL_STEER_METRIC: MetricOptions = {
 };
 const _water = createWaterQuerySample();
 const _range = { min: 0, max: 0 };
-const _packCentre = new Vector3();
+const _packPrey = new Vector3();
 
 let active: CreatureSpawner | null = null;
 
@@ -668,7 +668,7 @@ export class CreatureSpawner extends Container implements PopulationSite {
   /** Steps the home and hands it to the members. As a member starts to
    *  evade, the home moves on away from what spooked it, unless its evade
    *  settings say not to. While the group hunts as a pack, the home follows
-   *  its hunters. */
+   *  its prey. */
   private moveHome(
     home: HerdHome,
     group: SpawnGroup | PlacedGroup,
@@ -698,8 +698,7 @@ export class CreatureSpawner extends Container implements PopulationSite {
         home.disturb(this.player.x, this.player.z, clear);
     }
     group.spooked = !!spooked;
-    if (packCentre(flock, _packCentre))
-      home.follow(_packCentre.x, _packCentre.z, dt);
+    if (packPrey(flock, _packPrey)) home.follow(_packPrey.x, _packPrey.z, dt);
     else home.update(dt);
     flock.homeX = home.x;
     flock.homeZ = home.z;

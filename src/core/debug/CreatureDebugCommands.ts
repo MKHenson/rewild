@@ -4,6 +4,7 @@ import { Player } from '../routing/player/Player';
 import { SCHOOL_BUDGET, getCreatureSpawner } from '../routing/CreatureSpawner';
 import { SIM_RADIUS } from '../creatures/Population';
 import { Hunt } from '../creatures/modes/Hunt';
+import { SchoolAsset } from '../routing/SchoolAsset';
 import { CreatureWatch } from './CreatureWatch';
 
 /** Metres from a creature `goToCreature` puts the player. */
@@ -34,6 +35,16 @@ function predators(player: Player) {
       });
   }
   return found.sort((a, b) => a.distance - b.distance);
+}
+
+/** Live schools that hunt, nearest the player first, by their homes. */
+function huntingSchools(player: Player): SchoolAsset[] {
+  const p = player.asset.transform.position;
+  const distance = (s: SchoolAsset) =>
+    Math.hypot(s.school!.home.x - p.x, s.school!.home.z - p.z);
+  return [...SchoolAsset.live]
+    .filter((s) => s.hunt && s.school)
+    .sort((a, b) => distance(a) - distance(b));
 }
 
 /** The creature a vitals command acts on, or null after saying why not. */
@@ -437,6 +448,58 @@ export function registerCreatureDebugCommands() {
       `${command} — ${creature.id} (${creature.name}) looks for prey now, ` +
         `whatever its hunger, within ${reach.toFixed(0)}m × appetite: ` +
         `${JSON.stringify(prey)}. It hunts none outside its habitat.`
+    );
+  };
+
+  (window as any).showSchoolHunts = () => {
+    const player = Player.current;
+    if (!player?.asset) {
+      console.log('showSchoolHunts() — no player in game.');
+      return;
+    }
+    const p = player.asset.transform.position;
+    const rows = huntingSchools(player).map((s) => {
+      const hunt = s.hunt!;
+      const { home, state, count } = s.school!;
+      return {
+        kind: s.kind,
+        members: count,
+        distance: +Math.hypot(home.x - p.x, home.z - p.z).toFixed(1),
+        state,
+        prey: hunt.target?.kind ?? '-',
+        seconds: hunt.hunting ? +hunt.time.toFixed(1) : '-',
+        caught: hunt.hunting ? hunt.caught : '-',
+        chasers: hunt.hunting ? hunt.chasers : '-',
+        resting: hunt.hunting ? '-' : +Math.max(0, hunt.resting).toFixed(1),
+      };
+    });
+    console.log(
+      `showSchoolHunts() — ${rows.length} schools that hunt. resting is the ` +
+        `seconds before it next looks for prey; with none in reach it looks ` +
+        `again every few seconds. A school that takes fright ends its hunt.`
+    );
+    console.table(rows);
+  };
+
+  (window as any).startSchoolHunt = (index = 0) => {
+    const command = `startSchoolHunt(${index})`;
+    const player = Player.current;
+    if (!player?.asset) {
+      console.log(`${command} — no player in game.`);
+      return;
+    }
+    const found = huntingSchools(player)[index];
+    if (!found) {
+      console.log(`${command} — no live school that hunts at that index.`);
+      return;
+    }
+    const hunt = found.hunt!;
+    hunt.hurry();
+    const { radius, prey } = hunt.settings;
+    console.log(
+      `${command} — the ${found.kind} looks for prey now, within ` +
+        `${radius}m × appetite of its home: ${JSON.stringify(prey)}. It ` +
+        `hunts none outside its habitat.`
     );
   };
 

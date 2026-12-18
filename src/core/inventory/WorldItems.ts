@@ -186,6 +186,8 @@ export class WorldItems {
         materialManager.get(primitive.materialKey)
       );
     transform.position.set(ground.x, ground.y + model.rest, ground.z);
+    const scale = model.scale ?? 1;
+    transform.scale.set(scale, scale, scale);
     _yaw.setFromAxisAngle(_up, yaw);
     _lie.setFromAxisAngle(_forward, Math.PI / 2);
     transform.quaternion.multiplyQuaternions(_yaw, _lie);

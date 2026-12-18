@@ -5,7 +5,7 @@ import {
   GROUP_HUNGRY,
   groupFullness,
   huntOf,
-  packCentre,
+  packPrey,
 } from '../creatures/modes/Hunt';
 import { groupCuriosity, inspectOf } from '../creatures/modes/Inspect';
 import { playOf } from '../creatures/modes/Play';
@@ -93,7 +93,7 @@ export class CreatureWatch {
             )} m from you`
           : ''),
       `${members.length} alive, ${spread.toFixed(0)} m across` +
-        (group && packCentre(group, _centre)
+        (group && packPrey(group, _centre)
           ? `, pack hunting ${group.pack!.prey.kind}`
           : ''),
     ];

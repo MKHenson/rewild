@@ -3,7 +3,7 @@
 # Water life (Shoal)
 
 Rewild's seas and lakes are alive. Guppies dart away from the player's feet in the shallows.
-Schools of sardines stream past and tuna cruise below them. Minnows school in the lake shallows
+Schools of sardines and mackerel stream past and tuna cruise below them. Minnows school in the lake shallows
 and trout hold in the deeper water. Crabs walk the bed, jellyfish drift and sting, sharks hunt, and
 pods of orcas breach off the coast and come over to look at you. The player carries a spear, and
 what they catch goes in a backpack. This page explains what the system does and how to use it.
@@ -20,6 +20,8 @@ what they catch goes in a backpack. This page explains what the system does and 
   (shallows, shelf, slope, open water, lake). They own the bed, its plants and its creatures.
 - **Depth and shore rules.** Habitats, spawn rules and scatter rules can select on water depth and
   on distance to dry ground.
+- **On the water.** Biomes tint the water over them, scale its surf, and lay films such as
+  duckweed and scum on its surface.
 - **Procedural swimming.** No fish needs a swim clip. A **swim driver** bends the body with a wave.
   School fish are bent in the shader with no skeleton at all.
 - **Schools.** One object moves hundreds of fish. They keep spacing, turn together, part round a
@@ -44,6 +46,7 @@ what they catch goes in a backpack. This page explains what the system does and 
 | ------------- | ------------------------------------------------------------ | ------------------------- | ---------------------------------- |
 | **Tuna**      | Large fish in small schools that hunt together               | Open ocean                | Bones, swim driver                 |
 | **Sardine**   | Small fish in big schools, and small shoals in the shallows  | Ocean                     | Shader swim                        |
+| **Mackerel**  | The sardine model three times over, with its own colouring   | Ocean                     | Shader swim                        |
 | **Minnow**    | The sardine model, scaled down, in schools                   | Lake shallows             | Shader swim                        |
 | **Trout**     | Alone or in twos and threes. Hovers in a spot, then moves on | Lakes                     | Bones, swim driver                 |
 | **Crab**      | Walks the bed, and onto the shore                            | Sea and lake beds         | Bones, clips                       |
@@ -105,7 +108,7 @@ has its own biomes, in `ClimateConfig.sea`.
 | Sand flats      | Any         | Slope      | Sand                                    | Little                                        | Tuna, jellyfish       |
 | Open ocean      | Any         | Open       | Sand                                    | Nothing                                       | Tuna, jellyfish       |
 | Lake bed        | Any         | Lake       | Rock or sand, stones in patches         | Pondweed, weed, pebbles                       | Trout, minnows, crabs |
-| Rock pools      | Any         | Rock pools | Sand over hills that crest as sandbars  | Round stones, boulders, seagrass; kelp if cool | Crabs, sardines       |
+| Rock pools      | Any         | Rock pools | Sand over hills that crest as sandbars  | Round stones, boulders, seagrass, kelp; scum on the water | Crabs, sardines |
 | Strand          | Any         | Strand     | Sand on one long, even slope            | A few pebbles                                 | Crabs, sardines       |
 
 The arid climate has a warm sea throughout, so every shelf is reef.
@@ -126,6 +129,74 @@ weights. The splat and scatter read them in the terrain worker. Spawning reads t
 `BiomeProbe.probeSea`.
 
 **Files to look at:** `WaterBiomes.ts`, `ClimatePresets.ts`, `sea.rs` in the terrain crate.
+
+### On the water
+
+Biomes also change the water over them: its colour, its surf and what floats on it.
+
+- **Tints.** A sea biome's `tint` names an entry in `SeaConfig.tints`. Where it has weight, its
+  colour, absorption and haze take the place of the water type's. A tint can have `depth` and
+  `noise` selectors, and an `edge` that turns its fade into a ragged line. Rock pools are green
+  with algae in the default climate and sandy in the arid one, and a kelp forest's water is green
+  and hazy. The water map holds up to four tints.
+- **Surf.** A sea biome's `surf` scales its breaking waves and swash. Rock pools take 0.4, as the
+  stones break the swell before it reaches them.
+- **Covers.** Films that float on the surface, such as duckweed and scum. They hide the water
+  under them and take the place of its colour and sheen.
+
+#### Water covers
+
+A climate lists its covers in `ClimateConfig.waterCovers`, at most four. Land and sea biomes lay
+them with `waterCovers` rules, which add up over the biomes at a point by their weights:
+
+```ts
+waterCovers: [
+  { cover: 'duckweed', amount: 0.8, waterType: 'lake', depth: { from: 3, to: 1 },
+    noise: { scale: 12, seedSalt: 263, band: { from: 0.35, to: 0.5 } } },
+]
+```
+
+`amount` is how much of the surface it covers where every selector holds: low is scattered
+patches, 1 a film from bank to bank. A rule can select on `waterType`, `depth`, `shore` and
+`noise`. Where covers would take more than the whole surface, they share it.
+
+Generation bakes each cover's share into the water map, one texel every 8 m (`sea.rs`). The water
+shader then lays it out finer:
+
+- **Patches.** A noise pattern of the cover's own size lays it in patches. Their edges break into
+  small clumps, each fully there or not, with a few strays past the edge.
+- **Drift lines.** `streak` stretches the patches along the shore, so scum gathers in lines
+  parallel to the waterline.
+- **The image.** Within a patch the cover tiles its image, one tile every `patternScale` metres.
+  Shifted and turned copies of the tile hide its repeat. The image's alpha says how much of the
+  water it hides, so the gaps between duckweed's fronds stay open.
+- **Opacity.** `opacity` scales how much it hides, so a thin scum lets the bed show through.
+- **Light.** Its normal map tilts the film along with the waves under it. The sun's highlight takes
+  the cover's own roughness. The sky and the scene reflect off the wet skin of the water over it,
+  so the waves still show across a mat.
+- **Swash.** As a swash sheet runs up the beach, it carries the covers with it and back again.
+
+| Setting          | What it does                                                         |
+| ---------------- | -------------------------------------------------------------------- |
+| `texture`        | Its image in `WATER_COVER_TEXTURES`                                  |
+| `patternScale`   | Metres across its patches, and the metres one tile spans             |
+| `softness`       | 0..1: how wide the band at a patch's edge where it breaks into clumps |
+| `streak`         | 0..1: how far the patches stretch along the shore. Default 0         |
+| `opacity`        | 0..1: how much of the water it hides where its image is opaque. Default 1 |
+| `roughness`      | 0..1: perceptual roughness of the sun's highlight on it              |
+| `normalStrength` | How strongly its normal map tilts it: 1 as authored. Default 1       |
+
+| Cover    | Where it lies                                                        | Look                                    |
+| -------- | -------------------------------------------------------------------- | --------------------------------------- |
+| Duckweed | Lakes: along plain banks, and over forest shallows under 3 m         | Waxy fronds, open water between them    |
+| Sea scum | Rock pools under 3 m, in both climates                               | Weed and foam in drift lines, see-through |
+
+**Adding an image.** Add it to `WATER_COVER_TEXTURES` with a `url`, and optionally a `normalUrl`
+and its `normalConvention` (`opengl` or `directx`). Every image is sRGB RGBA, tiles seamlessly and
+has the same size as the others, as they load into one texture array.
+
+**Files to look at:** `Water.ts`, `TemperateBiomes.ts`, `WaterBiomes.ts`, `WaterCoverTextures.ts`,
+`water.wgsl`, `sea.rs` in the terrain crate.
 
 ### Habitats
 
@@ -173,7 +244,7 @@ frequency, amplitude, envelope and spine curve.
 
 - **Bones.** Tuna, trout, sharks and orcas. A chain layer in the pose pipeline bends the
   spine bones. Clips such as a bite still play over it.
-- **Shader.** Sardines and minnows. The vertex shader bends the body by the same rule, so a shader
+- **Shader.** Sardines, mackerel and minnows. The vertex shader bends the body by the same rule, so a shader
   fish and a bone fish of one shape swim alike. A vertex's place along the body comes from its Z.
   `COLOR_0.r` is an optional fin mask: masked vertices also twist, so tails swish and side fins
   flap. No skeleton, no CPU pose.
@@ -208,7 +279,14 @@ steering settings add:
 - **Fear wave.** A member takes part of its frightened neighbours' fear, so a turn runs across the
   whole school before the threat reaches its far side.
 - **Bait ball.** A school hunted for long enough balls up where it is, tight and near the top of
-  its band, and holds there until the pressure ends.
+  its band, and holds there until the pressure ends. A fish near a threat lets go of the ball to
+  dodge, so the ball opens round a predator or the player rather than being carried off. Sardine
+  and mackerel schools ball; mackerel hold out a little longer first. Minnows and sardine shoals
+  scatter instead.
+- **Startle.** A school fears the player by how fast they move. Still, the player can come within
+  a quarter of the school's `threatRadius` (1 m); swimming at it, they are feared from the whole
+  of it by 1.5 m/s. A spear thrust counts as speed. Predators are feared from the whole of it,
+  still or not.
 
 A school kept together by `regroup` stays one shoal. Stronger cohesion only acts on near
 neighbours and breaks a school into separate balls.
@@ -285,13 +363,19 @@ A small food chain, not a full ecology.
   and prey reacts to both the same way.
 - **Hunt mode.** A predator picks a near school or creature and makes runs at it from fresh spots
   around it: out to a spot, sweep round, charge and bite.
-- **Who hunts what.** Sharks hunt sardines and tuna, and bodies of any kind before either. The
+- **Who hunts what.** Sharks hunt mackerel and tuna, and bodies of any kind before either. The
   player is their last choice, unless hurt (see [Sharks](#sharks)). Orcas hunt tuna and sharks,
-  and the player only when starving and very close. Sharks flee orcas.
-- **Out of reach.** A hunter only takes prey inside its habitat. A swimmer takes nothing more than
-  1.5 m above the surface, so the player is safe on the shore or on a rock. A hunt's `dive` lets
-  it go deeper than it cruises: 30 m for sharks and orcas, so they follow a body that sinks to the
-  bed.
+  and the player only when starving and very close. Tuna hunt sardines and mackerel, a mackerel
+  filling a tuna three times as much as a sardine. Mackerel schools hunt sardines. Sharks flee
+  orcas.
+- **Out of reach.** A land hunter only takes prey inside its habitat. While it hunts, a swimmer
+  leaves its habitat for any water deep enough to swim in, and follows its prey down as far as the
+  bed, however deep it cruises; so prey cannot escape by diving or by keeping to water the hunter
+  does not live in, and only water too shallow to swim in is out of reach. A swimmer takes nothing
+  more than 1.5 m above the surface, so the player is safe on the shore or on a rock. A hunt's
+  `dive` limits how far under its band it goes. Hunting schools leave their habitat the same way.
+- **Aiming at schools.** A school's place, for predators, is the middle of its members, not its
+  home, which members stray far from as they flee.
 - **Stamina.** A preset's `stamina` sets the speed it can keep up, how long it lasts flat out and
   how long it takes to recover. Sharks sprint and tire; orcas last, so a pod wears a shark down.
   Its `surge` gives stamina back with each wound, so a bitten shark can break away.
@@ -305,7 +389,8 @@ A small food chain, not a full ecology.
 - **Fleeing up or down.** A fleeing swimmer heads for the depth furthest from the threat, or for
   the surface by chance. Tuna flee up half the time, so a hunt can be seen from above.
 - **Pack hunts.** A hunt's `pack` makes a group hunt together, as tuna and orcas do. A hungry group
-  hunts until it is fed, runs at the prey from spread sides, and its home follows the hunters.
+  hunts until it is fed, runs at the prey from spread sides, and its home follows the prey. A
+  swimmer's home follows it out of its habitat and heads back once the hunt ends.
 - **Bodies are food.** A preset's `food` is how many bites its body makes at full size, scaled by
   its size. The killer feeds, and others of its kind come to feed too, circling and biting as they
   pass. Tuna make 2 bites and an adult great white 20; a whole shark is 2.5 meals to an orca. A
@@ -318,6 +403,36 @@ A small food chain, not a full ecology.
   flees.
 
 **Files to look at:** `Threats.ts`, `Prey.ts`, `modes/Hunt.ts`.
+
+### Schools that hunt
+
+A school fish preset's `hunt` makes a whole school hunt other schools, as mackerel hunt sardines.
+
+- **Looking.** After a rest of `rest` seconds, it looks round its home for a school it hunts,
+  within `radius` × its appetite and inside its own habitat.
+- **Chasing.** Its home follows the prey member nearest its own middle, so the school keeps up
+  with prey that scatters as well as prey that balls up. Its members swim at `speed`.
+- **Each to its own.** Each member picks the prey nearest it within `sight` and is drawn straight
+  at it by `pull`, picking again every half second. A member with none in sight swims for the
+  school's chase point. So the school breaks into single fish darting after single fish.
+- **Fright.** While it hunts it is a threat to its prey from each of its members: prey flees the
+  nearest hunter, not the hunters' middle, within its `threatRadius` × `fright`. A sardine school
+  under attack balls up.
+- **Catches.** A member within `reach` of its own prey catches it, at most `rate` a second for the
+  whole school.
+- **Ending.** It rests again once it has caught `meal`, after `length` seconds, when the prey is
+  gone or out of its habitat, or as soon as it takes fright itself.
+- **Debugging.** `showSchoolHunts()` lists them; `startSchoolHunt()` ends the nearest one's rest.
+
+```ts
+hunt: { prey: { 'sardine-school': 1, 'sardine-shoal': 1 }, radius: 60, rest: [20, 60],
+        length: 40, meal: 20, speed: 2.4, pull: 3, sight: 5, reach: 0.5, rate: 2, fright: 1.5 }
+```
+
+A threat spread over many bodies gives `nearest`, its point nearest the one asking, in place of
+one `position`.
+
+**Files to look at:** `SchoolHunt.ts`, `School.ts`, `Threats.ts`.
 
 ### Sharks
 
@@ -338,8 +453,8 @@ are well, and bolder the bigger it is and the more they bleed.
   player while they look. A visit lasts 10 to 20 s, and one that runs its course ends in a hunt
   half the time (`strike`). Between visits a shark rests 90 to 180 s.
 - **Appetite.** A hunt's `grown` is its appetite at the largest size, and each kind eases to it
-  from `prey` as it grows. A small shark hunts sardines and leaves the player last; an adult
-  leaves sardines and wants the player before tuna, though bodies still come first. Below 80%
+  from `prey` as it grows. A small shark hunts mackerel and leaves the player last; an adult
+  takes fewer mackerel and wants the player before tuna, though bodies still come first. Below 80%
   health the player comes first for any shark (`wounded`). A bleeding player also clouds the
   water.
 - **Nerve.** Each run at the player tests the shark's `nerve`: 40% at the smallest to 90% at the
@@ -348,8 +463,8 @@ are well, and bolder the bigger it is and the more they bleed.
   return, to hunt or to circle.
 
 ```ts
-hunt: { prey: { 'sardine-school': 1, tuna: 1, player: 0.15 },
-        grown: { 'sardine-school': 0, tuna: 1, player: 1.5 },
+hunt: { prey: { 'mackerel-school': 1, tuna: 1, player: 0.15 },
+        grown: { 'mackerel-school': 0.5, tuna: 1, player: 1.5 },
         wounded: { below: 0.8, appetite: { player: 3 } },
         carrion: { appetite: 2, meal: 0.5 }, nerve: [0.4, 0.9],
         bolt: { time: [2, 4], back: 0.75 } }
@@ -464,7 +579,7 @@ The player wears a backpack. Press **I** to open it. The game does not pause.
 - **Items** come from a library: name, icon, weight, stack size, use and model. Icons are hand-made
   images under `ui/inventory-items` in the shared assets.
 - **Using.** Highlight an item and press **E**. An apple adds 10 hunger, a sandwich 30, a cardinal
-  flower 10 health. A trout or crab adds 6 hunger, a sardine or minnow 3.
+  flower 10 health. A trout, mackerel or crab adds 6 hunger, a sardine or minnow 3.
 - **Moving.** Click to pick a stack up and click a slot to put it down. The right button takes half
   or puts one.
 - **Dropping.** Put a stack down off the slots, or press **Q**. An item with a model lands on the
@@ -603,10 +718,12 @@ holding and putting away, the thrust, the throw and the hit.
 | `watchCreatures(kind)`                   | A live panel on the nearest group of a kind: mode, hunt, health and more. |
 | `watchedAct(action, i)`                  | Makes a watched orca `leap`, `slap`, `spyhop`, `play`, `inspect` or `carry`. |
 | `showHunts()`, `startHunt(i)`            | Lists the predators' hunts, and starts one.                             |
+| `showSchoolHunts()`, `startSchoolHunt(i)` | Lists the hunts of schools that hunt schools, and starts one.         |
 | `setFullness(value, i)`                  | Sets a predator's fullness.                                             |
 | `hurtCreature(amount, i)`, `killCreature(i)`, `strandCreature(i)` | Hurts, kills or strands a creature near the player. |
 | `showSeaBiomes()`                        | Prints the sea biome weights at the player.                             |
 | `setWaterShoreDistanceDebug(enabled)`    | Paints shore distance on the water.                                     |
+| `setWaterRefractionDebug(5)`, `(6)`      | Paints the sea's tint weights, or the water covers' weights, on the water. |
 | `showSwimInstances(preset)`, `hideSwimInstances()` | Lays out a test batch of shader fish.                         |
 | `hurtPlayer(amount)`                     | Hurts the player.                                                       |
 | `inventory()`, `giveItem(id, count)`, `resetInventory()`, `setBaseCarry(kg)` | Inspect and change the inventory.       |

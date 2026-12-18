@@ -23,7 +23,7 @@ import {
   PACK_ANSWER,
   SNATCH_RADIUS,
   groupFullness,
-  packCentre,
+  packPrey,
 } from './Hunt';
 import { Seek } from './Seek';
 import { getSchoolFishPreset } from '../SchoolFishPresets';
@@ -94,7 +94,8 @@ function chase(
   hunter: string,
   fleeSpeed: number,
   fleeFrom: number,
-  start = 20
+  start = 20,
+  kind?: string
 ): number {
   const preset = CREATURE_PRESETS[hunter];
   const world = new TestWorld();
@@ -114,8 +115,11 @@ function chase(
   system.place(0, 0, 0, 0);
   mode.fullness = 0;
   mode.hurry();
-  const kind = Object.keys(preset.movement.modes.hunt!.prey)[0];
-  const fish = new TestPrey(kind, [[start, 0, 0]], 1);
+  const fish = new TestPrey(
+    kind ?? Object.keys(preset.movement.modes.hunt!.prey)[0],
+    [[start, 0, 0]],
+    1
+  );
   world.prey.add(fish);
   const at = fish.members[0];
   for (let t = 0; t < 60 && mode.kills === 0; t += 0.05) {
@@ -182,7 +186,7 @@ describe('Hunt', () => {
         return true;
       },
     };
-    const shallow = setup(band);
+    const shallow = setup(band, { ...HUNT, dive: 0 });
     shallow.world.prey.add(new TestPrey('fish', [[5, -15, 0]], 1));
     shallow.run(2);
     expect(shallow.mode.prey).toBeNull();
@@ -197,6 +201,56 @@ describe('Hunt', () => {
     diver.run(1);
     expect(diver.system.dive).toBe(0);
     expect(diver.system.steep).toBe(false);
+  });
+
+  it('chases a swimmer out of its habitat into any water it can pass', () => {
+    const habitat = (canPass: boolean): Habitat => ({
+      swims: true,
+      canBe: (x) => x < 8,
+      canPass: canPass ? () => true : undefined,
+    });
+    const kept = setup(habitat(false));
+    kept.world.prey.add(new TestPrey('fish', [[14, 0, 0]], 1));
+    kept.run(20);
+    expect(kept.mode.kills).toBe(0);
+    expect(kept.system.x).toBeLessThan(8);
+
+    const wide = setup(habitat(true));
+    wide.world.prey.add(new TestPrey('fish', [[14, 0, 0]], 1));
+    wide.run(20, () => wide.mode.kills > 0);
+    expect(wide.mode.kills).toBe(1);
+  });
+
+  it('keeps to its habitat again once the hunt ends', () => {
+    const { world, mode, system, run } = setup({
+      swims: true,
+      canBe: (x) => x < 8,
+      canPass: () => true,
+    });
+    world.prey.add(new TestPrey('fish', [[14, 0, 0]], 1));
+    run(20, () => mode.kills > 0);
+    expect(system.wide).toBe(true);
+    run(1);
+    expect(system.activeMode).not.toBe('hunt');
+    expect(system.wide).toBe(false);
+  });
+
+  it('follows its prey down to the bed when its dive is left out', () => {
+    const band = {
+      swims: true,
+      canBe: () => true,
+      surface: () => 0,
+      heightRange: (_x: number, _z: number, out: HeightRange, dive = 0) => {
+        out.min = Math.max(-40, -10 - dive);
+        out.max = -1;
+        return true;
+      },
+    };
+    const hunter = setup(band, { ...HUNT, dive: undefined });
+    hunter.world.prey.add(new TestPrey('fish', [[3, -18, 0]], 1));
+    hunter.run(2);
+    expect(hunter.mode.prey).not.toBeNull();
+    expect(hunter.system.dive).toBe(Infinity);
   });
 
   it('gives up as its prey leaves the water', () => {
@@ -322,6 +376,13 @@ describe('Hunt', () => {
     );
   });
 
+  it('lets a great white catch a mackerel fleeing at full speed', () => {
+    const shark = CREATURE_PRESETS['great-white-shark'];
+    const { steering } = getSchoolFishPreset('mackerel');
+    const fleeFrom = steering.threatRadius * (shark.fright ?? 1);
+    expect(chase('great-white-shark', steering.fleeSpeed, fleeFrom)).toBe(1);
+  });
+
   it('lets a trout catch a minnow fleeing at full speed', () => {
     const trout = CREATURE_PRESETS['trout'];
     const { steering } = getSchoolFishPreset('minnow');
@@ -334,6 +395,15 @@ describe('Hunt', () => {
     const { steering } = getSchoolFishPreset('sardine');
     const fleeFrom = steering.threatRadius * (tuna.fright ?? 1);
     expect(chase('tuna', steering.fleeSpeed, fleeFrom)).toBe(1);
+  });
+
+  it('lets a tuna catch a mackerel fleeing at full speed', () => {
+    const tuna = CREATURE_PRESETS['tuna'];
+    const { steering } = getSchoolFishPreset('mackerel');
+    const fleeFrom = steering.threatRadius * (tuna.fright ?? 1);
+    expect(
+      chase('tuna', steering.fleeSpeed, fleeFrom, 20, 'mackerel-school')
+    ).toBe(1);
   });
 
   it('keeps its fullness when saved', () => {
@@ -838,7 +908,7 @@ describe('Hunt in a pack', () => {
     for (const { mode } of members) expect(mode.pack).toBe(shared);
   });
 
-  it('gives the middle of its hunters for the home to follow', () => {
+  it('gives the middle of its prey for the home to follow', () => {
     const { world, group, members, step } = pack(
       [
         [0, 0, 0],
@@ -847,14 +917,13 @@ describe('Hunt in a pack', () => {
       [0, 0]
     );
     const centre = new Vector3();
-    expect(packCentre(group, centre)).toBe(false);
+    expect(packPrey(group, centre)).toBe(false);
     world.prey.add(new TestPrey('fish', [[0, 0, 15]], 100));
     members[0].mode.hurry();
     for (let t = 0; t < PACK_ANSWER[1]; t += 0.05) step();
-    expect(packCentre(group, centre)).toBe(true);
-    const [a, b] = members.map((m) => m.system);
-    expect(centre.x).toBeCloseTo((a.x + b.x) / 2);
-    expect(centre.z).toBeCloseTo((a.z + b.z) / 2);
+    expect(packPrey(group, centre)).toBe(true);
+    expect(centre.x).toBeCloseTo(0);
+    expect(centre.z).toBeCloseTo(15);
   });
 
   it('stops as the group has eaten its fill', () => {

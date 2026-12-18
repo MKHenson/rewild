@@ -4,6 +4,15 @@ import { Vector3 } from 'rewild-common';
 export interface Threat {
   /** Where it is into `out`; false while it is nowhere. */
   position(out: Vector3): boolean;
+  /** Its point nearest (x, y, z) into `out`, for a threat spread over many
+   *  bodies; false when none is within `reach` metres. Left out, `position`. */
+  nearest?(
+    x: number,
+    y: number,
+    z: number,
+    reach: number,
+    out: Vector3
+  ): boolean;
   /** Scales the distance creatures fear it from. 1 for the player. */
   readonly fright: number;
   /** Whether creatures of `kind` fear it. Left out, every kind does. */
@@ -67,7 +76,11 @@ export class ThreatField {
       if (threat === ignore || (predatorsOnly && threat.player)) continue;
       if (kind !== null && threat.frightens && !threat.frightens(kind))
         continue;
-      if (threat.fright <= 0 || !threat.position(_position)) continue;
+      if (threat.fright <= 0) continue;
+      if (threat.nearest) {
+        const limit = Math.min(reach, best) * threat.fright;
+        if (!threat.nearest(x, y, z, limit, _position)) continue;
+      } else if (!threat.position(_position)) continue;
       const distance = Math.hypot(
         _position.x - x,
         _position.y - y,

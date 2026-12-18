@@ -188,6 +188,9 @@ export class MovementSystem {
   surfaceDepth = NaN;
   /** Metres under its swim band it may go, as it does while it hunts. */
   dive = 0;
+  /** Goes anywhere its habitat lets it pass, not only inside it, as a
+   *  swimmer does while it hunts. */
+  wide = false;
   /** Changes height as steeply as its nose can point at its speed, past its
    *  climb speed, as it does while it hunts. */
   steep = false;
@@ -941,8 +944,8 @@ export class MovementSystem {
   private canStep(direction: number, distance: number): boolean {
     const x = this.x + Math.sin(direction) * distance;
     const z = this.z + Math.cos(direction) * distance;
-    return this.outside
-      ? this.habitat.canPass!(x, z)
+    return (this.outside || this.wide) && this.habitat.canPass
+      ? this.habitat.canPass(x, z)
       : this.habitat.canBe(x, z);
   }
 
