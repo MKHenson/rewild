@@ -24,10 +24,12 @@ const BODY_MARGIN: f32 = 0.1;
 // The radius of the smallest body to aim at, so a small fish is easy to hit.
 const BODY_MIN_RADIUS: f32 = 0.15;
 
-/** What the player aims at and can take with E. */
+/** What the player aims at and can take with E, or lets go of. */
 export type Target =
   | { kind: 'item'; item: WorldItem; distance: number }
   | { kind: 'body'; creature: Creature; harvest: Harvest; distance: number }
+  | { kind: 'hold'; creature: Creature; distance: number }
+  | { kind: 'release'; distance: number }
   | {
       kind: 'scatter';
       cx: number;
@@ -132,6 +134,9 @@ export class PlayerTargets {
     const body = this.aimBody(eye);
     if (body && (!best || body.distance < best.distance)) best = body;
 
+    const hold = this.aimHold(eye);
+    if (hold && (!best || hold.distance < best.distance)) best = hold;
+
     this.sinceScatter += seconds;
     if (this.sinceScatter >= SCATTER_EVERY) {
       this.sinceScatter = 0;
@@ -157,6 +162,25 @@ export class PlayerTargets {
       const distance = _hit.distanceTo(eye);
       if (distance > REACH || (best && distance >= best.distance)) continue;
       best = { kind: 'body', creature, harvest, distance };
+    }
+    return best;
+  }
+
+  // The live creature's hold, such as a whale shark's fin, that the view
+  // meets first, of those that would let the player hold on now.
+  private aimHold(eye: Vector3): Target | null {
+    let best: Target | null = null;
+    _ray.set(eye, _dir);
+    for (const creature of Creature.live) {
+      const tow = creature.tow;
+      const movement = creature.movement;
+      if (!tow || !movement || !tow.canTake(movement)) continue;
+      tow.holdAt(movement, _body.center);
+      _body.radius = tow.settings.grip * movement.scale;
+      if (!_ray.intersectSphere(_body, _hit)) continue;
+      const distance = _hit.distanceTo(eye);
+      if (distance > REACH || (best && distance >= best.distance)) continue;
+      best = { kind: 'hold', creature, distance };
     }
     return best;
   }

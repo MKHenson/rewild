@@ -17,6 +17,8 @@ const _q = new Float32Array(4);
  *
  * Weights that sum under 1 leave the rest pose in the remainder, so a clip
  * faded out alone settles into the rest pose. Weights over 1 are normalised.
+ * An overlay clip stays out of that blend: its weight moves its own bones from
+ * the blend toward it.
  */
 export class ClipPlayer implements PoseSlotData {
   readonly clips: GltfClip[];
@@ -26,6 +28,8 @@ export class ClipPlayer implements PoseSlotData {
 
   private readonly poses: PoseStore;
   private readonly clipByName = new Map<string, number>();
+  /** Per clip: the channels it plays as an overlay, or null. */
+  private readonly overlays: (GltfClipChannel[] | null)[];
   private clip = new Int32Array(0);
   private time = new Float32Array(0);
   private rate = new Float32Array(0);
@@ -41,7 +45,29 @@ export class ClipPlayer implements PoseSlotData {
     this.poses = poses;
     this.clips = clips;
     clips.forEach((clip, i) => this.clipByName.set(clip.name, i));
+    this.overlays = clips.map(() => null);
     poses.attach(this);
+  }
+
+  /**
+   * Plays `clip` over the other clips on `bones` only, as a mouth opens while
+   * a swim goes on. An unknown clip is skipped; an unknown bone throws.
+   */
+  setOverlay(clip: string, bones: string[]): void {
+    const index = this.clipByName.get(clip);
+    if (index === undefined) return;
+    const { names } = this.poses.skeleton;
+    const joints = new Set(
+      bones.map((bone) => {
+        const joint = names.indexOf(bone);
+        if (joint < 0)
+          throw new Error(`Overlay bone '${bone}' does not exist.`);
+        return joint;
+      })
+    );
+    this.overlays[index] = this.clips[index].channels.filter((channel) =>
+      joints.has(channel.joint)
+    );
   }
 
   hasClip(name: string): boolean {
@@ -166,7 +192,7 @@ export class ClipPlayer implements PoseSlotData {
         }
 
         time[i] = this.wrap(i, time[i] + rate[i] * dt);
-        total += weight[i];
+        if (!this.overlays[clip[i]]) total += weight[i];
       }
 
       if (!active && !this.alwaysPose) continue;
@@ -180,9 +206,9 @@ export class ClipPlayer implements PoseSlotData {
 
       const scale = total > 1 ? 1 / total : 1;
       for (let i = base; i < base + MAX_LAYERS; i++)
-        if (clip[i] !== NO_CLIP)
+        if (clip[i] !== NO_CLIP && !this.overlays[clip[i]])
           this.accumulate(
-            this.clips[clip[i]],
+            this.clips[clip[i]].channels,
             time[i],
             weight[i] * scale,
             offset
@@ -190,6 +216,11 @@ export class ClipPlayer implements PoseSlotData {
 
       for (let j = 0; j < jointCount; j++)
         Quaternion.normalizeFlat(pose, offset + j * POSE_STRIDE + 3);
+
+      for (let i = base; i < base + MAX_LAYERS; i++) {
+        const overlay = clip[i] === NO_CLIP ? null : this.overlays[clip[i]];
+        if (overlay) this.overlay(overlay, time[i], weight[i], offset);
+      }
     }
 
     return posed;
@@ -293,14 +324,13 @@ export class ClipPlayer implements PoseSlotData {
 
   /** Adds `w × (sample − rest)` for each channel into the pose at `offset`. */
   private accumulate(
-    clip: GltfClip,
+    channels: GltfClipChannel[],
     t: number,
     w: number,
     offset: number
   ): void {
     if (w <= 0) return;
     const { pose, restPose } = this.poses;
-    const channels = clip.channels;
 
     for (let c = 0; c < channels.length; c++) {
       const channel = channels[c];
@@ -325,6 +355,47 @@ export class ClipPlayer implements PoseSlotData {
         pose[p + at] += w * (_q[0] - restPose[r + at]);
         pose[p + at + 1] += w * (_q[1] - restPose[r + at + 1]);
         pose[p + at + 2] += w * (_q[2] - restPose[r + at + 2]);
+      }
+    }
+  }
+
+  /** Moves each channel's joint `w` of the way from the pose at `offset`
+   *  to the sample. */
+  private overlay(
+    channels: GltfClipChannel[],
+    t: number,
+    w: number,
+    offset: number
+  ): void {
+    if (w <= 0) return;
+    const { pose } = this.poses;
+    const k = Math.min(1, w);
+
+    for (let c = 0; c < channels.length; c++) {
+      const channel = channels[c];
+      const p = offset + channel.joint * POSE_STRIDE;
+
+      if (channel.path === 'rotation') {
+        sampleRotation(channel, t, _q);
+        const sign =
+          _q[0] * pose[p + 3] +
+            _q[1] * pose[p + 4] +
+            _q[2] * pose[p + 5] +
+            _q[3] * pose[p + 6] <
+          0
+            ? -1
+            : 1;
+        pose[p + 3] += k * (sign * _q[0] - pose[p + 3]);
+        pose[p + 4] += k * (sign * _q[1] - pose[p + 4]);
+        pose[p + 5] += k * (sign * _q[2] - pose[p + 5]);
+        pose[p + 6] += k * (sign * _q[3] - pose[p + 6]);
+        Quaternion.normalizeFlat(pose, p + 3);
+      } else {
+        const at = p + (channel.path === 'translation' ? 0 : 7);
+        sampleVector(channel, t, _q);
+        pose[at] += k * (_q[0] - pose[at]);
+        pose[at + 1] += k * (_q[1] - pose[at + 1]);
+        pose[at + 2] += k * (_q[2] - pose[at + 2]);
       }
     }
   }

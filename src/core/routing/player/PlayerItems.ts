@@ -13,11 +13,13 @@ import { itemDef } from '../../inventory/Items';
 import { SMALL_PACK } from '../../inventory/Packs';
 import { QuickBar } from '../../inventory/QuickBar';
 import { WorldItem, WorldItems } from '../../inventory/WorldItems';
+import { Tow } from '../../creatures/modes/Tow';
 import { StateMachineData } from '../Types';
 import type { Player } from './Player';
 import { PlayerTargets, Target } from './PlayerTargets';
 
 const _dropAt = new Vector3();
+const RELEASE: Target = { kind: 'release', distance: 0 };
 
 /**
  * What the player carries, and what they take and put down: the backpack's
@@ -115,12 +117,24 @@ export class PlayerItems {
     this.aimAt(null);
   }
 
-  /** Takes what the player aims at: a dropped item, a scatter instance or a body. */
+  /** Takes what the player aims at: a dropped item, a scatter instance or a
+   *  body. Holds on to a creature that tows, or lets go of it. */
   takeAimed(): void {
     const target = this._aimed;
     if (!target || !this._view || this.player.dead) return;
     if (target.kind === 'item') {
       this.pickUp(target.item);
+      return;
+    }
+    if (target.kind === 'release') {
+      this.player.grip.letGo();
+      this.aimAt(null);
+      return;
+    }
+    if (target.kind === 'hold') {
+      const { tow, movement } = target.creature;
+      if (tow && movement) tow.take(movement, this.player.prey);
+      this.aimAt(null);
       return;
     }
     if (target.kind === 'scatter') {
@@ -287,6 +301,10 @@ export class PlayerItems {
     const player = this.player;
     const input = player.input;
     const free = input.locked && !player.dead && !input.look?.target;
+    if (free && player.grip.holder instanceof Tow) {
+      this.aimAt(RELEASE);
+      return;
+    }
     const terrain = this.data?.renderer?.terrainRenderer;
     this.aimAt(
       free
@@ -314,6 +332,8 @@ export class PlayerItems {
 
   private promptFor(target: Target): string {
     const key = this.player.input.usingPad ? 'X' : 'E';
+    if (target.kind === 'release') return `${key}  Let go`;
+    if (target.kind === 'hold') return `${key}  Hold on`;
     if (target.kind === 'item') {
       const { id, count } = target.item.stack;
       const name = itemDef(id).name;

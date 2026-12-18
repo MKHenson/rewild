@@ -110,6 +110,10 @@ export class AnimationController implements ICreatureAnimator {
 
   private readonly action = new ActionSlot();
   private readonly fadingAction = new ActionSlot();
+  /** The template's `overlay` clips, which play over locomotion and actions
+   *  alike without taking weight from them. */
+  private readonly overlaySlot = new ActionSlot();
+  private readonly fadingOverlay = new ActionSlot();
   private idleTimer: number;
 
   private names: (string | null)[] = new Array(MAX_LOCOMOTION_CLIPS).fill(null);
@@ -202,6 +206,37 @@ export class AnimationController implements ICreatureAnimator {
     if (this.action.meaning === meaning) this.action.fadeTo(0, fade);
     if (this.fadingAction.meaning === meaning)
       this.fadingAction.fadeTo(0, fade);
+    if (this.overlaySlot.meaning === meaning) this.overlaySlot.fadeTo(0, fade);
+    if (this.fadingOverlay.meaning === meaning)
+      this.fadingOverlay.fadeTo(0, fade);
+  }
+
+  /**
+   * Plays a meaning whose clip is one of the template's `overlay` clips, over
+   * whatever else plays. With `hold` it stays on its last frame until the next
+   * overlay or `stop`; else it fades out as it ends. False if the creature has
+   * no clip for the meaning.
+   */
+  overlay(meaning: string, hold = false, fade = DEFAULT_FADE): boolean {
+    if (
+      !this.startSlot(
+        this.overlaySlot,
+        this.fadingOverlay,
+        meaning,
+        false,
+        fade,
+        false
+      )
+    )
+      return false;
+    this.overlaySlot.keep = hold;
+    return true;
+  }
+
+  /** The overlay playing and not fading out, or null. */
+  get overlaying(): string | null {
+    const slot = this.overlaySlot;
+    return slot.target > 0 ? slot.meaning : null;
   }
 
   /** Whether an action is playing and not fading out. */
@@ -242,6 +277,8 @@ export class AnimationController implements ICreatureAnimator {
 
     this.advanceAction(this.action, dt);
     this.advanceAction(this.fadingAction, dt);
+    this.advanceAction(this.overlaySlot, dt);
+    this.advanceAction(this.fadingOverlay, dt);
     const actionWeight = Math.min(
       1,
       this.action.weight + this.fadingAction.weight
@@ -260,6 +297,8 @@ export class AnimationController implements ICreatureAnimator {
     this.applyLocomotion();
     this.applyAction(this.action);
     this.applyAction(this.fadingAction);
+    this.applyAction(this.overlaySlot);
+    this.applyAction(this.fadingOverlay);
   }
 
   /** Adds a set's speed blend at `scale`. Returns its cycles per second. */
@@ -355,14 +394,21 @@ export class AnimationController implements ICreatureAnimator {
       const clip = lastNames[i];
       if (clip !== null) target.setClipRate(clip, rate);
     }
-    if (this.action.clip) target.setClipRate(this.action.clip, rate);
-    if (this.fadingAction.clip)
-      target.setClipRate(this.fadingAction.clip, rate);
+    setSlotRate(target, this.action, rate);
+    setSlotRate(target, this.fadingAction, rate);
+    setSlotRate(target, this.overlaySlot, rate);
+    setSlotRate(target, this.fadingOverlay, rate);
   }
 
-  /** Whether this frame's locomotion or an action still plays the clip. */
+  /** Whether this frame's locomotion, an action or an overlay still plays
+   *  the clip. */
   private isLive(clip: string): boolean {
-    if (clip === this.action.clip || clip === this.fadingAction.clip)
+    if (
+      clip === this.action.clip ||
+      clip === this.fadingAction.clip ||
+      clip === this.overlaySlot.clip ||
+      clip === this.fadingOverlay.clip
+    )
       return true;
     for (let i = 0; i < this.count; i++)
       if (this.names[i] === clip && this.weights[i] > 0) return true;
@@ -375,10 +421,29 @@ export class AnimationController implements ICreatureAnimator {
     fade: number,
     idle: boolean
   ): boolean {
+    return this.startSlot(
+      this.action,
+      this.fadingAction,
+      meaning,
+      loop,
+      fade,
+      idle
+    );
+  }
+
+  /** Fades `meaning` in on `action`, moving what it played to `fadingAction`
+   *  to fade out. */
+  private startSlot(
+    action: ActionSlot,
+    fadingAction: ActionSlot,
+    meaning: string,
+    loop: boolean,
+    fade: number,
+    idle: boolean
+  ): boolean {
     const clip = this.resolveClip(meaning);
     if (!clip) return false;
 
-    const { action, fadingAction } = this;
     if (action.clip !== clip) {
       if (fadingAction.clip && fadingAction.clip !== clip)
         this.target.stop(fadingAction.clip);
@@ -502,6 +567,14 @@ function copySlot(from: ActionSlot, to: ActionSlot): void {
   to.loop = from.loop;
   to.idle = from.idle;
   to.keep = from.keep;
+}
+
+function setSlotRate(
+  target: AnimationTarget,
+  slot: ActionSlot,
+  rate: number
+): void {
+  if (slot.clip) target.setClipRate(slot.clip, rate);
 }
 
 /** Whether a value read from outside the code, such as a save, names a set. */

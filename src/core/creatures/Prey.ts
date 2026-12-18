@@ -44,6 +44,9 @@ export interface Prey {
   /** `captor` takes member `i` in its jaws; each struggle breaks it free by
    *  the chance `struggle`. False when it cannot be held. */
   grab?(i: number, captor: Captor, struggle: number): boolean;
+  /** Member `i` holds on to `captor` by its own choice, as the player to a
+   *  fin; any struggle lets go. False when it cannot. */
+  holdOn?(i: number, captor: Captor): boolean;
   /** Whether `captor` still holds member `i`. */
   holds?(i: number, captor: Captor): boolean;
   /** `captor` lets go of member `i`. */

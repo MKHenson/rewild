@@ -296,6 +296,57 @@ describe('AnimationController', () => {
     expect(weight('walk')).toBeCloseTo(1);
   });
 
+  describe('overlays', () => {
+    function overlaid() {
+      return setup(CHICKEN, [
+        clip('idle', 2, 0),
+        clip('walk', 1, 1),
+        clip('gape', 1, 5),
+        clip('shut', 1, 6),
+      ]);
+    }
+
+    it('plays over locomotion without taking its weight', () => {
+      const { controller, step, weight } = overlaid();
+      controller.speed = 1.2;
+      step(0.1);
+
+      expect(controller.overlay('gape', true)).toBe(true);
+      step(0.5);
+
+      expect(weight('gape')).toBeCloseTo(1);
+      expect(weight('walk')).toBeCloseTo(1);
+      expect(controller.overlaying).toBe('gape');
+    });
+
+    it('holds its last frame, then crossfades to the next, which fades out as it ends', () => {
+      const { controller, step, weight } = overlaid();
+      controller.overlay('gape', true);
+      for (let i = 0; i < 30; i++) step(0.1);
+      expect(weight('gape')).toBeCloseTo(1);
+
+      controller.overlay('shut');
+      step(0.3);
+      expect(weight('gape')).toBe(0);
+      expect(weight('shut')).toBeCloseTo(1);
+
+      for (let i = 0; i < 10; i++) step(0.1);
+      expect(weight('shut')).toBe(0);
+      expect(controller.overlaying).toBeNull();
+    });
+
+    it('lets an action play alongside it', () => {
+      const { controller, step, weight } = setup();
+      controller.overlay('eat', true);
+      controller.play('limp', true);
+      step(0.5);
+
+      expect(weight('eat')).toBeCloseTo(1);
+      expect(weight('limp')).toBeCloseTo(1);
+      expect(controller.isPlaying('limp')).toBe(true);
+    });
+  });
+
   it('stops an action when asked', () => {
     const { controller, step, weight } = setup();
     controller.play('eat', true);

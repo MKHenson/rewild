@@ -121,6 +121,10 @@
           "templateId": "great-white-shark"
         },
         {
+          "name": "Whale Shark",
+          "templateId": "whale-shark"
+        },
+        {
           "name": "Orca",
           "templateId": "orca"
         },

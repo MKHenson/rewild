@@ -25,11 +25,13 @@ import { IMovementMode, MovementSystem } from '../creatures/MovementSystem';
 import { Leap } from '../creatures/actions/Leap';
 import { SpyHop } from '../creatures/actions/SpyHop';
 import { TailSlap } from '../creatures/actions/TailSlap';
+import { Filter } from '../creatures/modes/Filter';
 import { Inspect } from '../creatures/modes/Inspect';
 import { Hunt } from '../creatures/modes/Hunt';
 import { Play } from '../creatures/modes/Play';
 import { Seek } from '../creatures/modes/Seek';
 import { Roam } from '../creatures/modes/Roam';
+import { Tow, towOf } from '../creatures/modes/Tow';
 import { Wander } from '../creatures/modes/Wander';
 import { SwimDriver } from '../creatures/SwimDriver';
 import { Vitals } from '../creatures/Vitals';
@@ -127,10 +129,15 @@ export class Creature extends SkinnedAsset implements Damageable {
       Creature.live.has(this) && (!this.dead || this.biteable > 0);
     const { position } = this.transform;
     const hunts = preset.movement.modes.hunt?.prey;
+    const filters = preset.movement.modes.filter?.prey;
+    const eats =
+      hunts || filters
+        ? (kind: string) => !!hunts?.[kind] || !!filters?.[kind]
+        : undefined;
     this.threat = preset.fright
       ? {
           fright: preset.fright,
-          frightens: hunts ? (kind) => !!hunts[kind] : undefined,
+          frightens: eats,
           position: (out) => {
             if (!huntable()) return false;
             out.copy(position);
@@ -291,6 +298,11 @@ export class Creature extends SkinnedAsset implements Damageable {
 
   get dead(): boolean {
     return this.vitals?.dead ?? false;
+  }
+
+  /** Its tow, which the player may hold on to, if its preset has one. */
+  get tow(): Tow | null {
+    return this.movement ? towOf(this.movement) : null;
   }
 
   /** Metres from its pivot to the furthest point of its body, in any pose. */
@@ -468,6 +480,9 @@ export class Creature extends SkinnedAsset implements Damageable {
       modes.push(new Inspect(movement.modes.inspect, this.youth()));
     if (movement.modes.play)
       modes.push(new Play(movement.modes.play, this.source));
+    if (movement.modes.filter)
+      modes.push(new Filter(movement.modes.filter, this.source));
+    if (movement.modes.tow) modes.push(new Tow(movement.modes.tow));
     if (movement.modes.roam) modes.push(new Roam(movement.modes.roam));
     if (movement.modes.wander)
       modes.push(

@@ -16,6 +16,9 @@ export interface ICreatureAnimator {
   play(meaning: string, loop?: boolean): boolean;
   stop(meaning: string): void;
   setLocomotion(name: LocomotionSetName): void;
+  /** Plays an overlay clip over the body, held on its last frame with
+   *  `hold`. */
+  overlay?(meaning: string, hold?: boolean): boolean;
 }
 
 /** One way of moving. The system gives control to the mode that scores highest. */
@@ -112,6 +115,7 @@ const KNOCK_ROLL_MAX = 0.6;
 /** Metres a body keeping clear keeps between its side and the player's eye. */
 export const PLAYER_GAP = 1;
 const _axis = new Vector3();
+const _offset = new Vector3();
 
 /** Metres from the player within which it reads the waves at its surface. */
 export const PROBE_RANGE = 80;
@@ -179,6 +183,8 @@ export class MovementSystem {
   keepClear = false;
   /** The player is within its `skittish` distance. */
   private nearPlayer = false;
+  /** Seconds left it ignores the player's touch. */
+  untouched = 0;
   /** May slow below its cruise speed, to hang still, as a mode sets it. */
   hover = false;
   /** Metres from nose to tail, which sizes its splashes. */
@@ -435,6 +441,7 @@ export class MovementSystem {
       return;
     } else {
       this.startle();
+      this.touched(dt);
       this.arbitrate();
       if (this.active) this.active.update(dt, this);
       else this.halt();
@@ -817,6 +824,57 @@ export class MovementSystem {
     );
   }
 
+  /** Alarms it at the player as they touch its body, by its `touch`. */
+  private touched(dt: number): void {
+    const { touch } = this.settings;
+    if (!touch) return;
+    if (this.untouched > 0) {
+      this.untouched = Math.max(0, this.untouched - dt);
+      return;
+    }
+    if (!this.world.playerPosition(_player)) return;
+    const gap = this.bodyOffset(_player);
+    if (gap < 0) return;
+    const body = this.settings.body!;
+    if (gap > body.radius * this.scale + touch.gap) return;
+    const [least, most] = touch.time;
+    this.alarm(
+      _player.x,
+      _player.y,
+      _player.z,
+      least + (most - least) * this.random()
+    );
+  }
+
+  /**
+   * Puts the offset from the nearest point of its `body`'s middle line to
+   * `point` into `_offset`, and returns its length. −1 without a body.
+   */
+  private bodyOffset(point: Vector3): number {
+    const body = this.settings.body;
+    if (!body) return -1;
+    const { scale } = this;
+    const flat = Math.cos(this.pitch);
+    _axis.set(
+      Math.sin(this.heading) * flat,
+      Math.sin(this.pitch),
+      Math.cos(this.heading) * flat
+    );
+    const px = point.x - this.x;
+    const py = point.y - this.y;
+    const pz = point.z - this.z;
+    const along = Math.max(
+      -body.tail * scale,
+      Math.min(body.nose * scale, px * _axis.x + py * _axis.y + pz * _axis.z)
+    );
+    _offset.set(
+      px - _axis.x * along,
+      py - _axis.y * along,
+      pz - _axis.z * along
+    );
+    return _offset.length();
+  }
+
   /** Metres it keeps from a group mate of length `length`. 0 keeps none. */
   private room(length: number): number {
     const space = this.settings.space;
@@ -868,25 +926,11 @@ export class MovementSystem {
   private clearPlayer(): void {
     const body = this.settings.body;
     if (!this.keepClear || !body || !this.world.playerPosition(_player)) return;
-    const { scale } = this;
-    const flat = Math.cos(this.pitch);
-    _axis.set(
-      Math.sin(this.heading) * flat,
-      Math.sin(this.pitch),
-      Math.cos(this.heading) * flat
-    );
-    const px = _player.x - this.x;
-    const py = _player.y - this.y;
-    const pz = _player.z - this.z;
-    const along = Math.max(
-      -body.tail * scale,
-      Math.min(body.nose * scale, px * _axis.x + py * _axis.y + pz * _axis.z)
-    );
-    let ox = px - _axis.x * along;
-    const oy = py - _axis.y * along;
-    let oz = pz - _axis.z * along;
-    let gap = Math.hypot(ox, oy, oz);
-    const need = body.radius * scale + PLAYER_GAP;
+    let gap = this.bodyOffset(_player);
+    let ox = _offset.x;
+    const oy = _offset.y;
+    let oz = _offset.z;
+    const need = body.radius * this.scale + PLAYER_GAP;
     if (gap >= need) return;
     if (gap < 1e-4) {
       ox = _axis.z;

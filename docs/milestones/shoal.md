@@ -4,8 +4,8 @@
 
 Rewild's seas and lakes are alive. Guppies dart away from the player's feet in the shallows.
 Schools of sardines and mackerel stream past and tuna cruise below them. Minnows school in the lake shallows
-and trout hold in the deeper water. Crabs walk the bed, jellyfish drift and sting, sharks hunt, and
-pods of orcas breach off the coast and come over to look at you. The player carries a spear, and
+and trout hold in the deeper water. Crabs walk the bed, jellyfish drift and sting, sharks hunt, whale sharks
+skim the surface with their mouths open, and pods of orcas breach off the coast and come over to look at you. The player carries a spear, and
 what they catch goes in a backpack. This page explains what the system does and how to use it.
 
 > **Where the name comes from.** A _shoal_ is a group of fish swimming together. Shoal was the
@@ -52,6 +52,7 @@ what they catch goes in a backpack. This page explains what the system does and 
 | **Crab**      | Walks the bed, and onto the shore                            | Sea and lake beds         | Bones, clips                       |
 | **Jellyfish** | Drifts and pulses. Stings on contact                         | Ocean, any depth          | A small rig and a pulse clip       |
 | **Shark**     | Large lone predator. Can attack the player                   | Shelf and open water      | Bones, swim driver                 |
+| **Whale shark** | A slow, gentle giant that filter feeds. The player can ride its fin | Shelf and open water | Bones, swim driver, mouth overlay |
 | **Orca**      | Top predator in a pod. Curious and playful                   | Shelf to open ocean       | Bones, swim driver, clips, look-at |
 
 **Jellyfish.** A small rig of a few bones down the bell. Its `idle` clip is the pulse. The
@@ -242,7 +243,7 @@ Orcas use the same wave turned on its side, so the flukes beat up and down.
 A locomotion driver that reads the movement (speed, turn rate, climb) and gives the wave:
 frequency, amplitude, envelope and spine curve.
 
-- **Bones.** Tuna, trout, sharks and orcas. A chain layer in the pose pipeline bends the
+- **Bones.** Tuna, trout, sharks, whale sharks and orcas. A chain layer in the pose pipeline bends the
   spine bones. Clips such as a bite still play over it.
 - **Shader.** Sardines, mackerel and minnows. The vertex shader bends the body by the same rule, so a shader
   fish and a bone fish of one shape swim alike. A vertex's place along the body comes from its Z.
@@ -365,7 +366,7 @@ A small food chain, not a full ecology.
   around it: out to a spot, sweep round, charge and bite.
 - **Who hunts what.** Sharks hunt mackerel and tuna, and bodies of any kind before either. The
   player is their last choice, unless hurt (see [Sharks](#sharks)). Orcas hunt tuna and sharks,
-  and the player only when starving and very close. Tuna hunt sardines and mackerel, a mackerel
+  whale sharks now and then, and the player only when starving and very close. Tuna hunt sardines and mackerel, a mackerel
   filling a tuna three times as much as a sardine. Mackerel schools hunt sardines. Sharks flee
   orcas.
 - **Out of reach.** A land hunter only takes prey inside its habitat. While it hunts, a swimmer
@@ -501,6 +502,54 @@ grab: { chance: 0.5, mouth: 2, drop: 0.6, hold: [8, 12], distance: [20, 40], spe
 
 **Files to look at:** `Grip.ts`, `modes/Hunt.ts`, `src/core/routing/player`: `PlayerGrip.ts`,
 `PlayerBleeding.ts`.
+
+### Whale sharks
+
+A whale shark is 11 m long, slow and harmless. It hunts nothing and never attacks; it feeds by
+swimming with its mouth open.
+
+- **Mouth.** Its mouth opens and closes with the template's `overlay` clips, `mouth-open` and
+  `mouth-close`, so its fins keep swimming while it feeds. See
+  [Overlays](./sinew.md#overlays).
+- **Filter feeding.** Every 40 to 120 s it feeds for 30 to 60 s (`filter`). It skims with its
+  back at the surface, its dorsal fin out and its mouth open, toward points round its home.
+- **Sardines.** Through a bout it turns to swim through any sardine school within 40 m. It opens
+  its mouth as it comes near and takes the members that come within its `gulp` of its mouth, at
+  most `rate` a second, until it has eaten its `meal`. Sardines fear it a little, so the school
+  parts round its mouth.
+- **Bumps.** A player who touches its body (`touch`) startles it, and it sinks away for 6 to 10 s.
+- **Curious.** Now and then it comes past a still player, slowly, and never strikes.
+- **Hurt.** It plays its `hurt` clip, flees slowly, and never fights back. Orcas take one now and
+  then; its body is a feast for every shark near.
+
+```ts
+filter: { every: [40, 120], length: [30, 60], speed: 0.8, skim: 0.6, roam: 40,
+          prey: { 'sardine-school': 1, 'sardine-shoal': 1 }, radius: 40,
+          mouth: 2.7, drop: 0.3, gulp: 1.2, rate: 4, meal: 40 }
+```
+
+#### Riding its fin
+
+Look at its dorsal fin within reach and press **E** (gamepad X) to hold on (`tow`).
+
+- **Calm.** For 12 to 20 s it carries the player along with its back at the surface, their head
+  out of the water.
+- **Dive.** Then it dives for 6 to 10 s and shakes them off, deep. Air runs out as usual.
+- **Letting go.** **E** again, or any click, lets go at once. While holding on, the player cannot
+  hold an item.
+- **Fright.** A fright, such as a spear, makes it let go. It ignores the player's touch for a few
+  seconds after, and will not take them again for 30 s.
+
+```ts
+tow: { hold: -3.2, drop: -1, side: 0.6, grip: 1.2, skim: 0.6, speed: 1.2, diveSpeed: 1.8,
+       calm: [12, 20], dive: [6, 10], cooldown: 30 }
+```
+
+`hold`, `drop` and `side` place the player's eye beside the fin, in model metres from the pivot.
+`grip` is how near the fin the view must pass.
+
+**Files to look at:** `modes/Filter.ts`, `modes/Tow.ts`, `MovementSystem.ts` (touch),
+`PlayerTargets.ts`.
 
 ---
 

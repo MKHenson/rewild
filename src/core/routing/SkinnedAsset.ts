@@ -12,6 +12,9 @@ export class SkinnedAsset extends Asset3D {
   constructor(skinned: SkinnedInstance, animation: ICreatureAnimation) {
     super(skinned.transform);
     this.skinned = skinned;
+    const overlay = animation.overlay;
+    if (overlay)
+      for (const clip of overlay.clips) skinned.setOverlay(clip, overlay.bones);
     this.animator = new AnimationController(skinned, animation);
     this.animator.start();
     skinned.transform.userData.skinned = skinned;

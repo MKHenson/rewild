@@ -233,6 +233,10 @@ export class TestHeldPrey extends TestPrey {
     return true;
   }
 
+  holdOn(_i: number, captor: Captor): boolean {
+    return this.grab(0, captor, 1);
+  }
+
   holds(_i: number, captor: Captor): boolean {
     return this.captor === captor;
   }
@@ -263,6 +267,11 @@ export class TestAnimator implements ICreatureAnimator {
   setLocomotion(name: LocomotionSetName): void {
     this.locomotion = name;
     this.calls.push(`set ${name}`);
+  }
+
+  overlay(meaning: string, hold = false): boolean {
+    this.calls.push(`overlay ${meaning}${hold ? ' hold' : ''}`);
+    return true;
   }
 }
 
