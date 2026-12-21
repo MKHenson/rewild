@@ -4,6 +4,7 @@ import { ProjectEditorPage } from './project-editor/ProjectEditorPage';
 import { InGame } from './InGame';
 import { Auth } from './Auth';
 import { ConfirmationModal } from './ConfirmationModal';
+import { ServerStatusNotice } from './ServerStatusNotice';
 import { ResetPassword } from './ResetPassword';
 import { SettingsPanel } from './SettingsPanel';
 import { PerfPanel } from './PerfPanel';
@@ -119,6 +120,7 @@ export class Application extends Component<Props> {
         </RouterSwitch>,
         <Auth />,
         <ConfirmationModal />,
+        <ServerStatusNotice />,
       ];
     };
   }

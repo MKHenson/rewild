@@ -1,5 +1,6 @@
 import type { components } from '../../types/api';
 import { Dispatcher } from 'rewild-common';
+import { serverFetch } from '../server-status';
 
 type AuthResponse = components['schemas']['com.rewild.auth.AuthResponse'];
 type LoginRequest = components['schemas']['com.rewild.auth.LoginRequest'];
@@ -46,7 +47,7 @@ export class AuthService {
 
   async refreshToken(): Promise<string | null> {
     try {
-      const res = await fetch(`${API_BASE_URL}/api/auth/refresh`, { method: 'POST', credentials: 'include' });
+      const res = await serverFetch(`${API_BASE_URL}/api/auth/refresh`, { method: 'POST', credentials: 'include' });
       if (!res.ok) {
         this.clearToken();
         return null;
@@ -61,7 +62,7 @@ export class AuthService {
   }
 
   async signIn(email: string, password: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/api/auth/login`, {
+    const res = await serverFetch(`${API_BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password } satisfies LoginRequest),
@@ -73,7 +74,7 @@ export class AuthService {
   }
 
   async register(email: string, password: string, displayName: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/api/auth/register`, {
+    const res = await serverFetch(`${API_BASE_URL}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password, displayName } satisfies RegisterRequest),
@@ -88,7 +89,7 @@ export class AuthService {
   }
 
   async googleSignIn(idToken: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/api/auth/google`, {
+    const res = await serverFetch(`${API_BASE_URL}/api/auth/google`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ idToken } satisfies GoogleAuthRequest),
@@ -100,7 +101,7 @@ export class AuthService {
   }
 
   async forgotPassword(email: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/api/auth/forgot-password`, {
+    const res = await serverFetch(`${API_BASE_URL}/api/auth/forgot-password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email } satisfies ForgotPasswordRequest),
@@ -110,7 +111,7 @@ export class AuthService {
   }
 
   async resetPassword(resetToken: string, newPassword: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/api/auth/reset-password`, {
+    const res = await serverFetch(`${API_BASE_URL}/api/auth/reset-password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token: resetToken, password: newPassword } satisfies ResetPasswordRequest),
@@ -125,7 +126,7 @@ export class AuthService {
   }
 
   async signOut(): Promise<void> {
-    await fetch(`${API_BASE_URL}/api/auth/logout`, { method: 'POST', credentials: 'include' }).catch(() => {});
+    await serverFetch(`${API_BASE_URL}/api/auth/logout`, { method: 'POST', credentials: 'include' }).catch(() => {});
     this.clearToken();
   }
 

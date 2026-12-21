@@ -1,4 +1,5 @@
 import { authService } from './auth-service';
+import { serverFetch } from '../server-status';
 
 const API_BASE_URL = process.env.API_BASE_URL ?? '';
 
@@ -19,7 +20,7 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   const token = authService.getToken();
   const reqInit = token ? withBearer(init, token) : init;
 
-  const res = await fetch(url, reqInit);
+  const res = await serverFetch(url, reqInit);
 
   if (res.status !== 401) return res;
 
@@ -32,7 +33,7 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   const newToken = await refreshPromise;
   if (!newToken) return res;
 
-  return fetch(url, withBearer(init, newToken));
+  return serverFetch(url, withBearer(init, newToken));
 }
 
 /** An Error carrying the server's message, or the fallback with the status. */

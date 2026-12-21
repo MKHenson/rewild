@@ -85,9 +85,7 @@ export class Auth extends Component<Props> {
     googleBtnContainer.style.cssText = 'display:flex;justify-content:center;overflow:hidden;';
 
     this.onMount = async () => {
-      if (!authService.getUser()) {
-        await authService.refreshToken();
-      }
+      const refresh = authService.getUser() ? null : authService.refreshToken();
       loadGoogleSdk(() => {
         const g = (window as GoogleWindow).google;
         if (!g) return;
@@ -109,6 +107,7 @@ export class Auth extends Component<Props> {
         g.accounts.id.renderButton(googleBtnContainer, { type: 'standard', size: 'large', width: '400' });
         setGoogleReady(true);
       });
+      await refresh;
     };
 
     const clearFields = () => {

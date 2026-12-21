@@ -10,6 +10,7 @@ import com.rewild.assets.assetRoutes
 import com.rewild.auth.*
 import com.rewild.email.EmailService
 import com.rewild.common.ErrorResponse
+import com.rewild.common.StartupTimer
 import com.rewild.db.DatabaseFactory
 import com.rewild.levels.LevelService
 import com.rewild.levels.levelRoutes
@@ -42,7 +43,8 @@ import io.ktor.server.response.*
 import io.ktor.server.routing.*
 
 fun Application.module() {
-    DatabaseFactory.init(this)
+    val startup = StartupTimer(log)
+    DatabaseFactory.init(this, startup)
     val config = environment.config
     val jwtService = JwtService(
         secret = config.property("jwt.secret").getString(),
@@ -60,16 +62,26 @@ fun Application.module() {
     val googleClientId = config.propertyOrNull("google.clientId")?.getString() ?: ""
     val authService = AuthService(jwtService, emailService, appUrl, googleClientId)
     val secureCookies = config.propertyOrNull("cookies.secure")?.getString()?.toBoolean() ?: true
+    startup.mark("auth and email services")
 
     configureAuth(jwtService)
-    configureApi(authService, secureCookies, protected = true)
+    startup.mark("authentication plugin")
+    configureApi(authService, secureCookies, protected = true, openApi = false, startup = startup)
+    monitor.subscribe(ServerReady) { startup.ready() }
 }
 
 // Used by GenerateSpec — no database, just routing for spec generation
 fun Application.specModule() {
     val jwtService = JwtService(secret = "spec", issuer = "spec", audience = "spec")
     val authService = AuthService(jwtService)
-    configureApi(authService, secureCookies = false, protected = false)
+    configureApi(authService, secureCookies = false, protected = false, openApi = true)
+}
+
+// Used by CdsTraining. Loads the production classes without a database.
+fun Application.cdsTrainingModule() {
+    val jwtService = JwtService(secret = "cds", issuer = "cds", audience = "cds")
+    configureAuth(jwtService)
+    configureApi(AuthService(jwtService), secureCookies = true, protected = true, openApi = false)
 }
 
 private fun Application.configureAuth(jwtService: JwtService) {
@@ -89,7 +101,13 @@ private fun Application.configureAuth(jwtService: JwtService) {
     }
 }
 
-private fun Application.configureApi(authService: AuthService, secureCookies: Boolean, protected: Boolean) {
+private fun Application.configureApi(
+    authService: AuthService,
+    secureCookies: Boolean,
+    protected: Boolean,
+    openApi: Boolean,
+    startup: StartupTimer? = null,
+) {
     fun str(key: String) = environment.config.propertyOrNull(key)?.getString() ?: ""
     val s3Endpoint = str("storage.s3Endpoint")
     val s3 = if (s3Endpoint.isNotEmpty()) S3Client(
@@ -97,6 +115,7 @@ private fun Application.configureApi(authService: AuthService, secureCookies: Bo
         accessKey = str("storage.s3AccessKey"),
         secretKey = str("storage.s3SecretKey")
     ) else null
+    startup?.mark("S3 client")
     val assetCleanupService = AssetCleanupService(s3 = s3, bucketName = str("storage.bucketName"))
     val assetService = AssetService(
         s3 = s3,
@@ -114,6 +133,7 @@ private fun Application.configureApi(authService: AuthService, secureCookies: Bo
     val shareService = ShareService()
     val userService = UserService()
     val playService = PlayService(projectService, levelService, assetService, publicGameService, shareService, adminService::isSuperAdmin)
+    startup?.mark("domain services")
 
     val corsOrigin = environment.config.propertyOrNull("cors.allowedOrigin")?.getString()
     install(CORS) {
@@ -133,17 +153,20 @@ private fun Application.configureApi(authService: AuthService, secureCookies: Bo
     }
 
     install(ContentNegotiation) { json() }
+    startup?.mark("CORS and content negotiation")
 
-    install(OpenApi) {
-        info {
-            title = "RE-WILD API"
-            version = "0.0.1"
-            description = "Mycelium — offline-first sync backend for RE-WILD"
+    if (openApi) {
+        install(OpenApi) {
+            info {
+                title = "RE-WILD API"
+                version = "0.0.1"
+                description = "Mycelium — offline-first sync backend for RE-WILD"
+            }
         }
     }
 
     routing {
-        route("/openapi.json") { openApi() }
+        if (openApi) route("/openapi.json") { openApi() }
 
         get("/health") {
             call.respond(HttpStatusCode.OK, mapOf("status" to "ok"))
@@ -182,5 +205,5 @@ private fun Application.configureApi(authService: AuthService, secureCookies: Bo
             }
         }
     }
+    startup?.mark("routing")
 }
-
