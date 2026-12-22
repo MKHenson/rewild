@@ -45,7 +45,7 @@ class AuthServiceTest {
             sub: String = "google-sub-123",
             email: String = "google@test.com",
             name: String = "Google User"
-        ) = mapOf("sub" to sub, "email" to email, "name" to name)
+        ) = mapOf("sub" to sub, "email" to email, "name" to name, "email_verified" to "true")
     }
 
     // ── register ─────────────────────────────────────────────────────────────
@@ -258,11 +258,29 @@ class AuthServiceTest {
 
     @Test
     fun `googleAuth falls back to email as display name when name claim is absent`() {
-        val svc = googleAuthService { mapOf("sub" to "sub-noname", "email" to "noname-google@test.com") }
+        val svc = googleAuthService {
+            mapOf("sub" to "sub-noname", "email" to "noname-google@test.com", "email_verified" to "true")
+        }
         val result = svc.googleAuth("token")
         assertNotNull(result)
         val decoded = decodeJwtClaim(result!!.accessToken, "displayName")
         assertEquals("noname-google@test.com", decoded)
+    }
+
+    @Test
+    fun `googleAuth rejects unverified email`() {
+        val svc = googleAuthService { fakeClaims(sub = "sub-unverified", email = "unverified@test.com") - "email_verified" }
+        assertNull(svc.googleAuth("token"))
+    }
+
+    @Test
+    fun `googleAuth does not link existing account when email is unverified`() {
+        authService.register("victim@test.com", "password123", "Victim")
+        val svc = googleAuthService {
+            fakeClaims(sub = "sub-attacker", email = "victim@test.com") + ("email_verified" to "false")
+        }
+        assertNull(svc.googleAuth("token"))
+        assertNotNull(authService.login("victim@test.com", "password123"))
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────

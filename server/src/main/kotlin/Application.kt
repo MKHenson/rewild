@@ -60,6 +60,7 @@ fun Application.module() {
     )
     val appUrl = config.propertyOrNull("email.appUrl")?.getString() ?: "https://paintedpolygons.com"
     val googleClientId = config.propertyOrNull("google.clientId")?.getString() ?: ""
+    if (googleClientId.isBlank()) log.warn("GOOGLE_CLIENT_ID is not set: Google sign-in will reject every token")
     val authService = AuthService(jwtService, emailService, appUrl, googleClientId)
     val secureCookies = config.propertyOrNull("cookies.secure")?.getString()?.toBoolean() ?: true
     startup.mark("auth and email services")

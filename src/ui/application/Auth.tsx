@@ -86,11 +86,12 @@ export class Auth extends Component<Props> {
 
     this.onMount = async () => {
       const refresh = authService.getUser() ? null : authService.refreshToken();
-      loadGoogleSdk(() => {
+      const googleClientId = process.env.GOOGLE_CLIENT_ID ?? '';
+      if (googleClientId) loadGoogleSdk(() => {
         const g = (window as GoogleWindow).google;
         if (!g) return;
         g.accounts.id.initialize({
-          client_id: process.env.GOOGLE_CLIENT_ID ?? '',
+          client_id: googleClientId,
           callback: async ({ credential }) => {
             setSubmitting(true);
             setError(null);

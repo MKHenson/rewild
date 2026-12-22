@@ -54,6 +54,7 @@ jobs:
         env:
           SHARED_ASSETS_BASE_URL: ${{ secrets.SHARED_ASSETS_BASE_URL }}
           API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
         run: npm run build
 
       - name: Inject cache-busting version into index.html

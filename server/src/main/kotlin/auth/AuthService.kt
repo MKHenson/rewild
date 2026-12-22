@@ -71,6 +71,7 @@ class AuthService(
 
         val googleId = claims["sub"] ?: return null
         val email = claims["email"] ?: return null
+        if (claims["email_verified"] != "true") return null
         val displayName = claims["name"] ?: email
         val photoUrl = claims["picture"]
         val now = Instant.now().toEpochMilli()
