@@ -10,6 +10,7 @@ import {
   Habitat,
   HeightRange,
   LandHabitat,
+  RISE_GAP,
   WATER_DESPAWN_RADIUS,
   WATER_SPAWN_RADIUS,
   WaterHabitat,
@@ -206,6 +207,21 @@ describe('WaterHabitat', () => {
     expect(habitat.heightRange(0, 0, range)).toBe(true);
     expect(range.min).toBeCloseTo(-3);
     expect(range.max).toBeCloseTo(-1);
+  });
+
+  it('rises over its band as far as RISE_GAP under the troughs', () => {
+    const world = new TestWorld();
+    world.height = () => -10;
+    world.depth = () => 10;
+    world.trough = 0.5;
+    const habitat = new WaterHabitat(
+      { ...WATER, swim: { from: 'surface', band: [2, 3] } },
+      world
+    );
+    expect(habitat.heightRange(0, 0, range, 0, 1)).toBe(true);
+    expect(range.max).toBeCloseTo(-1.5);
+    expect(habitat.heightRange(0, 0, range, 0, Infinity)).toBe(true);
+    expect(range.max).toBeCloseTo(-0.5 - RISE_GAP);
   });
 
   it('cannot be where its swim band and margins do not overlap', () => {

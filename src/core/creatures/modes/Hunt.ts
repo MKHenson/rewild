@@ -309,6 +309,7 @@ export class Hunt implements IMovementMode {
 
   enter(system: MovementSystem): void {
     system.dive = this.settings.dive ?? Infinity;
+    system.rise = Infinity;
     system.steep = true;
     system.wide = !!system.habitat.swims;
   }
@@ -316,6 +317,7 @@ export class Hunt implements IMovementMode {
   exit(system: MovementSystem): void {
     if (this.phase === 'drag') this.letGo(system, false);
     system.dive = 0;
+    system.rise = 0;
     system.steep = false;
     system.wide = false;
     if (this.settings.locomotion) system.animator?.setLocomotion(DEFAULT_SET);

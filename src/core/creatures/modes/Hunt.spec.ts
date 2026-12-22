@@ -253,6 +253,30 @@ describe('Hunt', () => {
     expect(hunter.system.dive).toBe(Infinity);
   });
 
+  it('rises over its band to prey just under the surface while it hunts', () => {
+    const { world, mode, system, run } = setup({
+      swims: true,
+      canBe: () => true,
+      surface: () => 0,
+      heightRange: (_x, _z, out: HeightRange, _dive, rise = 0) => {
+        out.min = -10;
+        out.max = rise > 0 ? -0.3 : -2;
+        return true;
+      },
+    });
+    system.place(0, -5, 0, 0);
+    world.prey.add(new TestPrey('fish', [[6, -0.4, 0]], 1));
+    let top = -Infinity;
+    run(30, () => {
+      top = Math.max(top, system.y);
+      return mode.kills > 0;
+    });
+    expect(mode.kills).toBe(1);
+    expect(top).toBeGreaterThan(-2);
+    run(1);
+    expect(system.rise).toBe(0);
+  });
+
   it('gives up as its prey leaves the water', () => {
     const { world, mode, system, run } = setup({
       swims: true,
