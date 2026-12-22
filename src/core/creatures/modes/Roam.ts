@@ -25,6 +25,12 @@ const FOLLOW_BACK = 0.6;
 const FOLLOW_SIDE = 0.8;
 /** Seconds a follower's sense of its mate's heading takes to catch up a turn. */
 const FOLLOW_EASE = 3;
+/** Part of the group's pace a member's own swims faster or slower by, at most. */
+const PACE_SPREAD = 0.15;
+/** Seconds a member keeps to one pace before picking the next. */
+const PACE_HOLD: [number, number] = [3, 8];
+/** Seconds a member takes to ease to a new pace. */
+const PACE_EASE = 2;
 
 /**
  * Travels with the rest of its group while their home is on the move,
@@ -51,6 +57,12 @@ export class Roam implements IMovementMode {
   private leapIn = NaN;
   /** Seconds until it slaps its tail. NaN until it keeps with its group with a tail slap. */
   private slapIn = NaN;
+  /** Its share of the group's pace, easing to `paceGoal`, so members do not
+   *  swim as one. */
+  private pace = 1;
+  private paceGoal = 1;
+  /** Seconds until it picks its next pace. */
+  private paceIn = 0;
 
   constructor(readonly settings: RoamSettings) {
     this.pull = new FlockPull(settings);
@@ -83,6 +95,7 @@ export class Roam implements IMovementMode {
   exit(): void {}
 
   update(dt: number, system: MovementSystem): void {
+    this.drift(dt, system);
     this.travelLeap(dt, system);
     this.slapNowAndThen(dt, system);
     const group = system.group!;
@@ -97,8 +110,6 @@ export class Roam implements IMovementMode {
     const movement = system.settings;
     const sin = Math.sin(system.heading);
     const cos = Math.cos(system.heading);
-    const vx = sin * system.speed;
-    const vz = cos * system.speed;
 
     pull.begin();
     // A leader goes where its home goes, and does not wait for those behind.
@@ -115,7 +126,9 @@ export class Roam implements IMovementMode {
         Math.cos(mate.heading) * mate.speed
       );
     }
-    pull.gather(vx, system.verticalSpeed, vz);
+    // Aligned to its mates' heading, not steered by its own velocity's
+    // difference from it, which overshoots at this shove and makes it twitch.
+    pull.gather(0, 0, 0);
     const hx = group.homeX - system.x;
     const hz = group.homeZ - system.z;
     pull.home(hx, 0, hz);
@@ -136,7 +149,8 @@ export class Roam implements IMovementMode {
       settings.maxSpeed ?? movement.runSpeed,
       Math.max(
         movement.walkSpeed * MIN_SPEED_SHARE,
-        group.speed + (behind / settings.homeRadius) * movement.walkSpeed
+        (group.speed + (behind / settings.homeRadius) * movement.walkSpeed) *
+          this.pace
       )
     );
     system.steerTo(
@@ -195,13 +209,27 @@ export class Roam implements IMovementMode {
     } else {
       const speed = Math.min(
         this.settings.maxSpeed ?? movement.runSpeed,
-        Math.max(slowest, mate.speed + (gap / spacing) * movement.walkSpeed)
+        Math.max(
+          slowest,
+          (mate.speed + (gap / spacing) * movement.walkSpeed) * this.pace
+        )
       );
       system.steerTo(aimX, aimZ, speed, false);
     }
     if (Number.isNaN(this.depth))
       this.depth = (system.random() * 2 - 1) * DEPTH_SPREAD;
     system.goalLevel = Math.max(0, Math.min(1, mate.goalLevel + this.depth));
+  }
+
+  /** Eases its pace to a new one picked every few seconds. */
+  private drift(dt: number, system: MovementSystem): void {
+    this.paceIn -= dt;
+    if (this.paceIn <= 0) {
+      const [min, max] = PACE_HOLD;
+      this.paceIn = min + system.random() * (max - min);
+      this.paceGoal = 1 + (system.random() * 2 - 1) * PACE_SPREAD;
+    }
+    this.pace += (this.paceGoal - this.pace) * (1 - Math.exp(-dt / PACE_EASE));
   }
 
   /** Leaps once its time comes, if it swims at its walk speed or faster. */
