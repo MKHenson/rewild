@@ -67,7 +67,7 @@ export class HeadLook {
 
   /** Reads the angles to the player. False when the head should not follow. */
   private aim(): boolean {
-    if (!this.world.playerPosition(_player)) return false;
+    if (!this.world.playerSeen(_player)) return false;
 
     const { radius, yawLimit, pitchLimit } = this.settings;
     const matrix = this.transform.matrixWorld;

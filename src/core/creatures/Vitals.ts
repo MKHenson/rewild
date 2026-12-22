@@ -10,16 +10,13 @@ import { huntOf } from './modes/Hunt';
 
 export const DEFAULT_HEALTH = 100;
 export const DEFAULT_DEATH: DeathSettings = { drift: 'sink', despawn: 60 };
-/** Part of its top speed a creature loses as its health runs out. */
-export const HURT_SLOW = 0.3;
-/** Share of its top speed it keeps while it keeps bleeding. */
-export const BLEED_PACE = 0.7;
+/** Share of its top speed a creature keeps however hurt it is. */
+export const HURT_PACE_FLOOR = 0.2;
 
 /** Share of its top speed a creature can reach at its health's `share` of
- *  the whole, slower again while it keeps bleeding. */
-export function hurtPace(share: number, bleeding: boolean): number {
-  const pace = 1 - HURT_SLOW * (1 - Math.max(0, Math.min(1, share)));
-  return bleeding ? pace * BLEED_PACE : pace;
+ *  the whole: half its health, half its speed. */
+export function hurtPace(share: number): number {
+  return Math.max(HURT_PACE_FLOOR, Math.min(1, share));
 }
 
 /** The action a creature plays as a blow lands and it lives. */

@@ -84,6 +84,10 @@ export class TestWorld implements CreatureWorld {
     return true;
   }
 
+  playerSeen(out: Vector3): boolean {
+    return this.playerPosition(out);
+  }
+
   /** The player, as the one threat, unless `threats` is set. */
   nearestThreat(
     x: number,

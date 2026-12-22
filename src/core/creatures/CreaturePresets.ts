@@ -730,6 +730,9 @@ export interface CallSettings {
 export interface BleedSettings {
   /** The particle effect it bleeds, by name (PARTICLE_EFFECTS). */
   effect: string;
+  /** The effect of the clouds it trails while it keeps bleeding. Left out,
+   *  `effect`. */
+  trail?: string;
   /** Scale of a wound's cloud. */
   size: number;
   /** Share of its health under which it keeps bleeding. */
@@ -916,9 +919,10 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
     food: 2,
     bleed: {
       effect: 'blood',
+      trail: 'blood-trail',
       size: 0.6,
       below: 0.6,
-      every: [0.15, 0.3],
+      every: [0.04, 0.08],
       trickle: 0.5,
     },
     stranded: { act: 'flail', damage: 2 },
@@ -1155,9 +1159,10 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
     food: 20,
     bleed: {
       effect: 'blood',
+      trail: 'blood-trail',
       size: 1.2,
       below: 0.5,
-      every: [0.12, 0.25],
+      every: [0.04, 0.08],
       trickle: 0.5,
     },
     stranded: { act: 'flail', damage: 5 },
@@ -1283,9 +1288,10 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
     food: 80,
     bleed: {
       effect: 'blood',
+      trail: 'blood-trail',
       size: 2,
       below: 0.5,
-      every: [0.15, 0.3],
+      every: [0.06, 0.12],
       trickle: 0.5,
     },
     stranded: { act: 'pose', damage: 1 },
@@ -1438,9 +1444,10 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
     calls: { sound: 'orca-call', every: [20, 60] },
     bleed: {
       effect: 'blood',
+      trail: 'blood-trail',
       size: 1.4,
       below: 0.5,
-      every: [0.12, 0.25],
+      every: [0.04, 0.08],
       trickle: 0.5,
     },
     stranded: { act: 'pose', damage: 1 },

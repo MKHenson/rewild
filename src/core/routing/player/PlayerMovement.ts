@@ -216,6 +216,16 @@ export class PlayerMovement {
     return true;
   }
 
+  /** Stands the body, out of the water, with its eye at (`x`, `y`, `z`). */
+  placeEye(x: number, y: number, z: number): boolean {
+    if (!this.collider) return false;
+    this.water.leave();
+    this.crouching = false;
+    this.collider.setHalfHeight(CAPSULE_HALF_HEIGHT);
+    this._eye = STANDING_EYE_HEIGHT;
+    return this.teleport(x, y - STANDING_EYE_HEIGHT, z);
+  }
+
   /** Drops any slide and ground contact, e.g. after a teleport. */
   stopMotion(): void {
     this._onGround = false;
@@ -645,6 +655,17 @@ export class PlayerMovement {
     water.sense(terrain, nextX, nextZ, this.feetY);
     water.see(camY);
     this.quietSounds(nextX, this.feetY, nextZ, terrain);
+  }
+
+  /**
+   * Keeps the body where it is while the camera is away at (`x`, `y`, `z`):
+   * the under-water view and mix follow the camera, and the body is silent.
+   */
+  watch(x: f32, y: f32, z: f32, terrain: TerrainRenderer | null): void {
+    const water = this.water;
+    water.sense(terrain, x, z, y);
+    water.see(y);
+    this.quietSounds(x, y, z, terrain);
   }
 
   /** Fills the sound state for a body that only floats where it is put, so

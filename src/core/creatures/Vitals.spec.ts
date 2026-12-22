@@ -10,10 +10,9 @@ import { TestPrey, TestSounds, TestWorld } from './testWorld';
 import {
   BODY_FAR,
   FLOAT_DEPTH,
-  BLEED_PACE,
   HURT_ACTION,
   HURT_FLEE,
-  HURT_SLOW,
+  HURT_PACE_FLOOR,
   hurtPace,
   LIE_CLEARANCE,
   LIE_LIFT,
@@ -489,11 +488,10 @@ describe('Vitals', () => {
 });
 
 describe('hurtPace', () => {
-  it('slows as health runs out, and more while bleeding', () => {
-    expect(hurtPace(1, false)).toBe(1);
-    expect(hurtPace(0.5, false)).toBeCloseTo(1 - HURT_SLOW / 2);
-    expect(hurtPace(0.5, true)).toBeCloseTo((1 - HURT_SLOW / 2) * BLEED_PACE);
-    expect(hurtPace(0, true)).toBeCloseTo((1 - HURT_SLOW) * BLEED_PACE);
+  it('slows with the health it has lost, down to its floor', () => {
+    expect(hurtPace(1)).toBe(1);
+    expect(hurtPace(0.5)).toBeCloseTo(0.5);
+    expect(hurtPace(0)).toBe(HURT_PACE_FLOOR);
   });
 
   it('gets a surge of stamina from a wound, by its preset', () => {

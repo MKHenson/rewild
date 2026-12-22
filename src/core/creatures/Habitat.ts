@@ -39,6 +39,9 @@ export interface CreatureWorld {
   waterTypeIndex(name: WaterType['name']): number;
   /** The player's position into `out`; false when there is no player. */
   playerPosition(out: Vector3): boolean;
+  /** The player's position into `out` for creatures to react to; false when
+   *  there is no player or it is hidden. */
+  playerSeen(out: Vector3): boolean;
   /** The threat that frightens most at (x, y, z) within `reach` metres for
    *  its fright, into `out`, other than `ignore` and among those that
    *  frighten `kind`, leaving out the player with `predatorsOnly`. False when

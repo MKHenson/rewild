@@ -19,6 +19,7 @@ import { Hud } from './Hud';
 import { OXYGEN_FULL, Oxygen } from './Oxygen';
 import { PlayerBleeding } from './PlayerBleeding';
 import { PlayerFlashlight } from './PlayerFlashlight';
+import { FollowTarget, PlayerFollow } from './PlayerFollow';
 import { PlayerGrip } from './PlayerGrip';
 import { PlayerInput, lockPointer } from './PlayerInput';
 import { PlayerItems } from './PlayerItems';
@@ -81,6 +82,8 @@ export class Player extends Node {
   };
   /** Flies where the camera looks, faster, with hunger and oxygen held. */
   godMode: boolean = false;
+  /** The orbit camera round a creature, while following one. */
+  readonly follow = new PlayerFollow(this);
   /** Called once when health reaches zero. */
   onDeath: (() => void) | null = null;
   private _hud: Hud | null = null;
@@ -90,6 +93,10 @@ export class Player extends Node {
   private _mouseRay: MouseRay | null = null;
   private _menuOpen = false;
   private _dead: boolean = false;
+  // God mode and the look from before following began.
+  private _followGodMode = false;
+  private _followYaw: f32 = 0;
+  private _followPitch: f32 = 0;
 
   setCamera(cameraController: ICameraController): void {
     this.cameraController = cameraController;
@@ -187,6 +194,65 @@ export class Player extends Node {
   requestLock(): void {
     if (this._dead) return;
     lockPointer();
+  }
+
+  /** True while the camera orbits a creature, with the player hidden. */
+  get following(): boolean {
+    return this.follow.active;
+  }
+
+  /**
+   * Orbits the camera round the next creature or school not yet followed, in
+   * god mode, hidden from every creature. Null when there is none.
+   */
+  followNext(): FollowTarget | null {
+    if (this._dead) return null;
+    const starting = !this.follow.active;
+    const yaw = this.input.yaw;
+    const pitch = this.input.pitch;
+    const target = this.follow.next();
+    if (!target || !starting) return target;
+    this._followGodMode = this.godMode;
+    this._followYaw = yaw;
+    this._followPitch = pitch;
+    this.godMode = true;
+    this.input.release();
+    this.closeAssistant(false);
+    this.closeInventory(false);
+    this.grip.letGo();
+    this.tools.stow();
+    this.tools.setHidden(true);
+    if (this._flashlight) this._flashlight.on = false;
+    gameThreats.remove(this.threat);
+    gamePrey.remove(this.prey);
+    this._fadeHud();
+    return target;
+  }
+
+  /**
+   * Stops following. In god mode, which `godMode` asks for whatever it was
+   * before, the body flies on from the camera as it is. Otherwise the camera
+   * goes back to the body, as it was before following.
+   */
+  stopFollowing(godMode = false): void {
+    if (!this.follow.active) return;
+    this.follow.stop();
+    this.godMode = godMode || this._followGodMode;
+    this.input.release();
+    if (this.godMode) {
+      const eye = this.cameraController.camera.transform.position;
+      this.movement.placeEye(eye.x, eye.y, eye.z);
+      this.syncLookFromCamera();
+    } else {
+      this.input.yaw = this._followYaw;
+      this.input.pitch = this._followPitch;
+    }
+    this.tools.setHidden(false);
+    if (this.mounted) {
+      gameThreats.add(this.threat);
+      gamePrey.add(this.prey);
+    }
+    this._fadeHud();
   }
 
   /** True while the personal assistant is open, so the mouse is free for it. */
@@ -288,10 +354,12 @@ export class Player extends Node {
     return this.stateMachine?.data as StateMachineData | undefined;
   }
 
-  // The HUD bars fade out while the personal assistant or a menu shows.
+  // The HUD bars fade out while the personal assistant or a menu shows, and
+  // while following a creature.
   private _fadeHud(): void {
     if (!this._hud) return;
-    this._hud.root.style.opacity = this._menuOpen || this.assistantOpen ? 0 : 1;
+    this._hud.root.style.opacity =
+      this._menuOpen || this.assistantOpen || this.following ? 0 : 1;
   }
 
   mount(): void {
@@ -346,6 +414,7 @@ export class Player extends Node {
   }
 
   unMount(): void {
+    this.stopFollowing();
     super.unMount();
     if (Player.current === this) Player.current = null;
     gameThreats.remove(this.threat);
@@ -377,6 +446,10 @@ export class Player extends Node {
     const { input, movement, vitals } = this;
     const data = this.data;
     input.readGamepad(data?.gameManager, delta);
+    if (this.follow.active) {
+      this._updateFollow(delta);
+      return;
+    }
     this._assistant?.update(delta);
     this._hud?.update(delta);
     this.items.aim(delta);
@@ -399,20 +472,7 @@ export class Player extends Node {
     if (!flying && sky) vitals.weather(sky, movement.water.swimming, delta);
     vitals.showBars();
 
-    const sounds = this._sounds;
-    if (sounds && alive) {
-      const s = sounds.state;
-      s.wetness = sky?.rainWetness.soak ?? 0;
-      s.windiness = sky?.wind.vec[2] ?? 0;
-      s.stamina = vitals.stamina.value / STAMINA_FULL;
-      s.bodyTemperature = vitals.body.value;
-      s.oxygen = vitals.oxygen.value / OXYGEN_FULL;
-      s.health = vitals.health;
-      s.hunger = vitals.hunger;
-      s.drowning = vitals.oxygen.drowning;
-      s.held = this.grip.held;
-      sounds.update(delta);
-    }
+    if (alive) this._updateSounds(delta);
 
     this.tools.update(delta);
     this.threat.jolt = this.tools.jolt;
@@ -431,6 +491,43 @@ export class Player extends Node {
       alive
     );
     if (alive && vitals.dead) this._die(movement.hurtSpeed);
+  }
+
+  /** Plays the player's sounds for this frame's vitals and weather. */
+  private _updateSounds(delta: f32): void {
+    const sounds = this._sounds;
+    if (!sounds) return;
+    const { vitals } = this;
+    const sky = this.data?.renderer?.sky?.skyRenderer;
+    const s = sounds.state;
+    s.wetness = sky?.rainWetness.soak ?? 0;
+    s.windiness = sky?.wind.vec[2] ?? 0;
+    s.stamina = vitals.stamina.value / STAMINA_FULL;
+    s.bodyTemperature = vitals.body.value;
+    s.oxygen = vitals.oxygen.value / OXYGEN_FULL;
+    s.health = vitals.health;
+    s.hunger = vitals.hunger;
+    s.drowning = vitals.oxygen.drowning;
+    s.held = this.grip.held;
+    sounds.update(delta);
+  }
+
+  // The camera orbits the followed creature while the body waits where it
+  // was. Once the creature is gone it follows the next, or comes back.
+  private _updateFollow(delta: f32): void {
+    const renderer = this.data?.renderer?.terrainRenderer;
+    const terrain = renderer?.enabled ? renderer : null;
+    if (
+      !this.follow.update(delta, terrain) &&
+      (!this.follow.next() || !this.follow.update(delta, terrain))
+    ) {
+      this.stopFollowing();
+      return;
+    }
+    const eye = this.cameraController.camera.transform.position;
+    this.movement.watch(eye.x, eye.y, eye.z, terrain);
+    this.vitals.oxygen.reset();
+    this._updateSounds(delta);
   }
 
   /** Kills the player, the head already falling at `speed` metres a second. */

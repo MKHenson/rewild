@@ -1,4 +1,10 @@
-import { PreyField, closestMember, createPreySample } from './Prey';
+import {
+  HURT_APPETITE,
+  PreyField,
+  closestMember,
+  createPreySample,
+  keenness,
+} from './Prey';
 import { TestPrey } from './testWorld';
 
 describe('PreyField', () => {
@@ -25,6 +31,23 @@ describe('PreyField', () => {
     expect(out.prey).toBe(fish);
     expect(field.nearest(0, 0, 0, { player: 0.5 }, 10, out)).toBe(false);
     expect(field.nearest(0, 0, 0, { player: 0.5 }, 13, out)).toBe(true);
+  });
+
+  it('wants hurt prey more, by HURT_APPETITE', () => {
+    const field = new PreyField();
+    const fresh = new TestPrey('fish', [[4, 0, 0]]);
+    const hurt = Object.assign(new TestPrey('fish', [[8, 0, 0]]), {
+      hurt: () => 0.5,
+    });
+    field.add(fresh);
+    field.add(hurt);
+    const out = createPreySample();
+    field.nearest(0, 0, 0, { fish: 1 }, 10, out);
+    expect(out.prey).toBe(hurt);
+    expect(keenness(hurt, { fish: 1 }, null)).toBeCloseTo(
+      1 + HURT_APPETITE * 0.5
+    );
+    expect(keenness(hurt, { bird: 1 }, null)).toBe(0);
   });
 
   it('measures a group to its middle', () => {

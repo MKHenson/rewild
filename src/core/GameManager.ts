@@ -319,11 +319,16 @@ export class GameManager {
   /**
    * Losing the pointer, such as to Escape, opens the menu. The personal
    * assistant and the backpack free the pointer too, and that does not open
-   * the menu.
+   * the menu. Escape while following a creature goes to god mode instead;
+   * losing the window's focus keeps following.
    */
   private _handlePointerlockChange() {
-    if (!document.pointerLockElement && !this.player.mouseFree)
-      this.menus?.openMenu();
+    if (document.pointerLockElement || this.player.mouseFree) return;
+    if (this.player.following) {
+      if (document.hasFocus()) this.player.stopFollowing(true);
+      return;
+    }
+    this.menus?.openMenu();
   }
 
   /**
@@ -333,6 +338,10 @@ export class GameManager {
    */
   private _handleKeyDown(event: KeyboardEvent) {
     if (event.key !== 'Escape') return;
+    if (this.player.following) {
+      this.player.stopFollowing(true);
+      return;
+    }
     this.player.closeAssistant(false);
     this.player.closeInventory(false);
     this.menus?.openMenu();

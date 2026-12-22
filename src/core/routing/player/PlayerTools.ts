@@ -163,6 +163,11 @@ export class PlayerTools {
     this.spear.cancel();
   }
 
+  /** Hides the held item, as while the camera is away from the body. */
+  setHidden(hidden: boolean): void {
+    if (this._held) this._held.rig.visible = !hidden;
+  }
+
   /** Jolts the view, `pitch` radians a second down and up to `yaw` either way. */
   kick(pitch: number, yaw: number): void {
     this.kickPitchSpeed -= pitch;

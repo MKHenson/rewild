@@ -5,6 +5,8 @@ import { STAMINA_FULL } from '../routing/player/Stamina';
 import { OXYGEN_FULL } from '../routing/player/Oxygen';
 import { BASE_CARRY, ItemStack } from '../inventory/Inventory';
 import { ITEMS } from '../inventory/Items';
+import { SchoolAsset } from '../routing/SchoolAsset';
+import { FOLLOW_EASE } from '../routing/player/PlayerFollow';
 
 /** Reads and sets the player's stats in a running game. */
 export function registerPlayerDebugCommands() {
@@ -79,10 +81,54 @@ export function registerPlayerDebugCommands() {
       p.godMode
         ? 'God mode on — hunger and oxygen hold, you fly where you look at 3x ' +
             'walking pace (Shift for faster), Space rises, C sinks. The panel ' +
-            'top right shows where you are, sea biome included. ' +
+            'top right shows where you are, sea biome included. M follows the ' +
+            'nearest creature, M again comes back. ' +
             'godMode() again turns it off.'
         : 'God mode off.'
     );
+  };
+
+  (window as any).followCam = (on?: boolean) => {
+    const p = player('followCam');
+    if (!p) return;
+    if (on === false) {
+      p.stopFollowing();
+      console.log('Follow cam off.');
+      return;
+    }
+    const target = p.followNext();
+    if (!target) {
+      console.log(
+        p.following
+          ? 'followCam() — no other creature to follow.'
+          : 'followCam() — no creature to follow.'
+      );
+      return;
+    }
+    const name =
+      target instanceof SchoolAsset ? `${target.kind} school` : target.kind;
+    console.log(
+      `Following ${name || 'a creature'}, hidden from every creature and in ` +
+        'god mode. Look round to orbit, the wheel zooms, followCamEase(s) ' +
+        'sets how smoothly it moves. followCam() again ' +
+        'follows the next creature, followCam(false) comes back.'
+    );
+  };
+
+  (window as any).followCamEase = (seconds?: number) => {
+    const p = player('followCamEase');
+    if (!p) return;
+    const v = number(seconds, 0, 10);
+    if (v === null) {
+      console.log(
+        `followCamEase(seconds) — how long the follow cam takes to settle on ` +
+          `the look, the zoom and the creature; 0 follows exactly. Default ` +
+          `${FOLLOW_EASE}, now ${p.follow.ease}`
+      );
+      return;
+    }
+    p.follow.ease = v;
+    console.log(v > 0 ? `Follow cam eases over ${v} s.` : 'Follow cam exact.');
   };
 
   (window as any).setStamina = (value?: number) => {

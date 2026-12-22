@@ -217,6 +217,11 @@ export class PlayerInput {
     this.yaw -= look.x * Math.abs(look.x) * PAD_LOOK_SPEED * delta;
     this.pitch -= look.y * Math.abs(look.y) * PAD_LOOK_SPEED * delta;
     this.pitch = Math.max(-PI_HALF, Math.min(PI_HALF, this.pitch));
+    if (this.player.following) {
+      this.padMoveX = 0;
+      this.padMoveY = 0;
+      return;
+    }
     this.padMoveX = move.x;
     this.padMoveY = move.y;
     const tool = this.player.tools.armedSlot >= 0;
@@ -330,7 +335,7 @@ export class PlayerInput {
   // The main button clicks the node under the crosshair, or else strikes
   // with the held tool. The right button holds its aim.
   private onMouseDown = (e: MouseEvent): void => {
-    if (!this.locked) return;
+    if (!this.locked || this.player.following) return;
     if (e.button === 0 && !this.look?.press('mouse'))
       this.thrustRequested = true;
     else if (e.button === 2) this.aimMouse = true;
@@ -343,10 +348,15 @@ export class PlayerInput {
 
   // The wheel steps the quick slot selection, down to the next, up to the
   // last. A notch steps once; a touchpad's small scrolls add up to a step.
+  // While following a creature it zooms the orbit instead.
   private onWheel = (e: WheelEvent): void => {
     const player = this.player;
     if (!this.locked || player.dead || player.mouseFree || e.deltaY === 0)
       return;
+    if (player.following) {
+      player.follow.zoom(e);
+      return;
+    }
     const notch =
       e.deltaMode !== WheelEvent.DOM_DELTA_PIXEL ||
       Math.abs(e.deltaY) >= WHEEL_STEP;
@@ -361,6 +371,10 @@ export class PlayerInput {
   private onKeyDown = (e: KeyboardEvent): void => {
     const player = this.player;
     if (player.dead) return;
+    if (player.following) {
+      if (e.code === 'KeyM' && !e.repeat) player.stopFollowing(true);
+      return;
+    }
     this.usingPad = false;
     const quick = QUICK_KEYS.indexOf(e.code);
     if (quick >= 0) {
@@ -387,6 +401,9 @@ export class PlayerInput {
       this.downHeld = true;
       if (!e.repeat) player.toggleCrouch();
     } else if (e.code === 'KeyF') player.toggleFlashlight();
+    else if (e.code === 'KeyM') {
+      if (player.godMode && !e.repeat) player.followNext();
+    }
   };
 
   private onKeyUp = (e: KeyboardEvent): void => {

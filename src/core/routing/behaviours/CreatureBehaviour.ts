@@ -45,11 +45,8 @@ export class CreatureBehaviour implements IBehaviour {
         vitals &&
         bleeding.update(delta, vitals.health.share, creature.dead)
       )
-        creature.bleed(bleeding.settings.trickle);
-      if (vitals) {
-        const { share } = vitals.health;
-        movement.pace = hurtPace(share, !!bleeding?.flowing(share));
-      }
+        creature.bleed(bleeding.settings.trickle, true);
+      if (vitals) movement.pace = hurtPace(vitals.health.share);
       movement.update(delta);
       vitals?.update(delta);
       movement.applyTo(creature.transform);

@@ -9,6 +9,7 @@ import { ChainLayer } from './ChainLayer';
 import { ClipPlayer } from './ClipPlayer';
 import { FootIKLayer } from './FootIKLayer';
 import { buildHitCapsules } from './HitCapsules';
+import { MassCentre, buildMassCentre } from './MassCentre';
 import { LookAtLayer } from './LookAtLayer';
 import { PoseSchedule } from './PoseSchedule';
 import { PoseStore } from './PoseStore';
@@ -50,6 +51,7 @@ export class SkinnedModel {
 
   private bufferCapacity = 0;
   private capsules: Float32Array | null = null;
+  private mass: MassCentre | null = null;
   /** Whether `previousJointBuffer` equals `jointBuffer`. */
   private previousInSync = false;
   private preparedFrame = -1;
@@ -57,6 +59,14 @@ export class SkinnedModel {
   /** A capsule per joint round the body it drives, in bind space. See buildHitCapsules. */
   get hitCapsules(): Float32Array {
     return (this.capsules ??= buildHitCapsules(
+      this.poses.skeleton,
+      this.primitives.map((p) => p.geometry)
+    ));
+  }
+
+  /** The middle of the body's mass in bind space. See buildMassCentre. */
+  get massCentre(): MassCentre {
+    return (this.mass ??= buildMassCentre(
       this.poses.skeleton,
       this.primitives.map((p) => p.geometry)
     ));

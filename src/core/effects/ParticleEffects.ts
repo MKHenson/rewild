@@ -24,6 +24,23 @@ export const PARTICLE_EFFECTS: Record<string, ParticleEffect> = {
     spin: 0.15,
     underSea: true,
   },
+  /** The trail a creature leaves while it keeps bleeding: small clouds that
+   *  thin out soon, laid often enough to join up behind a fast swimmer. */
+  'blood-trail': {
+    texture: 'water-spray',
+    count: [2, 3],
+    lifetime: [2, 3.5],
+    size: [0.4, 1.4],
+    spread: 0.15,
+    speed: [0.05, 0.2],
+    drag: 1,
+    lift: -0.02,
+    color: [0.35, 0.02, 0.02],
+    opacity: 0.5,
+    glow: 0.5,
+    spin: 0.15,
+    underSea: true,
+  },
 };
 
 /**

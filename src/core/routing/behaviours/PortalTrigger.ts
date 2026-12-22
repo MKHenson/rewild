@@ -47,9 +47,11 @@ export class PortalTrigger implements IBehaviour {
     const data = asset.stateMachine?.data as StateMachineData | undefined;
     if (!data?.gameManager) return;
 
+    // The camera is away from the body while following a creature.
+    const following = data.player.following;
     const eye = data.renderer.camera.camera.transform.position;
-    asset.tick(delta, eye);
-    if (!asset.targetLevel) return;
+    asset.tick(delta, eye, following);
+    if (!asset.targetLevel || following) return;
 
     const touch = asset.radius + TOUCH_MARGIN;
     const centre = asset.transform.position;

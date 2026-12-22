@@ -56,7 +56,7 @@ export class Seek implements IMovementMode {
     }
     const found = this.flee
       ? this.findThreat(system)
-      : system.world.playerPosition(this.watched);
+      : system.world.playerSeen(this.watched);
     if (!found) {
       this.engaged = false;
       this.seen = false;

@@ -52,6 +52,8 @@ const LONE_SPLASH_GAP = 1.5;
 const SPLASH_LENGTH = 6;
 const SPLASH_SPEED = 8;
 
+const _bleedAt = new Vector3();
+
 /** The world as creatures read it in game. */
 export function createCreatureWorld(data: StateMachineData): CreatureWorld {
   const terrain = data.renderer.terrainRenderer;
@@ -68,6 +70,11 @@ export function createCreatureWorld(data: StateMachineData): CreatureWorld {
       getWaterTypeIndex(resolveClimatePreset(terrain.climatePreset), name),
     playerPosition: (out: Vector3) => {
       if (!player?.asset) return false;
+      out.copy(player.asset.transform.position);
+      return true;
+    },
+    playerSeen: (out: Vector3) => {
+      if (!player?.asset || player.following) return false;
       out.copy(player.asset.transform.position);
       return true;
     },
@@ -99,6 +106,7 @@ export class Creature extends SkinnedAsset implements Damageable {
   calls: Calls | null = null;
   bleeding: Bleeding | null = null;
   private bloodEffect: ParticleEffect | null = null;
+  private trailEffect: ParticleEffect | null = null;
   /** When it breaks the surface, if it swims. */
   splash: SurfaceSplash | null = null;
   /** Foam it churns where it breaks the surface; swimmers only. */
@@ -254,8 +262,12 @@ export class Creature extends SkinnedAsset implements Damageable {
         const effect = PARTICLE_EFFECTS[bleed.effect];
         if (!effect)
           throw new Error(`No particle effect '${bleed.effect}' to bleed.`);
+        const trail = bleed.trail ? PARTICLE_EFFECTS[bleed.trail] : effect;
+        if (!trail)
+          throw new Error(`No particle effect '${bleed.trail}' to bleed.`);
         this.bleeding = new Bleeding(bleed);
         this.bloodEffect = effect;
+        this.trailEffect = trail;
       }
       this.movement.threat = this.threat;
       this.movement.sounds = data.gameManager.creatureSounds;
@@ -403,17 +415,13 @@ export class Creature extends SkinnedAsset implements Damageable {
   }
 
   /** Bleeds a cloud `share` the size of a wound's. */
-  bleed(share: number): void {
-    const { bleeding, bloodEffect, game, movement } = this;
-    if (!bleeding || !bloodEffect || !game || !movement) return;
+  bleed(share: number, trail = false): void {
+    const { bleeding, game, movement } = this;
+    const effect = trail ? this.trailEffect : this.bloodEffect;
+    if (!bleeding || !effect || !game || !movement) return;
     const scale = bleeding.settings.size * share * this.transform.scale.x;
-    game.renderer.particles.burst(
-      bloodEffect,
-      movement.x,
-      movement.y,
-      movement.z,
-      scale
-    );
+    const at = this.skinned.bodyCentre(_bleedAt);
+    game.renderer.particles.burst(effect, at.x, at.y, at.z, scale);
   }
 
   /** Does nothing in the editor. */

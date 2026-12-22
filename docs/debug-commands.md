@@ -539,6 +539,9 @@ setHunger(10); // 0..100
 setStamina(0); // 0..100; empty exhausts the player, as running it down does
 godMode(); // toggles god mode: fly where you look at 3x walking pace (Shift faster, Space up, C down), hunger and oxygen hold
 godMode(false); // off
+followCam(); // orbits the camera round the nearest creature or whole school, in god mode, hidden from creatures; look orbits, the wheel zooms; again follows the next
+followCam(false); // back to the body, as it was; M in god mode follows the nearest creature, and M or Escape while following goes back in god mode
+followCamEase(1); // seconds the follow cam takes to settle on the look, the zoom and the creature; default 0.5, 0 is exact
 setOxygen(30); // 0..100
 setBodyTemperature(0.8); // -1 really cold .. 1 really hot, held until released
 setBodyTemperature('weather'); // lets it follow the weather again

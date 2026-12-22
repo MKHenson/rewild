@@ -31,9 +31,9 @@ export class ViewportStateMachine extends Component<Props> {
     const [loading, setLoading] = this.useState(true);
 
     let location: LocationPanel | null = null;
-    // Where the player is, shown while god mode is on.
+    // Where the player is, shown while god mode is on and not following.
     const syncLocation = () => {
-      const on = this.player.godMode;
+      const on = this.player.godMode && !this.player.following;
       if (on === !!location?.parentElement) return;
       if (!on) {
         location!.remove();

@@ -135,8 +135,11 @@ export class PortalAsset extends Asset3D implements IActionTarget {
     }
   }
 
-  /** Opens or closes the portal by how near `eye` is, `seconds` after the last tick. */
-  tick(seconds: number, eye: Point): void {
+  /**
+   * Opens or closes the portal by how near `eye` is, `seconds` after the last
+   * tick. `hideMarker` keeps the waypoint marker off screen.
+   */
+  tick(seconds: number, eye: Point, hideMarker = false): void {
     const distance = eye.distanceTo(this.transform.position);
     // A locked portal acts as if the player is out of range, so it closes and stays closed.
     const reach = this.locked ? Infinity : distance;
@@ -152,7 +155,7 @@ export class PortalAsset extends Asset3D implements IActionTarget {
     arcs.spawning = this.opening.openness > 0;
     arcs.rate = this.opening.isChanging ? POWERING_RATE : 1;
     this.applyOpening();
-    this.applyMarker(distance);
+    this.applyMarker(hideMarker ? 0 : distance);
   }
 
   // Keeps the marker a steady size on screen and fades it out as the player nears.

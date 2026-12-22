@@ -805,7 +805,7 @@ export class MovementSystem {
   /** Alarms it at the player by its `skittish` chance as they come close. */
   private startle(): void {
     const { skittish } = this.settings;
-    if (!skittish || !this.world.playerPosition(_player)) return;
+    if (!skittish || !this.world.playerSeen(_player)) return;
     const distance = this.distanceTo(_player.x, _player.y, _player.z);
     if (distance > skittish.distance) {
       if (distance > skittish.distance * SKITTISH_RESET)
@@ -832,7 +832,7 @@ export class MovementSystem {
       this.untouched = Math.max(0, this.untouched - dt);
       return;
     }
-    if (!this.world.playerPosition(_player)) return;
+    if (!this.world.playerSeen(_player)) return;
     const gap = this.bodyOffset(_player);
     if (gap < 0) return;
     const body = this.settings.body!;
@@ -925,7 +925,7 @@ export class MovementSystem {
    *  `keepClear` is set, as far as its habitat allows. */
   private clearPlayer(): void {
     const body = this.settings.body;
-    if (!this.keepClear || !body || !this.world.playerPosition(_player)) return;
+    if (!this.keepClear || !body || !this.world.playerSeen(_player)) return;
     let gap = this.bodyOffset(_player);
     let ox = _offset.x;
     const oy = _offset.y;

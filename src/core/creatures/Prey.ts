@@ -64,13 +64,20 @@ export interface Taste {
   carrion?: { appetite: number };
 }
 
-/** How keen a predator is on `prey`, by its appetite and taste. */
+/** How many times keener a predator is on prey of a kind it hunts for each
+ *  share of its health the prey has lost: half its health makes it 2.5
+ *  times as keen. */
+export const HURT_APPETITE = 3;
+
+/** How keen a predator is on `prey`, by its appetite, the prey's hurt and
+ *  its taste. */
 export function keenness(
   prey: Prey,
   appetite: Appetite,
   taste: Taste | null
 ): number {
   let keen = appetite[prey.kind] ?? 0;
+  if (keen > 0 && prey.hurt) keen *= 1 + HURT_APPETITE * prey.hurt(0);
   if (!taste) return keen;
   const { wounded } = taste;
   const bloodied = wounded?.appetite[prey.kind];

@@ -129,6 +129,24 @@ export class SkinnedInstance {
   }
 
   /**
+   * The middle of the body's mass in world space, in the pose the renderer
+   * last built, wherever the model's pivot.
+   */
+  bodyCentre(out: Vector3): Vector3 {
+    const { jointMatrices, jointCount } = this.model.poses;
+    if (jointCount === 0) return this.transform.getWorldPosition(out);
+    const centre = this.model.massCentre;
+    _skin.multiplyMatrices(
+      this.transform.matrixWorld,
+      _joint.fromArray(
+        jointMatrices,
+        (this.slot * jointCount + centre.joint) * 16
+      )
+    );
+    return out.set(centre.x, centre.y, centre.z).applyMatrix4(_skin);
+  }
+
+  /**
    * How far along the world stroke from `a` to `b`, 0 to 1, it first comes within
    * `reach` metres of the body, or −1 when it misses. The body is a capsule
    * per bone, in the pose the renderer last built.
