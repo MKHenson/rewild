@@ -354,6 +354,7 @@
     {
       "name": "stream-fall",
       "files": ["audio/water/stream-fall.ogg"],
+      "gain": [2, 2],
       "loop": true,
       "source": "Soundly",
       "license": "Soundly"
