@@ -119,6 +119,24 @@ describe('Leap', () => {
     expect(bottom).toBeGreaterThanOrEqual(-8 + 1 + 6 * 0.25 - 1e-6);
   });
 
+  it('aimed, rises from where it is and keeps its stroke in the air', () => {
+    const { system, splashes, run } = setup();
+    const leap = new Leap({ ...LEAP, stroke: 1, pitchRate: 4, clear: 5 });
+    leap.aim(1);
+    expect(system.perform(leap)).toBe(true);
+    expect(leap.phase).toBe('rise');
+    let bottom = Infinity;
+    let stroke = 1;
+    run(20, () => {
+      bottom = Math.min(bottom, system.y);
+      if (leap.phase === 'air') stroke = Math.min(stroke, system.strokeGain);
+    });
+    expect(bottom).toBeGreaterThan(-3.1);
+    expect(stroke).toBe(1);
+    expect(splashes.length).toBe(2);
+    expect(splashes[0][0]).toBeLessThan(4);
+  });
+
   it('does not leap toward the shore', () => {
     const { system, leap } = setup(20, 20);
     expect(system.perform(leap)).toBe(false);

@@ -218,6 +218,7 @@ describe('getClimatePalette', () => {
       'marble_cliff_05',
       'snow_field_aerial',
       'aerial_beach_01',
+      'rocky_mud',
     ]);
   });
 

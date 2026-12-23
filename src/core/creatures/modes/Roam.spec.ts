@@ -132,6 +132,21 @@ describe('Roam', () => {
     }
     expect(levels.size).toBe(members.length);
   });
+
+  it('settles back to its level without the group bobbing as one', () => {
+    const { members, run } = setup(9);
+    run(20);
+    for (const m of members) m.y += 2;
+    run(30);
+    let peak = 0;
+    for (let t = 0; t < 10; t += 1) {
+      run(1);
+      let climb = 0;
+      for (const m of members) climb += m.verticalSpeed / members.length;
+      peak = Math.max(peak, Math.abs(climb));
+    }
+    expect(peak).toBeLessThan(0.05);
+  });
 });
 
 describe('Roam with a long glide', () => {

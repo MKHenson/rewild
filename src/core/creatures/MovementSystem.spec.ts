@@ -59,6 +59,32 @@ function setup(habitat: Habitat = anywhere, modes = [new GoalMode('a')]) {
 }
 
 describe('MovementSystem', () => {
+  it('is carried at the mouth of its captor, its modes let go, until it is freed', () => {
+    const { system, modes, run } = setup();
+    modes[0].goalX = 20;
+    run(0.5);
+    expect(system.activeMode).toBe('a');
+    let holding = true;
+    system.captor = {
+      mouth: (out) => {
+        if (!holding) return false;
+        out.set(5, -2, 7);
+        return true;
+      },
+      across: () => 1.2,
+    };
+    run(1);
+    expect([system.x, system.y, system.z]).toEqual([5, -2, 7]);
+    expect(system.heading).toBe(1.2);
+    expect(system.activeMode).toBeNull();
+    expect(modes[0].exited).toBe(1);
+    holding = false;
+    run(0.5);
+    expect(system.captor).toBeNull();
+    expect(system.activeMode).toBe('a');
+    expect(system.x).toBeGreaterThan(5);
+  });
+
   it('gives control to the top-scoring mode, entering and exiting once', () => {
     const low = new GoalMode('low');
     const high = new GoalMode('high');

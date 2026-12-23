@@ -21,6 +21,7 @@ import {
   GROUP_HUNGRY,
   Hunt,
   PACK_ANSWER,
+  RUN_READY,
   SNATCH_RADIUS,
   groupFullness,
   packPrey,
@@ -275,6 +276,304 @@ describe('Hunt', () => {
     expect(top).toBeGreaterThan(-2);
     run(1);
     expect(system.rise).toBe(0);
+  });
+
+  it('keeps under its easy speed between runs, and gets its breath back before it charges', () => {
+    const world = new TestWorld();
+    const mode = new Hunt({ ...HUNT, speed: 4 }, BITE, WORLD_DAMAGE);
+    const system = new MovementSystem(
+      { ...SETTINGS, stamina: { easy: 2, sprint: 1, recover: 4 } },
+      { swims: true, canBe: () => true },
+      world,
+      [mode],
+      new TestAnimator(),
+      () => 0.5
+    );
+    system.place(0, 0, 0, 0);
+    mode.fullness = 0;
+    world.prey.add(new TestPrey('fish', [[20, 0, 0]], 10000));
+    system.stamina = 0;
+    let fastest = 0;
+    let charged = Infinity;
+    for (let t = 0; t < 20 && charged === Infinity; t += 0.05) {
+      system.update(0.05);
+      if (mode.phase === 'place' || mode.phase === 'turn')
+        fastest = Math.max(fastest, system.speed);
+      if (mode.phase === 'run') charged = system.stamina;
+    }
+    expect(fastest).toBeLessThanOrEqual(2);
+    expect(charged).toBeGreaterThanOrEqual(RUN_READY);
+  });
+
+  describe('sated', () => {
+    it('takes another of a school after a kill until it is sated', () => {
+      const run = (sated?: number) => {
+        const { world, mode, run } = setup(undefined, { ...HUNT, sated });
+        const school = new TestPrey('fish', [
+          [8, 0, 0],
+          [8, 0, 1],
+          [8, 0, -1],
+        ]);
+        world.prey.add(school);
+        run(20, () => mode.kills > 0);
+        run(0.1);
+        return mode;
+      };
+      expect(run().phase).toBe('rest');
+      const hungry = run(0.9);
+      expect(hungry.phase).not.toBe('rest');
+      expect(hungry.prey).not.toBeNull();
+    });
+
+    it('makes more runs past its last until it is sated', () => {
+      const { world, mode, run } = setup(undefined, {
+        ...HUNT,
+        runs: 1,
+        sated: 0.5,
+      });
+      world.prey.add(new TestPrey('fish', [[8, 0, 0]], 10000));
+      let rested = false;
+      run(30, () => {
+        if (mode.prey && mode.phase === 'rest') rested = true;
+        return false;
+      });
+      expect(rested).toBe(false);
+      expect(mode.prey).not.toBeNull();
+      expect(mode.phase).not.toBe('rest');
+    });
+  });
+
+  describe('breach', () => {
+    const BREACH: HuntSettings = {
+      ...HUNT,
+      breach: {
+        chance: 1,
+        steep: 0,
+        surface: 1,
+        depth: 8,
+        under: 1,
+        distance: 8,
+        leap: {
+          speed: 6,
+          angle: 0.6,
+          depth: 2,
+          steep: { chance: 0, angle: 1.3 },
+          pitchRate: 4,
+          clear: 4,
+          stroke: 1,
+        },
+      },
+    };
+    const under: Habitat = {
+      swims: true,
+      canBe: () => true,
+      surface: () => 0,
+      heightRange: (_x, _z, out: HeightRange) => {
+        out.min = -10;
+        out.max = -3;
+        return true;
+      },
+    };
+
+    function breacher(preyY: number, steep = 0) {
+      const breach = { ...BREACH.breach!, steep };
+      breach.leap = { ...breach.leap, stroke: 1.5 };
+      const hunter = setup(under, { ...BREACH, breach });
+      hunter.world.height = () => -20;
+      hunter.system.place(0, -4, 0, 0);
+      hunter.world.prey.add(new TestPrey('fish', [[0, preyY, 8]], 1));
+      let top = -Infinity;
+      let leapt = false;
+      let stroke = 1;
+      let strongest = 0;
+      let steepest = 0;
+      hunter.run(30, () => {
+        const { system, mode } = hunter;
+        top = Math.max(top, system.y);
+        if (system.action === mode.breach) {
+          leapt = true;
+          stroke = Math.min(stroke, system.strokeGain);
+          strongest = Math.max(strongest, system.strokeGain);
+          steepest = Math.max(steepest, system.pitch);
+        }
+        return mode.kills > 0;
+      });
+      return { ...hunter, top, leapt, stroke, strongest, steepest };
+    }
+
+    it('leaps out of the water at prey near the surface from under it, swimming as it flies', () => {
+      const { mode, top, leapt, stroke } = breacher(-0.3);
+      expect(leapt).toBe(true);
+      expect(top).toBeGreaterThan(0);
+      expect(stroke).toBe(1);
+      expect(mode.kills).toBe(1);
+    });
+
+    it('steeply, keeps deep under its prey and launches straight up at it, beating hard', () => {
+      const { mode, leapt, steepest, strongest } = breacher(-0.3, 1);
+      expect(leapt).toBe(true);
+      expect(mode.breach!.leap.steep).toBe(true);
+      expect(steepest).toBeCloseTo(1.3);
+      expect(strongest).toBe(1.5);
+      expect(mode.kills).toBe(1);
+    });
+
+    function grabber(hold: number) {
+      const breach = { ...BREACH.breach!, hold };
+      const jaws: AttackSettings = {
+        ...BITE,
+        grab: {
+          size: 5,
+          chance: 0,
+          mouth: 1,
+          hold: [8, 8],
+          distance: [20, 20],
+          speed: 3,
+          every: [1, 1],
+          struggle: 0,
+          cooldown: 60,
+        },
+      };
+      const hunter = setup(under, { ...BREACH, breach }, jaws);
+      hunter.world.height = () => -20;
+      hunter.system.place(0, -4, 0, 0);
+      const diver = new TestHeldPrey('fish', [[0, -0.3, 8]], 1000);
+      hunter.world.prey.add(diver);
+      let heldInAir = false;
+      let lifted = -Infinity;
+      for (let t = 0; t < 30; t += 0.05) {
+        hunter.system.update(0.05);
+        diver.follow();
+        const { leap } = hunter.mode.breach!;
+        if (hunter.system.action && diver.captor) {
+          lifted = Math.max(lifted, diver.members[0].y);
+          if (leap.phase === 'air') heldInAir = true;
+        }
+        if (heldInAir && !hunter.system.action) break;
+      }
+      return { ...hunter, diver, heldInAir, lifted };
+    }
+
+    it('grabs what it bites through a breach whatever its grab chance, and throws it at the top', () => {
+      const { mode, diver, heldInAir, lifted } = grabber(0);
+      expect(heldInAir).toBe(true);
+      expect(lifted).toBeGreaterThan(0);
+      expect(diver.captor).toBeNull();
+      expect(mode.phase).not.toBe('drag');
+    });
+
+    it('by its hold chance keeps hold once back in the water, and drags it off', () => {
+      const { mode, diver, heldInAir } = grabber(1);
+      expect(heldInAir).toBe(true);
+      expect(diver.captor).not.toBeNull();
+      expect(mode.phase).toBe('drag');
+    });
+
+    it('leads prey on the move, leaping at where it will be', () => {
+      const hunter = setup(under, {
+        ...BREACH,
+        breach: { ...BREACH.breach!, steep: 1 },
+      });
+      hunter.world.height = () => -20;
+      hunter.system.place(0, -4, 0, 0);
+      const fish = new TestPrey('fish', [[-6, -0.3, 8]], 1000);
+      hunter.world.prey.add(fish);
+      const at = fish.members[0];
+      let leaptAt: number[] | null = null;
+      for (let t = 0; t < 30 && !leaptAt; t += 0.05) {
+        hunter.system.update(0.05);
+        at.x += 2 * 0.05;
+        if (hunter.system.action === hunter.mode.breach)
+          leaptAt = [hunter.system.x, at.x];
+      }
+      expect(leaptAt).not.toBeNull();
+      expect(leaptAt![0]).toBeGreaterThan(leaptAt![1]);
+    });
+
+    it('does not leap at prey deep under the surface', () => {
+      const { leapt, top } = breacher(-4);
+      expect(leapt).toBe(false);
+      expect(top).toBeLessThan(0);
+    });
+  });
+
+  describe('rise', () => {
+    const RISE: HuntSettings = {
+      ...HUNT,
+      rise: {
+        every: [1, 1],
+        day: 0,
+        depth: [0.3, 3],
+        meal: 0.05,
+        leap: {
+          speed: 3,
+          angle: 1,
+          depth: 1,
+          pitchRate: 6,
+          clear: 2,
+          stroke: 1,
+        },
+      },
+    };
+
+    function riser(morning: boolean, settings = RISE) {
+      const hunter = setup(
+        {
+          swims: true,
+          canBe: () => true,
+          surface: () => 0,
+          heightRange: (_x, _z, out: HeightRange) => {
+            out.min = -4;
+            out.max = -0.5;
+            return true;
+          },
+        },
+        settings
+      );
+      hunter.world.height = () => -5;
+      hunter.world.morning = morning;
+      hunter.system.place(0, -1, 0, 0);
+      let top = -Infinity;
+      let steepest = 0;
+      let strongest = 0;
+      hunter.run(5, () => {
+        const { system, mode } = hunter;
+        top = Math.max(top, system.y);
+        strongest = Math.max(strongest, system.strokeGain);
+        if (system.action && mode.rise!.leap.phase === 'air')
+          steepest = Math.max(steepest, system.pitch);
+        return false;
+      });
+      return { ...hunter, top, steepest, strongest };
+    }
+
+    it('leaps at an insect in the morning, and it fills it a little', () => {
+      const { mode, top } = riser(true);
+      expect(top).toBeGreaterThan(0);
+      expect(mode.fullness).toBeGreaterThan(0.09);
+      expect(mode.prey).toBeNull();
+    });
+
+    it('by its steep chance launches straight up, beating hard', () => {
+      const leap = {
+        ...RISE.rise!.leap,
+        steep: { chance: 1, angle: 1.4 },
+        stroke: 1.6,
+      };
+      const { steepest, strongest, top } = riser(true, {
+        ...RISE,
+        rise: { ...RISE.rise!, leap },
+      });
+      expect(top).toBeGreaterThan(0);
+      expect(steepest).toBeCloseTo(1.4);
+      expect(strongest).toBe(1.6);
+    });
+
+    it('rises by its day share outside the morning', () => {
+      const { mode, top } = riser(false);
+      expect(top).toBeLessThan(0);
+      expect(mode.fullness).toBe(0);
+    });
   });
 
   it('gives up as its prey leaves the water', () => {
@@ -780,10 +1079,10 @@ describe('Hunt with a grab', () => {
     },
   };
 
-  function grabSetup() {
+  function grabSetup(attack = GRAB, bodyFood = 0) {
     const world = new TestWorld();
     const animator = new TestAnimator();
-    const mode = new Hunt({ ...HUNT, runs: 4 }, GRAB, WORLD_DAMAGE);
+    const mode = new Hunt({ ...HUNT, runs: 4 }, attack, WORLD_DAMAGE);
     const system = new MovementSystem(
       SETTINGS,
       { swims: true, canBe: () => true },
@@ -794,7 +1093,7 @@ describe('Hunt with a grab', () => {
     );
     system.place(0, 0, 0, 0);
     mode.fullness = 0;
-    const prey = new TestHeldPrey('fish', [[10, 0, 0]], 100);
+    const prey = new TestHeldPrey('fish', [[10, 0, 0]], 100, bodyFood);
     world.prey.add(prey);
     const run = (seconds: number, until?: () => boolean) => {
       for (let t = 0; t < seconds; t += 0.05) {
@@ -833,6 +1132,54 @@ describe('Hunt with a grab', () => {
     run(20, () => (dragged = mode.phase === 'drag'));
     expect(dragged).toBe(false);
     expect(prey.blows.length).toBeGreaterThan(5);
+  });
+
+  it('holds other prey at its bite, across its jaws, and the player at its mouth', () => {
+    const bite = { ...GRAB, grab: { ...GRAB.grab!, bite: 0.4, biteDrop: 0 } };
+    const fish = grabSetup(bite);
+    fish.run(15, () => fish.mode.phase === 'drag');
+    fish.run(0.1);
+    const { system } = fish;
+    const at = fish.prey.members[0];
+    expect(Math.hypot(at.x - system.x, at.z - system.z)).toBeCloseTo(0.4);
+    expect(fish.prey.captor!.across!()).toBeCloseTo(
+      system.heading + Math.PI / 2
+    );
+
+    const world = new TestWorld();
+    const mode = new Hunt({ ...HUNT, prey: { player: 1 } }, bite, WORLD_DAMAGE);
+    const hunter = new MovementSystem(
+      SETTINGS,
+      { swims: true, canBe: () => true },
+      world,
+      [mode],
+      new TestAnimator(),
+      () => 0.5
+    );
+    hunter.place(0, 0, 0, 0);
+    mode.fullness = 0;
+    const player = new TestHeldPrey('player', [[10, 0, 0]], 100);
+    world.prey.add(player);
+    for (let t = 0; t < 15 && mode.phase !== 'drag'; t += 0.05) {
+      hunter.update(0.05);
+      player.follow();
+    }
+    hunter.update(0.05);
+    player.follow();
+    const held = player.members[0];
+    expect(mode.phase).toBe('drag');
+    expect(Math.hypot(held.x - hunter.x, held.z - hunter.z)).toBeCloseTo(1);
+  });
+
+  it('with a fatal grab, lets go of a dead body and feeds on it', () => {
+    const fatal = { ...GRAB, grab: { ...GRAB.grab!, fatal: true } };
+    const { mode, prey, run } = grabSetup(fatal, 3);
+    run(15, () => mode.phase === 'drag');
+    run(5, () => mode.phase !== 'drag');
+    expect(prey.captor).toBeNull();
+    expect(prey.health[0]).toBeLessThanOrEqual(0);
+    expect(mode.kills).toBe(1);
+    expect(mode.phase).toBe('feed');
   });
 
   it('lets go once its prey struggles free', () => {

@@ -1,5 +1,10 @@
 import { Vector3 } from 'rewild-common';
-import { Threat, ThreatField, createThreatSample } from './Threats';
+import {
+  BELOW_BLIND,
+  Threat,
+  ThreatField,
+  createThreatSample,
+} from './Threats';
 
 function threat(x: number, fright = 1, present = true): Threat {
   return {
@@ -16,6 +21,27 @@ describe('ThreatField', () => {
     expect(new ThreatField().nearest(0, 0, 0, 10, createThreatSample())).toBe(
       false
     );
+  });
+
+  it('feels a predator under it as further off, but not the player', () => {
+    const under = (player: boolean): Threat => ({
+      fright: 1,
+      player,
+      position: (out: Vector3) => {
+        out.set(0, -6, 0);
+        return true;
+      },
+    });
+    const out = createThreatSample();
+    const predator = new ThreatField();
+    predator.add(under(false));
+    expect(predator.nearest(0, 0, 0, 10, out)).toBe(false);
+    expect(predator.nearest(0, 0, 0, 6 * (1 + BELOW_BLIND) + 0.1, out)).toBe(
+      true
+    );
+    const player = new ThreatField();
+    player.add(under(true));
+    expect(player.nearest(0, 0, 0, 10, out)).toBe(true);
   });
 
   it('finds the nearest threat inside the reach', () => {

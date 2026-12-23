@@ -5,6 +5,7 @@ import { BehaviourState } from 'rewild-routing';
 import { MovementSettings } from './CreaturePresets';
 import type { CreatureGroup } from './CreatureGroup';
 import { CreatureSounds, HIT_WATER_SPEED } from './CreatureSounds';
+import type { Captor } from './Grip';
 import { CreatureWorld, Habitat, HeightRange } from './Habitat';
 import { Threat } from './Threats';
 import type { Leap } from './actions/Leap';
@@ -95,6 +96,7 @@ const RIDE_REACH = 1.5;
 /** Seconds it takes to settle on the swell's height as it rides it. */
 const RIDE_SMOOTHING = 0.15;
 const _forward = new Vector3();
+const _held = new Vector3();
 const _range: HeightRange = { min: 0, max: 0 };
 const _player = new Vector3();
 /** Multiples of its `skittish` distance the player must go out to before
@@ -228,6 +230,8 @@ export class MovementSystem {
   beat = NaN;
   /** Hears an action's splashes. */
   onSplash: SplashListener | null = null;
+  /** What holds it in its jaws, carrying it at its mouth. */
+  captor: Captor | null = null;
   /** m/s it is knocked along by a blow, dying away. */
   knockX = 0;
   knockZ = 0;
@@ -299,6 +303,7 @@ export class MovementSystem {
     this.alarmTime = 0;
     this.blocked = false;
     this.stranded = false;
+    this.captor = null;
     this.active = null;
     this.endAction();
     this.wavesWanted = 0;
@@ -389,6 +394,7 @@ export class MovementSystem {
   die(): void {
     this.release();
     this.dead = true;
+    this.captor = null;
     this.stranded = false;
     this.alarmTime = 0;
     this.verticalSpeed = 0;
@@ -435,6 +441,7 @@ export class MovementSystem {
     this.dt = dt;
     if (this.wavesWanted !== 0) this.updateProbe();
     this.alarmTime = Math.max(0, this.alarmTime - dt);
+    if (this.carried()) return;
     this.stranded = this.habitat.stranded?.(this.x, this.z) ?? false;
     if (this.stranded) {
       this.endAction();
@@ -495,6 +502,30 @@ export class MovementSystem {
     if (typeof state.active === 'string')
       this.active = this.modes.find((m) => m.name === state.active) ?? null;
     this.halt();
+  }
+
+  /** Moves it to its captor's mouth while held, its modes and any action
+   *  let go. False once nothing holds it. */
+  private carried(): boolean {
+    const { captor } = this;
+    if (!captor) return false;
+    if (!captor.mouth(_held)) {
+      this.captor = null;
+      return false;
+    }
+    if (this.active || this.action) {
+      this.endAction();
+      this.release();
+    }
+    this.x = _held.x;
+    this.y = _held.y;
+    this.z = _held.z;
+    if (captor.across) this.heading = captor.across();
+    this.speed = 0;
+    this.verticalSpeed = 0;
+    this.pitch = 0;
+    this.halt();
+    return true;
   }
 
   private arbitrate(): void {

@@ -201,6 +201,10 @@ export interface HuntSettings {
   runTime: number;
   /** Runs one hunt makes at most. */
   runs: number;
+  /** Fullness, 0 to 1, under which neither a kill nor its last run ends its
+   *  hunt: it takes another of a school, or makes more runs, until it is
+   *  this full. Left out, either ends it. */
+  sated?: number;
   /** Seconds after a hunt before it looks again, picked at random in this range. */
   rest: [number, number];
   /** Locomotion set used during runs. */
@@ -225,6 +229,54 @@ export interface HuntSettings {
   bolt?: BoltSettings;
   /** How prey gets away from it, and its pack. */
   lose?: LoseSettings;
+  /** Its runs at prey near the surface may end in a leap out of the water.
+   *  Needs the water's surface. */
+  breach?: BreachSettings;
+  /** It leaps at insects on the surface between hunts. Needs the water's
+   *  surface. */
+  rise?: RiseSettings;
+}
+
+/**
+ * A run that leaps out of the water at prey near the surface from under it,
+ * biting as it passes. An arc aims from where it is at where the prey is,
+ * between its leap's `angle` and its `steep` angle. A steep breach keeps
+ * deep under the prey, then launches straight up at it at the `steep` angle.
+ */
+export interface BreachSettings {
+  /** Chance each run breaches. */
+  chance: number;
+  /** Chance a breach is steep. Needs the leap's `steep`. */
+  steep: number;
+  /** Metres under the surface its prey must be within. */
+  surface: number;
+  /** Metres under the surface it leaps from, at most. */
+  depth: number;
+  /** Metres under its prey it must be, at the least. */
+  under: number;
+  /** Metres across from its prey within which it leaps. */
+  distance: number;
+  /** Chance it keeps its hold on what its breach grabs once it is back in
+   *  the water, else it lets go at the top of the arc. A bite through a
+   *  breach always grabs prey that can be held, with the attack's `grab`. */
+  hold?: number;
+  leap: LeapSettings;
+}
+
+/**
+ * Leaps at an insect on the surface, as a trout rising to a fly, most often
+ * in the morning. Each fills it a little, and it rises only while not full.
+ */
+export interface RiseSettings {
+  /** Seconds between rises in the morning, picked in this range. */
+  every: [number, number];
+  /** Share of its morning rises it makes the rest of the day. */
+  day: number;
+  /** Metres under the surface it rises from, in this range. */
+  depth: [number, number];
+  /** Share of a full belly each insect gives. */
+  meal: number;
+  leap: LeapSettings;
 }
 
 /** A taste for hurt prey. */
@@ -298,6 +350,13 @@ export interface GrabSettings {
   mouth: number;
   /** Metres under its nose line it holds its prey. Left out, 0. */
   drop?: number;
+  /** Metres ahead of its pivot, and under its nose line, it holds prey
+   *  other than the player, across its jaws. Left out, `mouth` and `drop`. */
+  bite?: number;
+  biteDrop?: number;
+  /** What it holds, other than the player, dies of the hold as it lets go,
+   *  and lies there for it to feed on. */
+  fatal?: boolean;
   /** Seconds it holds on, picked in this range. */
   hold: [number, number];
   /** Metres away the spot it drags to lies, picked in this range. */
@@ -364,6 +423,9 @@ export interface MovementSettings {
   /** Share of its speeds it swims at its smallest size, easing to all of them
    *  at its largest. Left out, 1. */
   smallSpeed?: number;
+  /** Share of its run speed it sprints at its smallest size, easing to all
+   *  of it at its largest. Left out, `smallSpeed`. */
+  smallSprint?: number;
   /** A fright the player gives it as they come close, the smaller it is the
    *  likelier. */
   skittish?: SkittishSettings;
@@ -566,6 +628,14 @@ export interface LeapSettings {
   /** Chance, 0 to 1, a leap breaches near straight up at `angle` radians and
    *  falls back on its side. */
   steep?: { chance: number; angle: number };
+  /** Radians a second its pitch turns at as it runs up. Left out, 1.2. */
+  pitchRate?: number;
+  /** Metres ahead that must be inside its habitat. Left out, 30. */
+  clear?: number;
+  /** Times its stroke it beats at its top rate as it launches steep, from
+   *  its run up through the air. Set, it keeps its stroke through any other
+   *  leap; left out, its stroke fades in the air. */
+  stroke?: number;
 }
 
 /** Lifting the flukes out at the surface and bringing them down hard. */
@@ -793,6 +863,9 @@ export interface CreaturePreset {
   /** How far other creatures fear it from, as a share of their own fear of
    *  the player. Left out, they do not fear it. */
   fright?: number;
+  /** Share of its `fright` it gives at its smallest size, easing to all of
+   *  it at its largest. Left out, 1. */
+  smallFright?: number;
   /** The blow its hunt deals. */
   attack?: AttackSettings;
   /** Left out, a hurt creature always flees. */
@@ -902,6 +975,23 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           runs: 3,
           rest: [10, 25],
           pack: 15,
+          breach: {
+            chance: 0.5,
+            steep: 0.65,
+            surface: 3,
+            depth: 6,
+            under: 1,
+            distance: 5,
+            leap: {
+              speed: 6,
+              angle: 0.8,
+              depth: 2,
+              steep: { chance: 0, angle: 1.35 },
+              pitchRate: 5,
+              clear: 6,
+              stroke: 1.5,
+            },
+          },
         },
       },
     },
@@ -980,6 +1070,38 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           runTime: 4,
           runs: 2,
           rest: [15, 40],
+          breach: {
+            chance: 0.4,
+            steep: 0.7,
+            surface: 0.5,
+            depth: 2,
+            under: 0.3,
+            distance: 2,
+            leap: {
+              speed: 3.5,
+              angle: 0.9,
+              depth: 1,
+              steep: { chance: 0, angle: 1.4 },
+              pitchRate: 8,
+              clear: 2,
+              stroke: 1.6,
+            },
+          },
+          rise: {
+            every: [60, 150],
+            day: 0.1,
+            depth: [0.3, 1.5],
+            meal: 0.02,
+            leap: {
+              speed: 3.5,
+              angle: 1,
+              depth: 1,
+              steep: { chance: 0.85, angle: 1.4 },
+              pitchRate: 8,
+              clear: 1.5,
+              stroke: 1.6,
+            },
+          },
         },
       },
     },
@@ -1097,6 +1219,7 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
       body: { nose: 1.45, tail: 4.9, radius: 0.7 },
       nimble: 2,
       smallSpeed: 0.4,
+      smallSprint: 0.75,
       skittish: { distance: 6, chance: 0.4, time: [2, 4] },
       modes: {
         wander: {
@@ -1123,8 +1246,27 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           speed: 7,
           runTime: 4,
           runs: 4,
+          sated: 0.8,
           rest: [10, 20],
           locomotion: 'flee',
+          breach: {
+            chance: 0.5,
+            steep: 0.65,
+            surface: 6,
+            depth: 15,
+            under: 3,
+            distance: 12,
+            hold: 0.5,
+            leap: {
+              speed: 9,
+              angle: 0.6,
+              depth: 4,
+              steep: { chance: 0, angle: 1.35 },
+              pitchRate: 3.5,
+              clear: 15,
+              stroke: 1.4,
+            },
+          },
         },
         inspect: {
           level: [0.3, 1],
@@ -1168,6 +1310,7 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
     stranded: { act: 'flail', damage: 5 },
     death: { drift: 'sink', despawn: 120 },
     fright: 2.5,
+    smallFright: 0.3,
     attack: {
       meaning: 'bite',
       reach: 2,
@@ -1180,6 +1323,9 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
         chance: 0.5,
         mouth: 2,
         drop: 0.6,
+        bite: 1.1,
+        biteDrop: 0.35,
+        fatal: true,
         hold: [8, 12],
         distance: [20, 40],
         speed: 6,

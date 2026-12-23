@@ -41,6 +41,10 @@ export function createThreatSample(): ThreatSample {
 const _position = new Vector3();
 
 /** The threats creatures fear. Each registers itself while it is about. */
+/** How much less a creature feels a predator straight under it: it notices
+ *  it only within 1 / (1 + BELOW_BLIND) of its usual distance. */
+export const BELOW_BLIND = 1.5;
+
 export class ThreatField {
   private readonly threats: Threat[] = [];
 
@@ -58,7 +62,8 @@ export class ThreatField {
    * its fright, within `reach` × its fright. False when none is that near.
    * `ignore` is left out, so a predator does not fear itself, and so is any
    * threat that does not frighten `kind`, and the player with
-   * `predatorsOnly`.
+   * `predatorsOnly`. A predator under it is felt as further off the more it
+   * is under, by BELOW_BLIND.
    */
   nearest(
     x: number,
@@ -86,7 +91,9 @@ export class ThreatField {
         _position.y - y,
         _position.z - z
       );
-      const scaled = distance / threat.fright;
+      const under = threat.player ? 0 : Math.max(0, y - _position.y);
+      const blind = distance > 0 ? 1 + (BELOW_BLIND * under) / distance : 1;
+      const scaled = (distance * blind) / threat.fright;
       if (scaled >= reach || scaled >= best) continue;
       best = scaled;
       out.x = _position.x;

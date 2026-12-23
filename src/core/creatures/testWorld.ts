@@ -31,8 +31,13 @@ export class TestWorld implements CreatureWorld {
   /** Water type names by palette index. All the water is the first type. */
   palette: string[] = ['lake'];
   player: Vector3 | null = null;
+  morning = false;
   threats: ThreatField | null = null;
   prey = new PreyField();
+
+  isMorning(): boolean {
+    return this.morning;
+  }
 
   sampleHeight(x: number, z: number): number | null {
     return this.height(x, z);

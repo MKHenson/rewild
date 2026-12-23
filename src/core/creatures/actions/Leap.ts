@@ -48,7 +48,8 @@ type LeapPhase = 'dive' | 'rise' | 'air' | 'enter';
  * near straight up instead, holds its nose up as it rises, and tips over to
  * fall back on its side. It splashes as it breaks the surface and as it
  * comes back down. It holds its heading throughout, and leaps only where the
- * water ahead is its habitat.
+ * water ahead is its habitat. Aimed, it rises from where it is at the angle
+ * it is given, as at prey at the surface.
  */
 export class Leap implements BodyAction {
   phase: LeapPhase = 'dive';
@@ -62,26 +63,52 @@ export class Leap implements BodyAction {
   private angle = 0;
   /** The side a steep leap falls on, ±1. */
   private side = 1;
+  /** Radians nose up the next start rises at from where it is. NaN: it runs
+   *  up by its settings. */
+  private aimAngle = NaN;
+  private aimSteep = false;
 
   constructor(readonly settings: LeapSettings) {}
 
+  /** Makes the next start rise from where it is at `angle` radians nose up,
+   *  breaching steep with `steep`. */
+  aim(angle: number, steep = false): void {
+    this.aimAngle = angle;
+    this.aimSteep = steep;
+  }
+
   start(system: MovementSystem): boolean {
+    const aimed = !Number.isNaN(this.aimAngle);
+    const angle = this.aimAngle;
+    this.aimAngle = NaN;
     const surface = system.habitat.surface?.(system.x, system.z, system.probe);
     const ground = system.world.sampleHeight(system.x, system.z);
     if (surface == null || ground === null) return false;
-    const room = surface - ground - bedClearance(system);
-    this.runDepth = Math.min(this.settings.depth, room);
-    if (this.runDepth < MIN_RUN_DEPTH) return false;
+    if (aimed) {
+      if (system.y >= surface) return false;
+    } else {
+      const room = surface - ground - bedClearance(system);
+      this.runDepth = Math.min(this.settings.depth, room);
+      if (this.runDepth < MIN_RUN_DEPTH) return false;
+    }
     const sin = Math.sin(system.heading);
     const cos = Math.cos(system.heading);
-    for (let d = CLEAR_STEP; d <= CLEAR_AHEAD; d += CLEAR_STEP)
+    const clear = this.settings.clear ?? CLEAR_AHEAD;
+    const step = Math.min(CLEAR_STEP, clear);
+    for (let d = step; d <= clear; d += step)
       if (!system.habitat.canBe(system.x + sin * d, system.z + cos * d))
         return false;
     const { steep } = this.settings;
-    this.steep = !!steep && system.random() < steep.chance;
-    this.angle = this.steep ? steep!.angle : this.settings.angle;
+    if (aimed) {
+      this.steep = this.aimSteep;
+      this.angle = angle;
+    } else {
+      this.steep = !!steep && system.random() < steep.chance;
+      this.angle = this.steep ? steep!.angle : this.settings.angle;
+    }
     this.side = system.random() < 0.5 ? -1 : 1;
-    this.phase = system.y > surface - this.runDepth + 0.5 ? 'dive' : 'rise';
+    this.phase =
+      !aimed && system.y > surface - this.runDepth + 0.5 ? 'dive' : 'rise';
     this.timer = RUN_LIMIT;
     system.wantWaves(WAVES_ACTION, true);
     return true;
@@ -103,8 +130,17 @@ export class Leap implements BodyAction {
       const { settings } = this;
       const goal = diving ? settings.speed * 0.6 : settings.speed;
       const acceleration = system.settings.acceleration * BURST;
-      system.speed = Math.min(goal, system.speed + acceleration * dt);
-      turnPitch(system, diving ? -DIVE_PITCH : this.angle, dt);
+      const change = acceleration * dt;
+      system.speed =
+        system.speed > goal
+          ? Math.max(goal, system.speed - change)
+          : Math.min(goal, system.speed + change);
+      if (!diving && this.steep && settings.stroke) {
+        system.strokeGain = settings.stroke;
+        system.beat = Infinity;
+      }
+      const rate = settings.pitchRate ?? PITCH_RATE;
+      turnPitch(system, diving ? -DIVE_PITCH : this.angle, rate * dt);
       swim(system, dt);
       const floor = ground + bedClearance(system);
       if (system.y < floor) system.y = floor;
@@ -126,7 +162,8 @@ export class Leap implements BodyAction {
     if (this.phase === 'air') {
       this.up -= GRAVITY * dt;
       this.fly(system, dt);
-      system.strokeGain *= Math.exp(-dt / STROKE_EASE);
+      if (!this.settings.stroke)
+        system.strokeGain *= Math.exp(-dt / STROKE_EASE);
       if (system.y > surface || this.up >= 0) return true;
       system.onSplash?.(
         system.x,
@@ -136,6 +173,7 @@ export class Leap implements BodyAction {
       );
       this.phase = 'enter';
       this.timer = ENTRY_TIME;
+      system.beat = NaN;
       return true;
     }
 
@@ -184,12 +222,11 @@ export class Leap implements BodyAction {
 
 /** Metres it keeps its pivot over the bed through a leap. */
 function bedClearance(system: MovementSystem): number {
-  return 1 + system.length * 0.25;
+  return Math.min(1, system.length * 0.5) + system.length * 0.25;
 }
 
-/** Turns its pitch toward `target` at PITCH_RATE. */
-function turnPitch(system: MovementSystem, target: number, dt: number): void {
-  const step = PITCH_RATE * dt;
+/** Turns its pitch toward `target` by `step` radians at most. */
+function turnPitch(system: MovementSystem, target: number, step: number): void {
   const delta = target - system.pitch;
   system.pitch += Math.max(-step, Math.min(step, delta));
 }

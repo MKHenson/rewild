@@ -6,11 +6,14 @@ import type { BodyAction, MovementSystem } from './MovementSystem';
 export interface Captor {
   /** Where the held prey is pulled to, into `out`. False once it has let go. */
   mouth(out: Vector3): boolean;
+  /** Radians of heading a held body lies at. Left out, it keeps its own. */
+  across?(): number;
 }
 
 /** A creature's jaws: `reach` model metres ahead of its pivot along its
  *  nose, `drop` under that line and `side` toward its +X, sized by its
- *  scale. A hold elsewhere on its body, as a fin, works the same way. */
+ *  scale. A hold elsewhere on its body, as a fin, works the same way. With
+ *  `crosswise`, a held body lies across them. */
 export class Jaws implements Captor {
   holding = false;
 
@@ -20,8 +23,13 @@ export class Jaws implements Captor {
     private readonly drop: number,
     /** The mode that holds, so it lets go once another takes the body. */
     private readonly mode: string,
-    private readonly side = 0
+    private readonly side = 0,
+    private readonly crosswise = false
   ) {}
+
+  across(): number {
+    return this.system.heading + (this.crosswise ? Math.PI / 2 : 0);
+  }
 
   mouth(out: Vector3): boolean {
     const { system } = this;

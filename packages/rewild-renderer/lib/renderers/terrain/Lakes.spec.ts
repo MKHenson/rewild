@@ -234,7 +234,7 @@ describe('lake chunks', () => {
       );
       const texel = centre + centre * SIZE;
       let total = 0;
-      for (const material of ['aerial_rocks_01']) {
+      for (const material of ['rocky_mud']) {
         const c = palette.indexOf(material);
         if (c >= 0) total += splatWeightAt(splat, texel, c, SIZE * SIZE);
       }

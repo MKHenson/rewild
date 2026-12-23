@@ -39,6 +39,8 @@ export interface CreatureWorld {
   waterTypeIndex(name: WaterType['name']): number;
   /** The player's position into `out`; false when there is no player. */
   playerPosition(out: Vector3): boolean;
+  /** Whether it is morning, from dawn to noon. Left out, never. */
+  isMorning?(): boolean;
   /** The player's position into `out` for creatures to react to; false when
    *  there is no player or it is hidden. */
   playerSeen(out: Vector3): boolean;

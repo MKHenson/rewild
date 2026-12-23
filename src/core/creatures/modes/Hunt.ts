@@ -2,10 +2,16 @@ import { Vector3 } from 'rewild-common';
 import { BehaviourState } from 'rewild-routing';
 import { DEFAULT_SET } from '../../animation/AnimationController';
 import { Attack } from '../Attack';
+import { Leap } from '../actions/Leap';
 import { AttackSettings, HuntSettings } from '../CreaturePresets';
 import { Jaws } from '../Grip';
 import { DamageSource } from '../Health';
-import { IMovementMode, MovementSystem, wrapAngle } from '../MovementSystem';
+import {
+  BodyAction,
+  IMovementMode,
+  MovementSystem,
+  wrapAngle,
+} from '../MovementSystem';
 import type { CreatureGroup } from '../CreatureGroup';
 import {
   Appetite,
@@ -58,6 +64,41 @@ const SNATCH_RELEASE = 20;
  *  least. */
 const KNOCK_SHARE = 0.5;
 const KNOCK_MIN = 1;
+/** Radians off its prey within which a run may breach. */
+const BREACH_FACING = 0.3;
+/** Share of its easy speed it keeps under between runs, so it gets its
+ *  breath back. */
+const PACE_SHARE = 0.9;
+/** Stamina, 0 to 1, it waits to have back before it starts a run. */
+export const RUN_READY = 0.6;
+/** Seconds its read of its prey's velocity takes to settle, and m/s it
+ *  reads at most, as the member it runs at changes. */
+const TRACK_SMOOTHING = 0.3;
+const TRACK_MAX = 12;
+/** Damage that kills whatever it is dealt to. */
+const FATAL = 1e9;
+
+/** A leap a hunt makes, which calls `step` after each step of it. */
+export class HuntLeap implements BodyAction {
+  constructor(
+    readonly leap: Leap,
+    private readonly step: (dt: number, system: MovementSystem) => void
+  ) {}
+
+  start(system: MovementSystem): boolean {
+    return this.leap.start(system);
+  }
+
+  update(dt: number, system: MovementSystem): boolean {
+    const going = this.leap.update(dt, system);
+    this.step(dt, system);
+    return going;
+  }
+
+  end(system: MovementSystem): void {
+    this.leap.end(system);
+  }
+}
 
 /** A hunt members of one group share: the prey, and the side each takes. */
 export class PackHunt {
@@ -89,7 +130,9 @@ export type HuntPhase =
  * Hunts prey from the world's prey: after a rest it picks the prey it wants
  * most within reach and inside its habitat. Then, run by run, it moves fast to
  * a spot `standoff` metres from the prey on its own side, sweeps round to face
- * it, and charges the nearest member, attacking as it comes within reach. A
+ * it, and charges the nearest member, attacking as it comes within reach.
+ * With stamina, it keeps under its easy speed between runs and circles until
+ * it has RUN_READY of it back before it charges. A
  * run ends on a bite, as it passes its target, or on time. A kill, its last
  * run or losing the prey ends the hunt and starts a rest.
  *
@@ -127,6 +170,10 @@ export type HuntPhase =
  * `lose`, prey far enough from it and every hunter of its pack may get away:
  * the whole pack lets it go and leaves it be a while. `wounded` and
  * `carrion` add to its appetite for hurt prey and for bodies.
+ *
+ * With `breach`, a run from under prey near the surface may end in a leap out
+ * of the water at it, biting as it passes. With `rise`, it leaps at insects
+ * on the surface now and then while it rests, most often in the morning.
  */
 export class Hunt implements IMovementMode {
   readonly name = 'hunt';
@@ -162,7 +209,11 @@ export class Hunt implements IMovementMode {
   private readonly sample = createPreySample();
   private readonly centre = new Vector3();
   private wideRange: PreyRange | null = null;
+  /** The jaws it holds with now: at its `mouth` for the player, at its
+   *  `bite` for other prey. */
   private jaws: Jaws | null = null;
+  private playerJaws: Jaws | null = null;
+  private biteJaws: Jaws | null = null;
   /** Seconds until the next shake of what it holds. */
   private shakeTimer = 0;
   /** Seconds until it may grab again. */
@@ -179,6 +230,27 @@ export class Hunt implements IMovementMode {
   /** Its appetite at the growth it was last worked out for. */
   private sized: Appetite | null = null;
   private sizedGrowth = NaN;
+  /** Its leap at prey near the surface, and at an insect. */
+  readonly breach: HuntLeap | null = null;
+  readonly rise: HuntLeap | null = null;
+  /** This run may breach, and steeply. */
+  private breaching = false;
+  private breachSteep = false;
+  /** Where the member it runs at was last step, NaN before, and its
+   *  velocity across, so a breach leads it. */
+  private trackX = NaN;
+  private trackZ = 0;
+  private trackVX = 0;
+  private trackVZ = 0;
+  /** Where its breach would meet that member. */
+  private aheadX = 0;
+  private aheadZ = 0;
+  /** Seconds until it rises to an insect. NaN until its first look. */
+  private riseIn = NaN;
+  /** It lets go of what its breach grabbed at the top of the arc. */
+  private throwAtTop = false;
+  /** Its rise has broken the surface and taken the insect. */
+  private caught = false;
 
   constructor(
     readonly settings: HuntSettings,
@@ -186,6 +258,13 @@ export class Hunt implements IMovementMode {
     private readonly source: DamageSource
   ) {
     this.attack = new Attack(attack);
+    const { breach, rise } = settings;
+    if (breach)
+      this.breach = new HuntLeap(new Leap(breach.leap), (dt, system) =>
+        this.strikeInAir(dt, system)
+      );
+    if (rise)
+      this.rise = new HuntLeap(new Leap(rise.leap), () => this.catchInsect());
   }
 
   /** 1 empty to 0 full. */
@@ -268,6 +347,7 @@ export class Hunt implements IMovementMode {
       return this.join(system, pack) ? HUNT_SCORE : 0;
     }
     if (this.phase === 'rest') {
+      if (this.risesNow(system)) return 0;
       if (Number.isNaN(this.timer)) this.rest(system);
       this.timer -= dt;
       this.search -= dt;
@@ -516,7 +596,7 @@ export class Hunt implements IMovementMode {
   private place(system: MovementSystem): void {
     const { spotX, spotZ } = this;
     system.aimAt(this.centre.y);
-    this.head(system, this.bearing(system, spotX, spotZ), this.settings.speed);
+    this.head(system, this.bearing(system, spotX, spotZ), this.pace(system));
     const there = Math.hypot(system.x - spotX, system.z - spotZ) < AT_SPOT;
     if (there || this.timer <= 0) this.startTurn(system);
   }
@@ -524,12 +604,21 @@ export class Hunt implements IMovementMode {
   private turn(system: MovementSystem): void {
     const { centre } = this;
     const bearing = this.bearing(system, centre.x, centre.z);
-    if (Math.abs(bearing) < FACING || this.timer <= 0) {
+    const rested = !system.settings.stamina || system.stamina >= RUN_READY;
+    if (rested && (Math.abs(bearing) < FACING || this.timer <= 0)) {
       this.startRun(system);
       return;
     }
     system.aimAt(centre.y);
-    this.head(system, this.turnSign * Math.PI, this.settings.speed);
+    this.head(system, this.turnSign * Math.PI, this.pace(system));
+  }
+
+  /** m/s it moves at between runs: its hunting speed, kept under its easy
+   *  speed when it has stamina. */
+  private pace(system: MovementSystem): number {
+    const { stamina } = system.settings;
+    const { speed } = this.settings;
+    return stamina ? Math.min(speed, stamina.easy * PACE_SHARE) : speed;
   }
 
   /** Charges the nearest member without slowing, and starts its attack so
@@ -551,9 +640,15 @@ export class Hunt implements IMovementMode {
         : 0;
     this.lastDistance = sample.distance;
     const bearing = this.bearing(system, sample.x, sample.z);
-    system.aimAt(sample.y);
-    this.head(system, bearing, system.settings.runSpeed);
+    const deep = this.breaching && this.breachSteep;
+    system.aimAt(deep ? sample.y - this.settings.breach!.under * 2 : sample.y);
+    if (this.breaching) {
+      this.track(system);
+      const ahead = this.bearing(system, this.aheadX, this.aheadZ);
+      this.head(system, ahead, system.settings.runSpeed);
+    } else this.head(system, bearing, system.settings.runSpeed);
     const reach = this.reach(system);
+    if (this.breaching && this.breachAt(system)) return;
     if (
       attack.ready &&
       sample.distance - closing * attack.settings.hitAt <= reach
@@ -562,6 +657,134 @@ export class Hunt implements IMovementMode {
     const passed = Math.abs(bearing) > Math.PI / 2 && sample.distance > reach;
     if ((passed || this.timer <= 0) && !attack.attacking)
       this.startPlace(system);
+  }
+
+  /** Leaps at the member it runs at when it is under it, near enough and
+   *  facing it, and both are near the surface: steeply once nearly under
+   *  it, else in an arc. False when it does not. */
+  private breachAt(system: MovementSystem): boolean {
+    const { breach, sample, aheadX, aheadZ } = this;
+    const settings = this.settings.breach!;
+    const surface = system.habitat.surface?.(system.x, system.z, system.probe);
+    if (surface == null || !breach) return false;
+    const across = Math.hypot(aheadX - system.x, aheadZ - system.z);
+    const depth = surface - system.y;
+    if (across > settings.distance) return false;
+    if (surface - sample.y > settings.surface) return false;
+    if (depth > settings.depth) return false;
+    if (sample.y - system.y < settings.under) return false;
+    if (Math.abs(this.bearing(system, aheadX, aheadZ)) > BREACH_FACING)
+      return false;
+    const { angle, steep, pitchRate } = settings.leap;
+    const most = steep?.angle ?? angle;
+    const rise = sample.y - system.y;
+    if (this.breachSteep && steep) {
+      const turn = Math.max(0, most - system.pitch) / (pitchRate ?? 1.2);
+      const drift = rise / Math.tan(most) + system.speed * turn * 0.5;
+      if (across > drift + this.reach(system)) return false;
+      breach.leap.aim(most, true);
+    } else {
+      const aim = Math.atan2(rise, across);
+      breach.leap.aim(Math.max(angle, Math.min(most, aim)));
+    }
+    if (!system.perform(breach)) return false;
+    this.breaching = false;
+    return true;
+  }
+
+  /** Reads the velocity of the member it runs at, and puts where its breach
+   *  would meet it into `aheadX` and `aheadZ`. */
+  private track(system: MovementSystem): void {
+    const { sample } = this;
+    const dt = system.dt;
+    if (!Number.isNaN(this.trackX) && dt > 0) {
+      let vx = (sample.x - this.trackX) / dt;
+      let vz = (sample.z - this.trackZ) / dt;
+      const speed = Math.hypot(vx, vz);
+      if (speed > TRACK_MAX) {
+        vx *= TRACK_MAX / speed;
+        vz *= TRACK_MAX / speed;
+      }
+      const ease = 1 - Math.exp(-dt / TRACK_SMOOTHING);
+      this.trackVX += (vx - this.trackVX) * ease;
+      this.trackVZ += (vz - this.trackVZ) * ease;
+    }
+    this.trackX = sample.x;
+    this.trackZ = sample.z;
+    const lead = this.breachTime(system);
+    this.aheadX = sample.x + this.trackVX * lead;
+    this.aheadZ = sample.z + this.trackVZ * lead;
+  }
+
+  /** Seconds its breach would take to reach the member it runs at: to turn
+   *  nose up, and to climb to it. */
+  private breachTime(system: MovementSystem): number {
+    const { leap } = this.settings.breach!;
+    const angle =
+      this.breachSteep && leap.steep ? leap.steep.angle : leap.angle;
+    const turn = Math.max(0, angle - system.pitch) / (leap.pitchRate ?? 1.2);
+    const rise = Math.max(0, this.sample.y - system.y);
+    return turn + rise / Math.max(1, leap.speed * Math.sin(angle));
+  }
+
+  /** Bites the member nearest as it comes within reach through its breach,
+   *  and lets go of what it grabbed at the top of the arc if it throws it. */
+  private strikeInAir(dt: number, system: MovementSystem): void {
+    const { attack, sample } = this;
+    if (attack.update(dt)) this.strike(system);
+    if (this.phase === 'drag' && this.throwAtTop) {
+      const phase = this.breach!.leap.phase;
+      if (phase === 'enter' || (phase === 'air' && system.verticalSpeed <= 0)) {
+        this.throwAtTop = false;
+        this.letGo(system, true);
+      }
+    }
+    const { prey } = this;
+    if (!prey || this.phase !== 'run') return;
+    if (!closestMember(prey, system.x, system.y, system.z, sample)) return;
+    const closing =
+      dt > 0 && this.lastDistance < Infinity
+        ? Math.max(0, (this.lastDistance - sample.distance) / dt)
+        : 0;
+    this.lastDistance = sample.distance;
+    const lead = closing * attack.settings.hitAt;
+    if (attack.ready && sample.distance - lead <= this.reach(system))
+      attack.start(system.animator);
+  }
+
+  /** Rises to an insect once its time comes, while not full, from within its
+   *  `rise.depth` under the surface, and less often outside the morning.
+   *  True as it leaps. */
+  private risesNow(system: MovementSystem): boolean {
+    const { rise } = this;
+    const settings = this.settings.rise;
+    if (!rise || !settings) return false;
+    if (Number.isNaN(this.riseIn))
+      this.riseIn = pick(system, settings.every) * system.random();
+    this.riseIn -= system.dt;
+    if (this.riseIn > 0) return false;
+    this.riseIn = pick(system, settings.every);
+    if (this.fullness >= 1 || system.alarmTime > 0) return false;
+    if (!system.world.isMorning?.() && system.random() >= settings.day)
+      return false;
+    const surface = system.habitat.surface?.(system.x, system.z, system.probe);
+    if (surface == null) return false;
+    const depth = surface - system.y;
+    const [shallow, deep] = settings.depth;
+    if (depth < shallow || depth > deep) return false;
+    const { steep } = settings.leap;
+    if (steep && system.random() < steep.chance)
+      rise.leap.aim(steep.angle, true);
+    else rise.leap.aim(settings.leap.angle);
+    this.caught = false;
+    return system.perform(rise);
+  }
+
+  /** Takes the insect as its rise breaks the surface. */
+  private catchInsect(): void {
+    if (this.caught || this.rise!.leap.phase !== 'air') return;
+    this.caught = true;
+    this.fullness = Math.min(1, this.fullness + this.settings.rise!.meal);
   }
 
   /** Whether its prey has got away: once closed on, further than
@@ -619,13 +842,17 @@ export class Hunt implements IMovementMode {
       this.eat(system, prey, index);
       return;
     }
-    this.bump(system, prey, index);
+    const breaching = !!this.breach && system.action === this.breach;
+    if (!breaching) this.bump(system, prey, index);
     if (
       prey.damage(index, scaled ? damage * system.scale : damage, this.source)
     ) {
       this.kills++;
       this.eat(system, prey, index);
-    } else if (!this.grab(system, prey, index)) this.startPlace(system);
+    } else if (!this.grab(system, prey, index, breaching))
+      this.startPlace(system);
+    else if (breaching)
+      this.throwAtTop = system.random() >= (this.settings.breach!.hold ?? 0);
   }
 
   /** Its blow lands: it loses most of its speed and knocks member `i` on
@@ -641,20 +868,40 @@ export class Hunt implements IMovementMode {
     system.bump();
   }
 
-  /** Takes member `i` in its jaws by its `grab` chance, and starts to drag
-   *  it off. False when it does not. */
-  private grab(system: MovementSystem, prey: Prey, i: number): boolean {
+  /** Takes member `i` in its jaws by its `grab` chance, or whatever its
+   *  chance, size and cooldown when `sure`, and starts to drag it off. False
+   *  when it does not. */
+  private grab(
+    system: MovementSystem,
+    prey: Prey,
+    i: number,
+    sure = false
+  ): boolean {
     const grab = this.attack.settings.grab;
-    if (!grab || this.grabCooling > 0 || !prey.grab) return false;
-    if (grab.size && system.scale < grab.size) return false;
-    if (system.random() >= grab.chance) return false;
-    const jaws = (this.jaws ??= new Jaws(
-      system,
-      grab.mouth,
-      grab.drop ?? 0,
-      this.name
-    ));
+    if (!grab || !prey.grab) return false;
+    if (!sure) {
+      if (this.grabCooling > 0) return false;
+      if (grab.size && system.scale < grab.size) return false;
+      if (system.random() >= grab.chance) return false;
+    }
+    const jaws =
+      prey.kind === PLAYER_PREY
+        ? (this.playerJaws ??= new Jaws(
+            system,
+            grab.mouth,
+            grab.drop ?? 0,
+            this.name
+          ))
+        : (this.biteJaws ??= new Jaws(
+            system,
+            grab.bite ?? grab.mouth,
+            grab.biteDrop ?? grab.drop ?? 0,
+            this.name,
+            0,
+            true
+          ));
     if (!prey.grab(i, jaws, grab.struggle)) return false;
+    this.jaws = jaws;
     jaws.holding = true;
     const [near, far] = grab.distance;
     for (let t = 0; t < SPOT_TRIES; t++) {
@@ -699,13 +946,25 @@ export class Hunt implements IMovementMode {
    *  grab has cooled. */
   private letGo(system: MovementSystem, again: boolean): void {
     const { jaws, prey } = this;
+    const grab = this.attack.settings.grab;
+    let killed = false;
     if (jaws?.holding) {
       jaws.holding = false;
-      if (prey) prey.letGo?.(0, jaws);
+      if (prey) {
+        prey.letGo?.(0, jaws);
+        killed =
+          again &&
+          !!grab?.fatal &&
+          prey.kind !== PLAYER_PREY &&
+          prey.damage(0, FATAL, this.source);
+      }
     }
-    this.grabCooling = this.attack.settings.grab?.cooldown ?? 0;
+    this.grabCooling = grab?.cooldown ?? 0;
     if (this.phase === 'drag') this.phase = 'run';
-    if (again) this.startPlace(system);
+    if (killed) {
+      this.kills++;
+      this.eat(system, prey!, 0);
+    } else if (again) this.startPlace(system);
   }
 
   /** Takes a bite of member `i`'s body, the whole of it for prey that leaves
@@ -715,13 +974,16 @@ export class Hunt implements IMovementMode {
     const meal =
       this.settings.meals[prey.kind] ?? this.settings.carrion?.meal ?? 0;
     this.fullness = Math.min(1, this.fullness + meal * share);
-    if (
-      this.fullness >= 1 ||
-      (prey.bites?.(i) ?? 0) <= 0 ||
-      this.packFed(system)
-    )
-      this.end(system);
-    else if (this.phase !== 'feed') this.startFeed(system);
+    if (this.fullness >= 1 || this.packFed(system)) this.end(system);
+    else if ((prey.bites?.(i) ?? 0) > 0) {
+      if (this.phase !== 'feed') this.startFeed(system);
+    } else if (this.unsated() && prey.count > 0) this.startPlace(system);
+    else this.end(system);
+  }
+
+  /** Whether it hunts on past a kill or its last run, under `sated`. */
+  private unsated(): boolean {
+    return !this.snatch && this.fullness < (this.settings.sated ?? 0);
   }
 
   /** Whether its prey is a body with bites left on it. */
@@ -775,8 +1037,11 @@ export class Hunt implements IMovementMode {
   private startPlace(system: MovementSystem): void {
     if (this.settings.locomotion) system.animator?.setLocomotion(DEFAULT_SET);
     if (this.runsLeft <= 0) {
-      this.end(system);
-      return;
+      if (!this.unsated()) {
+        this.end(system);
+        return;
+      }
+      this.runsLeft = this.settings.runs;
     }
     const { centre, settings, pack } = this;
     const side = pack
@@ -822,6 +1087,12 @@ export class Hunt implements IMovementMode {
     this.phase = 'run';
     this.timer = this.settings.runTime;
     this.lastDistance = Infinity;
+    const { breach } = this.settings;
+    this.breaching = !!breach && system.random() < breach.chance;
+    this.breachSteep = this.breaching && system.random() < breach!.steep;
+    this.trackX = NaN;
+    this.trackVX = 0;
+    this.trackVZ = 0;
   }
 
   /** Whether its nerve fails it on this run at the player: the larger it is

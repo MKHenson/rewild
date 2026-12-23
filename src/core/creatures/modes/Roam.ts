@@ -122,12 +122,14 @@ export class Roam implements IMovementMode {
         mate.y - system.y,
         mate.z - system.z,
         Math.sin(mate.heading) * mate.speed,
-        mate.verticalSpeed,
+        0,
         Math.cos(mate.heading) * mate.speed
       );
     }
     // Aligned to its mates' heading, not steered by its own velocity's
     // difference from it, which overshoots at this shove and makes it twitch.
+    // Their climb is left out: through the level it feeds itself, and the
+    // whole group bobs as one.
     pull.gather(0, 0, 0);
     const hx = group.homeX - system.x;
     const hz = group.homeZ - system.z;

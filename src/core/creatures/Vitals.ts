@@ -76,7 +76,8 @@ export interface VitalsAnimator {
  * preset's `retaliate` turns on it. Dead, it plays
  * its death clip or holds its pose, and sinks, floats or stays, until it is
  * `gone`; a swimmer also
- * goes limp and rolls belly up in the water, or onto its side on land.
+ * goes limp and rolls belly up in the water, or onto its side on land. A
+ * swimmer held in a captor's jaws flails.
  */
 export class Vitals implements Damageable {
   readonly health: Health;
@@ -205,7 +206,8 @@ export class Vitals implements Damageable {
     if (this.dead) return;
 
     const flails = this.flails;
-    this.body = !stranded ? BODY_SWIM : flails ? BODY_FLAIL : BODY_STILL;
+    if (movement.captor && this.swims) this.body = BODY_FLAIL;
+    else this.body = !stranded ? BODY_SWIM : flails ? BODY_FLAIL : BODY_STILL;
     this.roll(stranded && flails ? HALF_PI * this.side : 0, dt);
     movement.lie = this.turned;
   }

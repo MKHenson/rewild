@@ -7,6 +7,10 @@ import {
   resolveClimatePreset,
 } from 'rewild-renderer';
 import { StateMachine } from 'rewild-routing';
+import {
+  isDawn,
+  wrapDegrees,
+} from 'rewild-renderer/lib/atmosphere/DayNightCycle';
 import type { ParticleEffect } from 'rewild-renderer';
 import { Bleeding } from '../creatures/Bleeding';
 import { Breathing } from '../creatures/Breathing';
@@ -57,6 +61,7 @@ const _bleedAt = new Vector3();
 /** The world as creatures read it in game. */
 export function createCreatureWorld(data: StateMachineData): CreatureWorld {
   const terrain = data.renderer.terrainRenderer;
+  const sky = data.renderer.sky;
   const player = data.player;
   return {
     sampleHeight: (x, z) => terrain.sampleHeight(x, z),
@@ -68,6 +73,11 @@ export function createCreatureWorld(data: StateMachineData): CreatureWorld {
     releaseProbe: (probe) => terrain.waterQuery.releaseProbe(probe),
     waterTypeIndex: (name) =>
       getWaterTypeIndex(resolveClimatePreset(terrain.climatePreset), name),
+    isMorning: () => {
+      const elevation = sky?.skyRenderer?.elevation;
+      if (elevation === undefined) return false;
+      return isDawn(elevation) || wrapDegrees(elevation) < 90;
+    },
     playerPosition: (out: Vector3) => {
       if (!player?.asset) return false;
       out.copy(player.asset.transform.position);
@@ -132,6 +142,7 @@ export class Creature extends SkinnedAsset implements Damageable {
   ) {
     super(skinned, animation);
     this.preset = preset;
+    const self = this;
     const huntable = (): boolean => Creature.live.has(this) && !this.dead;
     const edible = (): boolean =>
       Creature.live.has(this) && (!this.dead || this.biteable > 0);
@@ -142,9 +153,12 @@ export class Creature extends SkinnedAsset implements Damageable {
       hunts || filters
         ? (kind: string) => !!hunts?.[kind] || !!filters?.[kind]
         : undefined;
-    this.threat = preset.fright
+    const { fright, smallFright = 1 } = preset;
+    this.threat = fright
       ? {
-          fright: preset.fright,
+          get fright() {
+            return fright * (1 + (smallFright - 1) * self.youth());
+          },
           frightens: eats,
           position: (out) => {
             if (!huntable()) return false;
@@ -153,7 +167,6 @@ export class Creature extends SkinnedAsset implements Damageable {
           },
         }
       : null;
-    const self = this;
     this.prey = {
       get kind() {
         return self.kind;
@@ -183,6 +196,17 @@ export class Creature extends SkinnedAsset implements Damageable {
       hurt: () => (this.vitals ? 1 - this.vitals.health.share : 0),
       knock: (_i, dirX, dirZ, speed) => {
         if (!this.dead) this.movement?.knock(dirX, dirZ, speed);
+      },
+      grab: (_i, captor) => {
+        const { movement } = this;
+        if (!movement || this.dead || movement.captor) return false;
+        movement.captor = captor;
+        return true;
+      },
+      holds: (_i, captor) => this.movement?.captor === captor,
+      letGo: (_i, captor) => {
+        const { movement } = this;
+        if (movement?.captor === captor) movement.captor = null;
       },
     };
     this.source = {
@@ -450,18 +474,21 @@ export class Creature extends SkinnedAsset implements Damageable {
   }
 
   /** Its movement for its size: turning quicker the smaller it is, by its
-   *  preset's `nimble`, and swimming slower, by its `smallSpeed`. */
+   *  preset's `nimble`, and swimming slower, by its `smallSpeed` and its
+   *  `smallSprint`. */
   private sizedMovement(): MovementSettings {
     const { movement } = this.preset;
     const { nimble = 1, smallSpeed = 1, stamina } = movement;
-    if (nimble === 1 && smallSpeed === 1) return movement;
+    const { smallSprint = smallSpeed } = movement;
+    if (nimble === 1 && smallSpeed === 1 && smallSprint === 1) return movement;
     const youth = this.youth();
     const times = 1 + (nimble - 1) * youth;
     const pace = 1 + (smallSpeed - 1) * youth;
+    const sprint = 1 + (smallSprint - 1) * youth;
     return {
       ...movement,
       walkSpeed: movement.walkSpeed * pace,
-      runSpeed: movement.runSpeed * pace,
+      runSpeed: movement.runSpeed * sprint,
       cruiseSpeed:
         movement.cruiseSpeed === undefined
           ? undefined

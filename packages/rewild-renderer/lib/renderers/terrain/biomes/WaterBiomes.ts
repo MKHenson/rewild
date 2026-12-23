@@ -61,7 +61,7 @@ export const SARDINE_SHOALS: BiomeCreatures = {
 // Minnows in small schools in the lake shallows.
 export const MINNOWS: BiomeCreatures = {
   creature: 'minnow-school',
-  density: 8,
+  density: 24,
   school: [20, 50],
   spread: 3,
 };
@@ -568,7 +568,7 @@ export const DEFAULT_SEA: SeaConfig = {
     coralReef('aerial_beach_01', 'aerial_rocks_01'),
     sandFlats('aerial_beach_01'),
     openOcean('aerial_beach_01'),
-    lakeBed('aerial_rocks_01'),
+    lakeBed('rocky_mud'),
     rockPools(
       'aerial_beach_01',
       'aerial_rocks_01',
@@ -598,7 +598,7 @@ export const ARID_SEA: SeaConfig = {
     coralReef('aerial_beach_01', 'tiger_rock_1k'),
     sandFlats('aerial_beach_02'),
     openOcean('aerial_beach_02'),
-    lakeBed('sand_01', 'tiger_rock_1k'),
+    lakeBed('rocky_mud'),
     rockPools(
       'aerial_beach_02',
       'tiger_rock_1k',
