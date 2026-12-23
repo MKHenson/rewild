@@ -262,6 +262,43 @@ describe('Roam following', () => {
     for (const m of apart.members) expect(m.activeMode).toBe('wander');
   });
 
+  it('by a rest chance, keeps together at some rests and wanders at others, its group agreeing', () => {
+    const modes = new Set<string>();
+    for (let i = 0; i < 12; i++) {
+      const { group, members, run } = setup(4, 0, false, undefined, true);
+      for (const m of members) (m.modes[0] as Roam).settings.rest = 0.5;
+      group.homeX = i * 37.3;
+      group.homeZ = i * -11.7;
+      run(1);
+      const active = new Set(members.map((m) => m.activeMode));
+      expect(active.size).toBe(1);
+      modes.add(members[0].activeMode!);
+    }
+    expect(modes).toEqual(new Set(['roam', 'wander']));
+  });
+
+  it('with mill, swims a ring round a resting home, all the same way round and out of step', () => {
+    const { members, run } = setup(8, 0, false, undefined, true);
+    const ring = TUNA.movement.modes.roam!.mill!;
+    run(60);
+    const before = members.map((m) => Math.atan2(m.x, m.z));
+    run(1);
+    const turns = new Set<number>();
+    let x = 0;
+    let z = 0;
+    members.forEach((m, i) => {
+      const distance = Math.hypot(m.x, m.z);
+      expect(distance).toBeGreaterThan(ring * 0.4);
+      expect(distance).toBeLessThan(ring * 1.8);
+      const turned = Math.atan2(m.x, m.z) - before[i];
+      turns.add(Math.sign(Math.atan2(Math.sin(turned), Math.cos(turned))));
+      x += Math.sin(m.heading);
+      z += Math.cos(m.heading);
+    });
+    expect(turns.size).toBe(1);
+    expect(Math.hypot(x, z) / members.length).toBeLessThan(0.85);
+  });
+
   it('slaps its tail now and then by its slap every', () => {
     const { members, run } = setup(2, 0, true, undefined, true);
     const slaps = members.map((m) => {

@@ -198,6 +198,9 @@ export class MovementSystem {
   dive = 0;
   /** Metres over its swim band it may go, as it does while it hunts. */
   rise = 0;
+  /** Metres off the bed it may come to, if under its bed margin, as it does
+   *  to feed on a body there. */
+  bedGap = Infinity;
   /** Goes anywhere its habitat lets it pass, not only inside it, as a
    *  swimmer does while it hunts. */
   wide = false;
@@ -355,8 +358,9 @@ export class MovementSystem {
 
   /** Aims its height at world `y`, as far as its height range allows. */
   aimAt(y: number): void {
-    const { habitat, dive, rise } = this;
-    if (!habitat.heightRange?.(this.x, this.z, _range, dive, rise)) return;
+    const { habitat, dive, rise, bedGap } = this;
+    if (!habitat.heightRange?.(this.x, this.z, _range, dive, rise, bedGap))
+      return;
     const span = _range.max - _range.min;
     this.goalLevel =
       span > 0 ? Math.max(0, Math.min(1, (y - _range.min) / span)) : 0.5;
@@ -687,7 +691,14 @@ export class MovementSystem {
     let max = ground;
     if (this.stranded) min = max = ground + this.groundLift;
     else if (
-      habitat.heightRange?.(this.x, this.z, _range, this.dive, this.rise)
+      habitat.heightRange?.(
+        this.x,
+        this.z,
+        _range,
+        this.dive,
+        this.rise,
+        this.bedGap
+      )
     ) {
       min = _range.min;
       max = _range.max;
@@ -697,7 +708,14 @@ export class MovementSystem {
         const x = this.x + Math.sin(this.heading) * ahead;
         const z = this.z + Math.cos(this.heading) * ahead;
         if (
-          !habitat.heightRange(x, z, _range, this.dive, this.rise) ||
+          !habitat.heightRange(
+            x,
+            z,
+            _range,
+            this.dive,
+            this.rise,
+            this.bedGap
+          ) ||
           _range.min <= min
         )
           continue;

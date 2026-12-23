@@ -305,6 +305,35 @@ describe('Hunt', () => {
     expect(charged).toBeGreaterThanOrEqual(RUN_READY);
   });
 
+  it('holds its prey ahead while it gets its breath back, not circling', () => {
+    const world = new TestWorld();
+    const mode = new Hunt({ ...HUNT, speed: 4 }, BITE, WORLD_DAMAGE);
+    const system = new MovementSystem(
+      { ...SETTINGS, stamina: { easy: 2, sprint: 1, recover: 15 } },
+      { swims: true, canBe: () => true },
+      world,
+      [mode],
+      new TestAnimator(),
+      () => 0.5
+    );
+    system.place(0, 0, 0, 0);
+    mode.fullness = 0;
+    world.prey.add(new TestPrey('fish', [[15, 0, 0]], 10000));
+    system.stamina = 0;
+    let faced = false;
+    let widest = 0;
+    for (let t = 0; t < 20 && mode.phase !== 'run'; t += 0.05) {
+      system.update(0.05);
+      if (mode.phase !== 'turn') continue;
+      const bearing = Math.atan2(15 - system.x, -system.z) - system.heading;
+      const off = Math.abs(Math.atan2(Math.sin(bearing), Math.cos(bearing)));
+      if (off < 0.2) faced = true;
+      if (faced) widest = Math.max(widest, off);
+    }
+    expect(faced).toBe(true);
+    expect(widest).toBeLessThan(0.5);
+  });
+
   describe('sated', () => {
     it('takes another of a school after a kill until it is sated', () => {
       const run = (sated?: number) => {
@@ -353,6 +382,8 @@ describe('Hunt', () => {
         depth: 8,
         under: 1,
         distance: 8,
+        low: 0,
+        stalk: 0,
         leap: {
           speed: 6,
           angle: 0.6,
@@ -488,6 +519,73 @@ describe('Hunt', () => {
       }
       expect(leaptAt).not.toBeNull();
       expect(leaptAt![0]).toBeGreaterThan(leaptAt![1]);
+    });
+
+    it('stalks: lines up far out and low, closes on its prey there, and breaches straight up at it', () => {
+      const breach = { ...BREACH.breach!, low: 4, stalk: 1 };
+      const hunter = setup(under, { ...BREACH, breach });
+      hunter.world.height = () => -20;
+      hunter.system.place(0, -1, 4, 0);
+      hunter.world.prey.add(new TestPrey('fish', [[0, -0.3, 8]], 1));
+      const phases = new Set<string>();
+      let farthest = 0;
+      let highestNear = -Infinity;
+      let steep = false;
+      hunter.run(60, () => {
+        const { system, mode } = hunter;
+        phases.add(mode.phase);
+        const across = Math.hypot(system.x, system.z - 8);
+        if (mode.phase === 'place') farthest = Math.max(farthest, across);
+        if (mode.phase === 'stalk' && across < HUNT.standoff)
+          highestNear = Math.max(highestNear, system.y);
+        if (system.action === mode.breach && mode.breach!.leap.steep)
+          steep = true;
+        return mode.kills > 0;
+      });
+      expect(phases.has('stalk')).toBe(true);
+      expect(farthest).toBeGreaterThan(HUNT.standoff * 1.5);
+      expect(highestNear).toBeLessThan(-3.3);
+      expect(steep).toBe(true);
+      expect(hunter.mode.kills).toBe(1);
+    });
+
+    function placer(roll: number) {
+      const breach = { ...BREACH.breach!, low: 4 };
+      const mode = new Hunt({ ...BREACH, breach }, BITE, WORLD_DAMAGE);
+      const world = new TestWorld();
+      world.height = () => -20;
+      const deep: Habitat = {
+        ...under,
+        heightRange: (_x, _z, out: HeightRange) => {
+          out.min = -15;
+          out.max = -1;
+          return true;
+        },
+      };
+      const system = new MovementSystem(
+        SETTINGS,
+        deep,
+        world,
+        [mode],
+        new TestAnimator(),
+        () => roll
+      );
+      system.place(0, -5, 0, 0);
+      mode.fullness = 0;
+      world.prey.add(new TestPrey('fish', [[0, -5, 12]], 1000));
+      let deepest = Infinity;
+      for (let t = 0; t < 20; t += 0.05) {
+        system.update(0.05);
+        if (mode.phase === 'place' || mode.phase === 'turn')
+          deepest = Math.min(deepest, system.y);
+        if (mode.phase === 'run') break;
+      }
+      return deepest;
+    }
+
+    it('lines up level with its prey, or by chance under it', () => {
+      expect(placer(0.5)).toBeGreaterThan(-5.5);
+      expect(placer(0.4)).toBeLessThan(-6);
     });
 
     it('does not leap at prey deep under the surface', () => {
@@ -1169,6 +1267,91 @@ describe('Hunt with a grab', () => {
     const held = player.members[0];
     expect(mode.phase).toBe('drag');
     expect(Math.hypot(held.x - hunter.x, held.z - hunter.z)).toBeCloseTo(1);
+  });
+
+  it('a small hunter comes down off its bed margin and in tight enough to feed on a body on the bed', () => {
+    const world = new TestWorld();
+    const mode = new Hunt(
+      { ...HUNT, speed: 2.5 },
+      { ...BITE, reach: 1, scaled: true },
+      WORLD_DAMAGE
+    );
+    const bed: Habitat = {
+      swims: true,
+      canBe: () => true,
+      heightRange: (_x, _z, out: HeightRange, _dive, _rise, bedGap) => {
+        out.min = -10 + Math.min(1.2, bedGap ?? Infinity);
+        out.max = -1;
+        return true;
+      },
+    };
+    const system = new MovementSystem(
+      { ...SETTINGS, turnRate: 2 },
+      bed,
+      world,
+      [mode],
+      new TestAnimator(),
+      () => 0.5
+    );
+    system.scale = 0.3;
+    system.place(0, -5, 0, 0);
+    mode.fullness = 0;
+    const body = new TestPrey('fish', [[3, -9.6, 0]], 1, 3);
+    body.health[0] = 0;
+    world.prey.add(body);
+    let fed = false;
+    for (let t = 0; t < 60 && !fed; t += 0.05) {
+      system.update(0.05);
+      fed = body.eaten.length > 0;
+    }
+    expect(fed).toBe(true);
+    mode.exit(system);
+    expect(system.bedGap).toBe(Infinity);
+  });
+
+  it('a young great white feeds on a body sinking through open water', () => {
+    const shark = CREATURE_PRESETS['great-white-shark'];
+    const world = new TestWorld();
+    world.height = () => -100;
+    const mode = new Hunt(
+      {
+        ...shark.movement.modes.hunt!,
+        prey: { fish: 1 },
+        meals: { fish: 0.1 },
+        rest: [0, 0],
+        eagerness: 100,
+      },
+      shark.attack!,
+      WORLD_DAMAGE
+    );
+    const open: Habitat = {
+      swims: true,
+      canBe: () => true,
+      heightRange: (_x, _z, out: HeightRange) => {
+        out.min = -80;
+        out.max = -1;
+        return true;
+      },
+    };
+    const system = new MovementSystem(
+      shark.movement,
+      open,
+      world,
+      [mode],
+      new TestAnimator(),
+      () => 0.5
+    );
+    system.scale = 0.25;
+    system.place(0, -10, 0, 0);
+    mode.fullness = 0;
+    const body = new TestPrey('fish', [[3, -10, 2]], 1, 6);
+    body.health[0] = 0;
+    world.prey.add(body);
+    for (let t = 0; t < 40 && body.count; t += 1 / 30) {
+      system.update(1 / 30);
+      if (body.count) body.members[0].y -= 0.3 / 30;
+    }
+    expect(body.eaten.length).toBe(6);
   });
 
   it('with a fatal grab, lets go of a dead body and feeds on it', () => {

@@ -91,19 +91,20 @@ export class FlockPull {
     this.cohZ += oz;
   }
 
-  /** Adds separation, alignment and cohesion, for a member moving at (vx, vy, vz). */
-  gather(vx: number, vy: number, vz: number): void {
+  /** Adds separation, alignment and cohesion, for a member moving at (vx, vy,
+   *  vz). `share` scales alignment and cohesion. */
+  gather(vx: number, vy: number, vz: number, share = 1): void {
     const s = this.settings;
     this.x += this.sepX * s.separation;
     this.y += this.sepY * s.separation;
     this.z += this.sepZ * s.separation;
     const seen = this.seen;
     if (seen === 0) return;
-    const a = s.alignment / s.cruiseSpeed;
+    const a = (s.alignment * share) / s.cruiseSpeed;
     this.x += (this.aliX / seen - vx) * a;
     this.y += (this.aliY / seen - vy) * a;
     this.z += (this.aliZ / seen - vz) * a;
-    const k = s.cohesion / (seen * s.neighbourRadius);
+    const k = (s.cohesion * share) / (seen * s.neighbourRadius);
     this.x += this.cohX * k;
     this.y += this.cohY * k;
     this.z += this.cohZ * k;

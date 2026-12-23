@@ -56,6 +56,19 @@ describe('describeMember', () => {
     expect(cell('depth')).toBe('4.0');
     expect(cell('home')).toBe('5');
     expect(cell('you')).toBe('10');
+    expect(cell('stamina')).toBe('-');
+  });
+
+  it('shows its stamina when it has some', () => {
+    const system = new MovementSystem(
+      { ...SWIM, stamina: { easy: 2, sprint: 1, recover: 4 } },
+      { swims: true, canBe: () => true },
+      new TestWorld(),
+      []
+    );
+    system.stamina = 0.42;
+    const row = describeMember(0, { movement: system }, null);
+    expect(row[WATCH_COLUMNS.indexOf('stamina')]).toBe('42%');
   });
 });
 

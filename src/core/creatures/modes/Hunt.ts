@@ -3,7 +3,11 @@ import { BehaviourState } from 'rewild-routing';
 import { DEFAULT_SET } from '../../animation/AnimationController';
 import { Attack } from '../Attack';
 import { Leap } from '../actions/Leap';
-import { AttackSettings, HuntSettings } from '../CreaturePresets';
+import {
+  AttackSettings,
+  BreachSettings,
+  HuntSettings,
+} from '../CreaturePresets';
 import { Jaws } from '../Grip';
 import { DamageSource } from '../Health';
 import {
@@ -77,6 +81,21 @@ const TRACK_SMOOTHING = 0.3;
 const TRACK_MAX = 12;
 /** Damage that kills whatever it is dealt to. */
 const FATAL = 1e9;
+/** Share of its breach `distance` across from its prey a stalk closes to
+ *  before it runs at it. */
+const STALK_CLOSE = 0.5;
+/** Seconds over its swim to its prey a stalk allows before it runs anyway,
+ *  and seconds facing it waits to get low before it closes anyway. */
+const STALK_SLACK = 6;
+/** Share of its reach off the bed it may come to as it feeds on a body. */
+const FEED_BED = 0.5;
+/** Share of the m/s at which it would circle at its distance from a body
+ *  that it feeds at, so it spirals in. */
+const FEED_TURN = 0.5;
+/** Times its `standoff` a stalk lines up out from its prey. */
+const STALK_OUT = 2;
+/** Metres over its stalk depth it counts as low enough to close. */
+const STALK_LOW = 1;
 
 /** A leap a hunt makes, which calls `step` after each step of it. */
 export class HuntLeap implements BodyAction {
@@ -121,6 +140,7 @@ export type HuntPhase =
   | 'rest'
   | 'place'
   | 'turn'
+  | 'stalk'
   | 'run'
   | 'feed'
   | 'drag'
@@ -131,8 +151,8 @@ export type HuntPhase =
  * most within reach and inside its habitat. Then, run by run, it moves fast to
  * a spot `standoff` metres from the prey on its own side, sweeps round to face
  * it, and charges the nearest member, attacking as it comes within reach.
- * With stamina, it keeps under its easy speed between runs and circles until
- * it has RUN_READY of it back before it charges. A
+ * With stamina, it keeps under its easy speed between runs and holds its prey
+ * ahead until it has RUN_READY of it back before it charges. A
  * run ends on a bite, as it passes its target, or on time. A kill, its last
  * run or losing the prey ends the hunt and starts a rest.
  *
@@ -172,7 +192,9 @@ export type HuntPhase =
  * `carrion` add to its appetite for hurt prey and for bodies.
  *
  * With `breach`, a run from under prey near the surface may end in a leap out
- * of the water at it, biting as it passes. With `rise`, it leaps at insects
+ * of the water at it, biting as it passes. Its runs line up level or under
+ * its prey, and some are stalks: it lines up far out and low under its prey,
+ * closes on it there and breaches straight up at it. With `rise`, it leaps at insects
  * on the surface now and then while it rests, most often in the morning.
  */
 export class Hunt implements IMovementMode {
@@ -204,6 +226,10 @@ export class Hunt implements IMovementMode {
   private spotX = 0;
   private spotZ = 0;
   private turnSign = 1;
+  /** Metres under its prey it lines up at for this run. */
+  private placeLow = 0;
+  /** This run is a stalk. */
+  private stalking = false;
   /** Metres to the nearest member at the last step of a run. */
   private lastDistance = Infinity;
   private readonly sample = createPreySample();
@@ -398,6 +424,7 @@ export class Hunt implements IMovementMode {
     if (this.phase === 'drag') this.letGo(system, false);
     system.dive = 0;
     system.rise = 0;
+    system.bedGap = Infinity;
     system.steep = false;
     system.wide = false;
     if (this.settings.locomotion) system.animator?.setLocomotion(DEFAULT_SET);
@@ -405,11 +432,14 @@ export class Hunt implements IMovementMode {
 
   update(dt: number, system: MovementSystem): void {
     if (this.attack.update(dt)) this.strike(system);
+    system.bedGap =
+      this.phase === 'feed' ? this.reach(system) * FEED_BED : Infinity;
     if (!this.prey) return;
     this.timer -= dt;
 
     if (this.phase === 'place') this.place(system);
     else if (this.phase === 'turn') this.turn(system);
+    else if (this.phase === 'stalk') this.stalk(system);
     else if (this.phase === 'run') this.run(system);
     else if (this.phase === 'feed') this.feed(system);
     else if (this.phase === 'drag') this.drag(system);
@@ -595,7 +625,7 @@ export class Hunt implements IMovementMode {
 
   private place(system: MovementSystem): void {
     const { spotX, spotZ } = this;
-    system.aimAt(this.centre.y);
+    system.aimAt(this.lineUpY(system));
     this.head(system, this.bearing(system, spotX, spotZ), this.pace(system));
     const there = Math.hypot(system.x - spotX, system.z - spotZ) < AT_SPOT;
     if (there || this.timer <= 0) this.startTurn(system);
@@ -605,12 +635,56 @@ export class Hunt implements IMovementMode {
     const { centre } = this;
     const bearing = this.bearing(system, centre.x, centre.z);
     const rested = !system.settings.stamina || system.stamina >= RUN_READY;
-    if (rested && (Math.abs(bearing) < FACING || this.timer <= 0)) {
-      this.startRun(system);
+    const facing = Math.abs(bearing) < FACING || this.timer <= 0;
+    const low =
+      !this.stalking ||
+      system.y <= this.lineUpY(system) + STALK_LOW ||
+      this.timer < -STALK_SLACK;
+    if (facing && rested && low) {
+      if (this.stalking) this.startStalk(system);
+      else this.startRun(system);
       return;
     }
-    system.aimAt(centre.y);
-    this.head(system, this.turnSign * Math.PI, this.pace(system));
+    if (facing && this.timer > 0) this.timer = 0;
+    system.aimAt(this.lineUpY(system));
+    this.head(
+      system,
+      facing ? bearing : this.turnSign * Math.PI,
+      this.pace(system)
+    );
+  }
+
+  /** Metres up it lines up at: `placeLow` under its prey, and on a stalk no
+   *  deeper than it may breach from. */
+  private lineUpY(system: MovementSystem): number {
+    const y = this.centre.y - this.placeLow;
+    if (!this.stalking) return y;
+    const surface = system.habitat.surface?.(system.x, system.z, system.probe);
+    return surface == null
+      ? y
+      : Math.max(y, surface - this.settings.breach!.depth);
+  }
+
+  /** Closes on its prey low under it, and runs at it from below once near
+   *  across, rested and under it, or on time. */
+  private stalk(system: MovementSystem): void {
+    const { centre } = this;
+    const breach = this.settings.breach!;
+    system.aimAt(this.lineUpY(system));
+    const across = Math.hypot(centre.x - system.x, centre.z - system.z);
+    const rested = !system.settings.stamina || system.stamina >= RUN_READY;
+    const near =
+      across < breach.distance * STALK_CLOSE &&
+      centre.y - system.y >= breach.under;
+    if ((near && rested) || this.timer <= 0) {
+      this.startRun(system, true);
+      return;
+    }
+    this.head(
+      system,
+      this.bearing(system, centre.x, centre.z),
+      this.pace(system)
+    );
   }
 
   /** m/s it moves at between runs: its hunting speed, kept under its easy
@@ -998,7 +1072,8 @@ export class Hunt implements IMovementMode {
     this.phase = 'feed';
   }
 
-  /** Circles the body at its hunting speed, biting as it comes within reach. */
+  /** Circles the body, slowing as it closes so it turns tight enough to come
+   *  within reach, and bites as it does. */
   private feed(system: MovementSystem): void {
     const { sample, attack } = this;
     if (!closestMember(this.prey!, system.x, system.y, system.z, sample)) {
@@ -1006,13 +1081,15 @@ export class Hunt implements IMovementMode {
       return;
     }
     system.aimAt(sample.y);
+    const reach = this.reach(system);
+    const tight =
+      system.settings.turnRate * Math.max(reach, sample.distance) * FEED_TURN;
     this.head(
       system,
       this.bearing(system, sample.x, sample.z),
-      this.settings.speed
+      Math.min(this.settings.speed, tight)
     );
-    if (attack.ready && sample.distance <= this.reach(system))
-      attack.start(system.animator);
+    if (attack.ready && sample.distance <= reach) attack.start(system.animator);
   }
 
   /** Radians from its heading to (x, z), positive toward its +X. */
@@ -1033,7 +1110,8 @@ export class Hunt implements IMovementMode {
   }
 
   /** Picks a spot `standoff` from its prey on its own side, inside its
-   *  habitat if it can, and heads for it. Ends the hunt after its last run. */
+   *  habitat if it can, and heads for it: twice as far and low under it for
+   *  a stalk. Ends the hunt after its last run. */
   private startPlace(system: MovementSystem): void {
     if (this.settings.locomotion) system.animator?.setLocomotion(DEFAULT_SET);
     if (this.runsLeft <= 0) {
@@ -1044,14 +1122,22 @@ export class Hunt implements IMovementMode {
       this.runsLeft = this.settings.runs;
     }
     const { centre, settings, pack } = this;
+    const { breach } = settings;
+    this.stalking = !!breach && this.stalks(system, breach);
+    this.placeLow = this.stalking
+      ? breach!.low
+      : breach && system.random() < 0.5
+      ? breach.low * system.random()
+      : 0;
+    const standoff = settings.standoff * (this.stalking ? STALK_OUT : 1);
     const side = pack
       ? pack.side + this.slot * PACK_SPREAD
       : Math.atan2(system.x - centre.x, system.z - centre.z);
     const spread = pack ? PACK_JITTER * 2 : Math.PI;
     for (let i = 0; i < SPOT_TRIES; i++) {
       const angle = side + (system.random() - 0.5) * spread;
-      this.spotX = centre.x + Math.sin(angle) * settings.standoff;
-      this.spotZ = centre.z + Math.cos(angle) * settings.standoff;
+      this.spotX = centre.x + Math.sin(angle) * standoff;
+      this.spotZ = centre.z + Math.cos(angle) * standoff;
       if (this.range(system).canBe(this.spotX, this.spotZ)) break;
     }
     const distance = Math.hypot(system.x - this.spotX, system.z - this.spotZ);
@@ -1074,7 +1160,25 @@ export class Hunt implements IMovementMode {
     this.timer = (Math.PI * 2) / system.settings.turnRate + PHASE_SLACK;
   }
 
-  private startRun(system: MovementSystem): void {
+  private startStalk(system: MovementSystem): void {
+    const { centre } = this;
+    this.phase = 'stalk';
+    this.timer =
+      Math.hypot(centre.x - system.x, centre.z - system.z) / this.pace(system) +
+      STALK_SLACK;
+  }
+
+  /** Whether this run is a stalk, by its `stalk` chance at prey near the
+   *  surface. */
+  private stalks(system: MovementSystem, breach: BreachSettings): boolean {
+    if (!breach.stalk || system.random() >= breach.stalk) return false;
+    const { centre } = this;
+    const surface = system.habitat.surface?.(centre.x, centre.z, system.probe);
+    return surface != null && surface - centre.y <= breach.surface;
+  }
+
+  /** Starts a run, a steep breach from below after a stalk. */
+  private startRun(system: MovementSystem, stalked = false): void {
     this.runsLeft--;
     this.returning = false;
     if (this.settings.locomotion)
@@ -1088,8 +1192,9 @@ export class Hunt implements IMovementMode {
     this.timer = this.settings.runTime;
     this.lastDistance = Infinity;
     const { breach } = this.settings;
-    this.breaching = !!breach && system.random() < breach.chance;
-    this.breachSteep = this.breaching && system.random() < breach!.steep;
+    this.breaching = !!breach && (stalked || system.random() < breach.chance);
+    this.breachSteep =
+      this.breaching && (stalked || system.random() < breach!.steep);
     this.trackX = NaN;
     this.trackVX = 0;
     this.trackVZ = 0;

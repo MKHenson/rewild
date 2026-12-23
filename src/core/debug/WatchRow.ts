@@ -20,6 +20,7 @@ export const WATCH_COLUMNS = [
   'fed',
   'hunt',
   'breath',
+  'stamina',
   'hp',
   'm/s',
   'depth',
@@ -74,6 +75,7 @@ export function describeMember(
           ? ` air ${Math.round(breathing.air * 100)}%`
           : '')
       : '-',
+    movement.settings.stamina ? `${Math.round(movement.stamina * 100)}%` : '-',
     health ? `${health.value.toFixed(0)}/${health.max}` : '-',
     movement.speed.toFixed(1),
     surface == null ? '-' : (surface - movement.y).toFixed(1),

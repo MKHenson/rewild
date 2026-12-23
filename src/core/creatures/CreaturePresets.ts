@@ -160,8 +160,12 @@ export interface RoamSettings extends FlockSettings {
    *  speed. Left out, its run speed. */
   maxSpeed?: number;
   /** It keeps with its group while their home rests too, milling round it,
-   *  as a pod does. Left out, it lets go and wanders on its own. */
-  rest?: boolean;
+   *  as a pod does. A number is the chance it does at each rest, the same
+   *  for its whole group. Left out, it lets go and wanders on its own. */
+  rest?: boolean | number;
+  /** Metres round the home it swims in a ring while the home rests, its
+   *  group all the same way round. Needs `rest`. */
+  mill?: number;
 }
 
 /**
@@ -256,6 +260,13 @@ export interface BreachSettings {
   under: number;
   /** Metres across from its prey within which it leaps. */
   distance: number;
+  /** Metres under its prey it lines up at, at most: half its runs line up
+   *  level, the rest lower. */
+  low: number;
+  /** Chance each run is a stalk instead: it sinks `low` under its prey,
+   *  closes on it there, and breaches steeply from below. Only at prey within
+   *  `surface`. */
+  stalk: number;
   /** Chance it keeps its hold on what its breach grabs once it is back in
    *  the water, else it lets go at the top of the arc. A bite through a
    *  breach always grabs prey that can be held, with the attack's `grab`. */
@@ -960,6 +971,8 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
           cohesion: 0.8,
           home: 0.6,
           homeRadius: 8,
+          rest: 0.5,
+          mill: 4,
         },
         hunt: {
           prey: { 'sardine-school': 1, 'mackerel-school': 1 },
@@ -982,6 +995,8 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
             depth: 6,
             under: 1,
             distance: 5,
+            low: 3,
+            stalk: 0.3,
             leap: {
               speed: 6,
               angle: 0.8,
@@ -1077,6 +1092,8 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
             depth: 2,
             under: 0.3,
             distance: 2,
+            low: 1,
+            stalk: 0.25,
             leap: {
               speed: 3.5,
               angle: 0.9,
@@ -1256,6 +1273,8 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
             depth: 15,
             under: 3,
             distance: 12,
+            low: 8,
+            stalk: 0.4,
             hold: 0.5,
             leap: {
               speed: 9,

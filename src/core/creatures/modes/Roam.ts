@@ -1,4 +1,5 @@
 import { BehaviourState } from 'rewild-routing';
+import { CreatureGroup } from '../CreatureGroup';
 import { RoamSettings } from '../CreaturePresets';
 import { FlockPull } from '../Flocking';
 import { IMovementMode, MovementSystem, wrapAngle } from '../MovementSystem';
@@ -31,12 +32,22 @@ const PACE_SPREAD = 0.15;
 const PACE_HOLD: [number, number] = [3, 8];
 /** Seconds a member takes to ease to a new pace. */
 const PACE_EASE = 2;
+/** Part of its `mill` a member's own ring is wider or narrower by, at most. */
+const RING_SPREAD = 0.35;
+/** Pull round its ring, and back onto it, at full weight. */
+const MILL_PULL = 1;
+/** Share of its alignment and cohesion it keeps on its ring, so its group
+ *  strings out round it instead of bunching. */
+const MILL_FLOCK = 0.2;
 
 /**
  * Travels with the rest of its group while their home is on the move,
  * steering by spacing, alignment and cohesion with its group mates and the
  * pull of the home, as a school does. Lets go when the home stops, unless
- * `rest` keeps it milling round the home with its group. With its leap's
+ * `rest` keeps it milling round the home with its group. With `mill`, that
+ * milling is a ring round the home the group swims the same way round,
+ * strung out along it. With
+ * its leap's
  * `travel`, it leaps now and then on the way, and with its tail slap's
  * `every`, it slaps its tail now and then.
  */
@@ -63,6 +74,8 @@ export class Roam implements IMovementMode {
   private paceGoal = 1;
   /** Seconds until it picks its next pace. */
   private paceIn = 0;
+  /** Metres from home its ring is, picked on first use. */
+  private ring = NaN;
 
   constructor(readonly settings: RoamSettings) {
     this.pull = new FlockPull(settings);
@@ -85,7 +98,17 @@ export class Roam implements IMovementMode {
         this.lag = NaN;
       }
     }
-    return this.moving || this.settings.rest ? ROAM_SCORE : 0;
+    return this.moving || this.rests(group) ? ROAM_SCORE : 0;
+  }
+
+  /** Whether it keeps with its group at this rest, by its `rest` chance. The
+   *  roll comes from where the home rests, so its group agrees. */
+  private rests(group: CreatureGroup): boolean {
+    const { rest } = this.settings;
+    if (typeof rest !== 'number') return !!rest;
+    const roll =
+      Math.sin(group.homeX * 12.9898 + group.homeZ * 78.233) * 43758.5453;
+    return roll - Math.floor(roll) < rest;
   }
 
   enter(): void {
@@ -130,10 +153,12 @@ export class Roam implements IMovementMode {
     // difference from it, which overshoots at this shove and makes it twitch.
     // Their climb is left out: through the level it feeds itself, and the
     // whole group bobs as one.
-    pull.gather(0, 0, 0);
+    const milling = !this.moving && !!settings.mill;
+    pull.gather(0, 0, 0, milling ? MILL_FLOCK : 1);
     const hx = group.homeX - system.x;
     const hz = group.homeZ - system.z;
-    pull.home(hx, 0, hz);
+    if (milling) this.mill(system, hx, hz);
+    else pull.home(hx, 0, hz);
 
     if (Number.isNaN(this.response))
       this.response =
@@ -147,14 +172,17 @@ export class Roam implements IMovementMode {
 
     // Keeps up with the home, and hurries to catch it up from past homeRadius.
     const behind = Math.max(0, Math.hypot(hx, hz) - settings.homeRadius);
-    const speed = Math.min(
-      settings.maxSpeed ?? movement.runSpeed,
-      Math.max(
-        movement.walkSpeed * MIN_SPEED_SHARE,
-        (group.speed + (behind / settings.homeRadius) * movement.walkSpeed) *
-          this.pace
-      )
-    );
+    const speed = milling
+      ? settings.cruiseSpeed * this.pace
+      : Math.min(
+          settings.maxSpeed ?? movement.runSpeed,
+          Math.max(
+            movement.walkSpeed * MIN_SPEED_SHARE,
+            (group.speed +
+              (behind / settings.homeRadius) * movement.walkSpeed) *
+              this.pace
+          )
+        );
     system.steerTo(
       system.x + (dx / length) * ahead,
       system.z + (dz / length) * ahead,
@@ -221,6 +249,23 @@ export class Roam implements IMovementMode {
     if (Number.isNaN(this.depth))
       this.depth = (system.random() * 2 - 1) * DEPTH_SPREAD;
     system.goalLevel = Math.max(0, Math.min(1, mate.goalLevel + this.depth));
+  }
+
+  /** Pulls it round its ring about the home, `hx`, `hz` from it, and back
+   *  onto the ring. The way round is the home's, so its group agrees. */
+  private mill(system: MovementSystem, hx: number, hz: number): void {
+    const group = system.group!;
+    if (Number.isNaN(this.ring))
+      this.ring =
+        this.settings.mill! * (1 + (system.random() * 2 - 1) * RING_SPREAD);
+    const distance = Math.hypot(hx, hz) || 1;
+    const outX = -hx / distance;
+    const outZ = -hz / distance;
+    const sign =
+      (Math.floor(group.homeX) + Math.floor(group.homeZ)) & 1 ? 1 : -1;
+    const out = Math.max(-1, Math.min(1, (this.ring - distance) / this.ring));
+    this.pull.x += (sign * outZ + outX * out) * MILL_PULL;
+    this.pull.z += (-sign * outX + outZ * out) * MILL_PULL;
   }
 
   /** Eases its pace to a new one picked every few seconds. */

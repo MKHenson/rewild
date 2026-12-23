@@ -100,13 +100,15 @@ export interface Habitat {
   /** The heights over a point into `out`; false where there are none. Left
    *  out, the creature stands on the ground. `dive` is metres a swimmer may go
    *  under its band, as far as its bed margin, and `rise` over it, as far as
-   *  RISE_GAP under the troughs. */
+   *  RISE_GAP under the troughs. `bedGap` is metres off the bed it may come
+   *  to, if under its bed margin. */
   heightRange?(
     x: number,
     z: number,
     out: HeightRange,
     dive?: number,
-    rise?: number
+    rise?: number,
+    bedGap?: number
   ): boolean;
   /** World height a body comes to rest at over (x, z) in the water, its bed
    *  margin above the bed. Null over dry ground. */
@@ -287,13 +289,14 @@ export class WaterHabitat implements Habitat {
     z: number,
     out: HeightRange,
     dive = 0,
-    rise = 0
+    rise = 0,
+    bedGap = Infinity
   ): boolean {
     const { settings, water } = this;
     if (!this.world.sampleWater(x, z, water) || !water.wet) return false;
     // Measured from the troughs, so it stays under the waves in a rough sea,
     // as far as the water has room: rough water never strands it.
-    out.min = water.ground + settings.bedMargin;
+    out.min = water.ground + Math.min(settings.bedMargin, bedGap);
     const room = water.level - settings.surfaceMargin - out.min - TROUGH_ROOM;
     const trough = Math.min(
       this.world.troughDepth?.(water) ?? 0,
