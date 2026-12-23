@@ -446,6 +446,7 @@ export class Player extends Node {
     const { input, movement, vitals } = this;
     const data = this.data;
     input.readGamepad(data?.gameManager, delta);
+    input.easeLook(delta);
     if (this.follow.active) {
       this._updateFollow(delta);
       return;

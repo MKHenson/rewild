@@ -16,6 +16,10 @@ const SWIM_RUN_MULTIPLIER: f32 = 2.5;
 const CROUCH_SPEED_MULTIPLIER: f32 = 0.5;
 // An overweight player moves at this share of their speed, and cannot sprint.
 const OVERWEIGHT_SPEED_SHARE: f32 = 0.5;
+// Seconds the push takes to reach ~63% of the pace asked for, and to lose
+// ~63% of it once the keys are let go.
+const WALK_SPEED_UP: f32 = 0.05;
+const WALK_STOP: f32 = 0.1;
 
 /** What the walk reads about the player and the world for one frame. */
 export interface WalkState {
@@ -45,6 +49,15 @@ export class PlayerWalk {
   sprinting = false;
   // Metres a second the wind's gusts shove the player downwind.
   private _gustPush: f32 = 0;
+  // The push along x and z per dt, easing toward the keys and the stick.
+  private _pushX: f32 = 0;
+  private _pushZ: f32 = 0;
+
+  /** Drops the push at once, e.g. after a teleport. */
+  stop(): void {
+    this._pushX = 0;
+    this._pushZ = 0;
+  }
 
   /** Works out this frame's push. `dt` is two seconds' worth of `delta`. */
   step(state: WalkState, dt: f32, delta: f32): void {
@@ -57,15 +70,14 @@ export class PlayerWalk {
     stamina.update(this.sprinting && input.pushing, delta);
     const jog = swimming ? SWIM_JOG_MULTIPLIER : JOG_MULTIPLIER;
     const run = swimming ? SWIM_RUN_MULTIPLIER : RUN_MULTIPLIER;
-    const step =
+    const pace =
       MOVE_SPEED *
       (sprintHeld ? jog + (run - jog) * sprintShare : 1.0) *
       (state.crouching && !swimming ? CROUCH_SPEED_MULTIPLIER : 1.0) *
       (state.overweight ? OVERWEIGHT_SPEED_SHARE : 1.0) *
       (swimming
         ? SWIM_SPEED_SHARE
-        : wadeSpeedShare(state.immersion, EYE_ABOVE_FEET)) *
-      dt;
+        : wadeSpeedShare(state.immersion, EYE_ABOVE_FEET));
 
     // The keys push at full pace. The left stick pushes at its tilt, so a
     // light push walks slowly.
@@ -75,8 +87,14 @@ export class PlayerWalk {
       input.padMoveY;
     const right =
       (input.movingRight ? 1 : 0) - (input.movingLeft ? 1 : 0) + input.padMoveX;
-    let moveX = (cosYaw * right - sinYaw * forward) * step;
-    let moveZ = (-sinYaw * right - cosYaw * forward) * step;
+    const ease = forward !== 0 || right !== 0 ? WALK_SPEED_UP : WALK_STOP;
+    const t = 1 - Math.exp(-delta / ease);
+    this._pushX +=
+      ((cosYaw * right - sinYaw * forward) * pace - this._pushX) * t;
+    this._pushZ +=
+      ((-sinYaw * right - cosYaw * forward) * pace - this._pushZ) * t;
+    let moveX = this._pushX * dt;
+    let moveZ = this._pushZ * dt;
 
     // A gale holds back a player walking into it, and its gusts shove them
     // downwind, arriving with the gusts the trees around them bend to.

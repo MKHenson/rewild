@@ -55,6 +55,12 @@ import type { Player } from './Player';
 
 // How much faster than walking a player in god mode flies.
 const GOD_SPEED_SHARE: f32 = 3.0;
+// Holding Alt in god mode flies at this share of the pace, for fine moves.
+const GOD_SLOW_SHARE: f32 = 0.2;
+// Seconds god mode's flight takes to reach ~63% of the pace asked for, and
+// to lose ~63% of it once the keys are let go.
+const GOD_SPEED_UP: f32 = 0.12;
+const GOD_GLIDE: f32 = 0.45;
 // Rises about 1 m.
 const JUMP_IMPULSE: f32 = 8.5;
 // Metres the feet keep above the bed as a swimmer stands up.
@@ -119,6 +125,10 @@ export class PlayerMovement {
   // How slippery the ground underfoot is, 0..1.
   private _slip: f32 = 0;
   private _flyMove = new RapierVector3(0, 0, 0);
+  // Metres a second god mode flies along x, y and z.
+  private _flyX: f32 = 0;
+  private _flyY: f32 = 0;
+  private _flyZ: f32 = 0;
   private _walkState: WalkState;
   // The camera's height over the capsule centre, easing to the posture's eye.
   private _eye: f32 = STANDING_EYE_HEIGHT;
@@ -212,6 +222,8 @@ export class PlayerMovement {
     this.grounded = false;
     this.verticalVelocity = 0;
     this.stopMotion();
+    this.stopFlying();
+    this.walk.stop();
     this.capsuleBody.setTranslation({ x, y, z }, true);
     return true;
   }
@@ -231,6 +243,13 @@ export class PlayerMovement {
     this._onGround = false;
     this._climbTo = NaN;
     this._slide.reset();
+  }
+
+  /** Drops god mode's glide. */
+  private stopFlying(): void {
+    this._flyX = 0;
+    this._flyY = 0;
+    this._flyZ = 0;
   }
 
   /** Starts the body's collapse, the head already falling at `speed` metres a second. */
@@ -289,6 +308,7 @@ export class PlayerMovement {
       this.fly(delta, terrain);
       return true;
     }
+    this.stopFlying();
     this.step(delta, alive, terrain);
     return false;
   }
@@ -621,16 +641,25 @@ export class PlayerMovement {
       (input.movingForward ? 1 : 0) - (input.movingBackward ? 1 : 0);
     const right = (input.movingRight ? 1 : 0) - (input.movingLeft ? 1 : 0);
     const up = (input.upHeld ? 1 : 0) - (input.downHeld ? 1 : 0);
-    const step =
-      MOVE_SPEED *
-      GOD_SPEED_SHARE *
-      (input.sprinting ? RUN_MULTIPLIER : 1.0) *
-      (delta / 0.5);
+    const speed =
+      (MOVE_SPEED *
+        GOD_SPEED_SHARE *
+        (input.sprinting ? RUN_MULTIPLIER : 1.0) *
+        (input.slowHeld ? GOD_SLOW_SHARE : 1.0)) /
+      0.5;
+    const pushing = forward !== 0 || right !== 0 || up !== 0;
+    const t = 1 - Math.exp(-delta / (pushing ? GOD_SPEED_UP : GOD_GLIDE));
+    const aimX = (-sinYaw * cosPitch * forward + cosYaw * right) * speed;
+    const aimY = (sinPitch * forward + up) * speed;
+    const aimZ = (-cosYaw * cosPitch * forward - sinYaw * right) * speed;
+    this._flyX += (aimX - this._flyX) * t;
+    this._flyY += (aimY - this._flyY) * t;
+    this._flyZ += (aimZ - this._flyZ) * t;
 
     const move = this._flyMove;
-    move.x = (-sinYaw * cosPitch * forward + cosYaw * right) * step;
-    move.y = (sinPitch * forward + up) * step;
-    move.z = (-cosYaw * cosPitch * forward - sinYaw * right) * step;
+    move.x = this._flyX * delta;
+    move.y = this._flyY * delta;
+    move.z = this._flyZ * delta;
     this.characterController.disableSnapToGround();
     this.characterController.computeColliderMovement(this.collider, move);
     const moved = this.characterController.computedMovement();

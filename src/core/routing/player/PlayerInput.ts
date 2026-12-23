@@ -13,6 +13,9 @@ const PI_HALF = Math.PI / 2 - 0.01;
 const MOUSE_SENSITIVITY = 0.002;
 // Radians a second with the right stick pushed all the way.
 const PAD_LOOK_SPEED = 3.0;
+// Seconds the view takes to cover ~63% of the way to where the look was aimed.
+const LOOK_EASE = 0.03;
+const GOD_LOOK_EASE = 0.08;
 const LOOK_SPIKE_MIN = 250;
 const LOOK_SPIKE_RATIO = 8;
 /** Wheel pixels that step the quick slot selection once. */
@@ -52,9 +55,6 @@ export function lockPointer(): void {
  * the look-at pointer, which clicks the buttons of world panels.
  */
 export class PlayerInput {
-  /** Radians the view turns about the vertical, and tilts up. */
-  yaw: f32 = 0;
-  pitch: f32 = 0;
   movingForward = false;
   movingBackward = false;
   movingLeft = false;
@@ -65,6 +65,8 @@ export class PlayerInput {
   downHeld = false;
   /** Space is held: it rises while swimming. */
   upHeld = false;
+  /** Alt is held: god mode flies slowly. */
+  slowHeld = false;
   /** The gamepad's share of this frame's input. The keys add to it. */
   padMoveX: f32 = 0;
   padMoveY: f32 = 0;
@@ -89,6 +91,11 @@ export class PlayerInput {
   sceneDistance = Infinity;
   /** The look-at pointer, for the buttons of world panels. */
   look: UILookPointer | null = null;
+  private _yaw: f32 = 0;
+  private _pitch: f32 = 0;
+  /** Where the mouse and the stick aim; the view eases toward it. */
+  private _aimYaw: f32 = 0;
+  private _aimPitch: f32 = 0;
   private _lastLookDelta: f32 = 0;
   /** Wheel pixels not yet turned into a quick slot step. */
   private _wheel = 0;
@@ -96,6 +103,42 @@ export class PlayerInput {
   private _lookRay: Ray | null = null;
 
   constructor(private readonly player: Player) {}
+
+  /** Radians the view turns about the vertical. Setting it snaps the view, with no easing. */
+  get yaw(): f32 {
+    return this._yaw;
+  }
+
+  set yaw(value: f32) {
+    this._yaw = value;
+    this._aimYaw = value;
+  }
+
+  /** Radians the view tilts up. Setting it snaps the view, with no easing. */
+  get pitch(): f32 {
+    return this._pitch;
+  }
+
+  set pitch(value: f32) {
+    this._pitch = value;
+    this._aimPitch = value;
+  }
+
+  /** Eases the view toward the aim, more slowly in god mode. */
+  easeLook(delta: f32): void {
+    const ease = this.player.godMode ? GOD_LOOK_EASE : LOOK_EASE;
+    const t = 1 - Math.exp(-delta / ease);
+    this._yaw += (this._aimYaw - this._yaw) * t;
+    this._pitch += (this._aimPitch - this._pitch) * t;
+  }
+
+  private turn(yaw: f32, pitch: f32): void {
+    this._aimYaw += yaw;
+    this._aimPitch = Math.max(
+      -PI_HALF,
+      Math.min(PI_HALF, this._aimPitch + pitch)
+    );
+  }
 
   /** True while any key or the stick pushes the player along. */
   get pushing(): boolean {
@@ -172,6 +215,7 @@ export class PlayerInput {
     this.sprinting = false;
     this.downHeld = false;
     this.upHeld = false;
+    this.slowHeld = false;
     this.jumpRequested = false;
     this.thrustRequested = false;
     this.aimMouse = false;
@@ -214,9 +258,10 @@ export class PlayerInput {
     if (pad.active) this.usingPad = true;
     // A square curve aims finely near the centre and turns fast at the edge.
     const { look, move } = pad;
-    this.yaw -= look.x * Math.abs(look.x) * PAD_LOOK_SPEED * delta;
-    this.pitch -= look.y * Math.abs(look.y) * PAD_LOOK_SPEED * delta;
-    this.pitch = Math.max(-PI_HALF, Math.min(PI_HALF, this.pitch));
+    this.turn(
+      -look.x * Math.abs(look.x) * PAD_LOOK_SPEED * delta,
+      -look.y * Math.abs(look.y) * PAD_LOOK_SPEED * delta
+    );
     if (this.player.following) {
       this.padMoveX = 0;
       this.padMoveY = 0;
@@ -327,9 +372,7 @@ export class PlayerInput {
       return;
     }
     this._lastLookDelta = size;
-    this.yaw -= dx * MOUSE_SENSITIVITY;
-    this.pitch -= dy * MOUSE_SENSITIVITY;
-    this.pitch = Math.max(-PI_HALF, Math.min(PI_HALF, this.pitch));
+    this.turn(-dx * MOUSE_SENSITIVITY, -dy * MOUSE_SENSITIVITY);
   };
 
   // The main button clicks the node under the crosshair, or else strikes
@@ -393,7 +436,11 @@ export class PlayerInput {
       this.upHeld = true;
     } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight')
       this.sprinting = true;
-    else if (e.code === 'KeyP' && !e.repeat) {
+    else if (e.code === 'AltLeft' || e.code === 'AltRight') {
+      // Stops the browser moving focus to its menu when Alt is released.
+      e.preventDefault();
+      this.slowHeld = true;
+    } else if (e.code === 'KeyP' && !e.repeat) {
       if (player.assistantOpen) player.closeAssistant();
       else player.openAssistant();
     } else if (e.code === 'KeyI' && !e.repeat) player.openInventory();
@@ -416,6 +463,10 @@ export class PlayerInput {
     else if (e.code === 'KeyC') this.downHeld = false;
     else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight')
       this.sprinting = false;
+    else if (e.code === 'AltLeft' || e.code === 'AltRight') {
+      e.preventDefault();
+      this.slowHeld = false;
+    }
   };
 
   private onPointerlockChange = (): void => {
