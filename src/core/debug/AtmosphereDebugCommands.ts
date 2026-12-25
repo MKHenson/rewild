@@ -85,6 +85,8 @@ export function registerAtmosphereDebugCommands(renderer: Renderer) {
     if (typeof override.cycleSeconds === 'number')
       cycle.cycleSeconds = override.cycleSeconds;
     if (typeof override.dayShare === 'number') cycle.dayShare = override.dayShare;
+    if (typeof override.twilightHold === 'number')
+      cycle.twilightHold = override.twilightHold;
     if (typeof override.paused === 'boolean') cycle.paused = override.paused;
     if (typeof override.timeScale === 'number')
       cycle.timeScale = override.timeScale;
@@ -96,11 +98,12 @@ export function registerAtmosphereDebugCommands(renderer: Renderer) {
       {
         cycleSeconds: cycle.cycleSeconds,
         dayShare: cycle.dayShare,
+        twilightHold: cycle.twilightHold,
         paused: cycle.paused,
         timeScale: cycle.timeScale,
         weatherPausesWithCycle: system.weatherPausesWithCycle,
       },
-      '\nKeys: cycleSeconds, one day and night (weather durations scale with it); dayShare, the part of it the sun is up; paused; timeScale, scale on the sun only; weatherPausesWithCycle.'
+      '\nKeys: cycleSeconds, one day and night (weather durations scale with it); dayShare, the part of it the sun is up; twilightHold, 0 to 0.9, how long the sun lingers at the horizon; paused; timeScale, scale on the sun only; weatherPausesWithCycle.'
     );
   };
 

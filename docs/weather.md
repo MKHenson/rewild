@@ -18,6 +18,7 @@ The Sky's **Dynamic Day & Weather** switch turns it on, in the editor and in the
 | --- | --- | --- |
 | `cycleSeconds` | 1200 | One full day and night. |
 | `dayShare` | 0.5 | The part of the cycle the sun is up. The sun crosses the sky and the night at different speeds. |
+| `twilightHold` | 0.6 | 0 to 0.9. Slows the sun near the horizon and quickens it near noon and midnight, so dawn and dusk last longer. The length of the day and the night is unchanged. At the horizon the sun moves at `1 - twilightHold` of its even speed. |
 | `paused` | false | Holds the sun. The weather continues unless `weatherPausesWithCycle`. |
 | `timeScale` | 1 | Scale on the sun's speed only. |
 

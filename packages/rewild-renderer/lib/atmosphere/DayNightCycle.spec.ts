@@ -29,6 +29,22 @@ describe('DayNightCycle', () => {
     expect(cycle.elevation).toBeCloseTo(predicted, 3);
   });
 
+  it('lingers at the horizon without changing the cycle length', () => {
+    const even = new DayNightCycle();
+    even.elevation = 0;
+    even.cycleSeconds = 100;
+    even.twilightHold = 0;
+    const held = new DayNightCycle();
+    held.elevation = 0;
+    held.cycleSeconds = 100;
+    held.twilightHold = 0.6;
+    expect(held.elevationAfter(5)).toBeLessThan(even.elevationAfter(5));
+    expect(held.elevationAfter(25)).toBeCloseTo(90);
+    expect(held.elevationAfter(50)).toBeCloseTo(180);
+    expect(held.elevationAfter(100)).toBeCloseTo(360);
+    expect(held.degreesPerSecond).toBeCloseTo(even.degreesPerSecond * 0.4);
+  });
+
   it('holds still while paused', () => {
     const cycle = new DayNightCycle();
     cycle.elevation = 45;
