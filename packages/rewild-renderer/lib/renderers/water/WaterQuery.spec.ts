@@ -4,6 +4,7 @@ import { STREAM_SURFACE_SINK, StreamMap } from '../terrain/StreamMap';
 import {
   NO_BODY,
   STREAM_BODY,
+  STREAM_DEEPEST,
   PROBE_POINTS,
   PROBE_POINT_FLOATS,
   PROBE_RESULT_FLOATS,
@@ -301,6 +302,15 @@ describe('WaterQuery streams', () => {
     expect(out.bodyId).toBe(NO_BODY);
     new WaterQuery(source(4)).sample(0, 0, out);
     expect(out.wet).toBe(false);
+  });
+
+  it('holds no more than STREAM_DEEPEST over ground far below its surface', () => {
+    const out = createWaterQuerySample();
+    new WaterQuery(source(-3)).sample(0, 0, out);
+    expect(out.wet).toBe(true);
+    expect(out.level).toBeCloseTo(-3 + STREAM_DEEPEST);
+    expect(out.depth).toBeCloseTo(STREAM_DEEPEST);
+    expect(out.surface).toBeCloseTo(-3 + STREAM_DEEPEST);
   });
 
   it('keeps the water map where its water stands', () => {

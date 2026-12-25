@@ -24,6 +24,10 @@ export const PROBE_RESULT_FLOATS = 4;
 export const NO_BODY = -1;
 /** Body id where a stream owns the point. */
 export const STREAM_BODY = -2;
+/** Most metres of water a stream holds over the ground. Its path's surface
+ *  stands higher where it falls off a drop, under its curtain and at its foot,
+ *  where no water is drawn so deep. */
+export const STREAM_DEEPEST = 1;
 
 export interface WaterQuerySample {
   /** Whether water stands here: covered, over ground below the level. */
@@ -316,7 +320,10 @@ export class WaterQuery {
     const texels = map.size - 1;
     const stream = this.stream;
     if (!sampleStreamMap(map, u * texels, v * texels, stream)) return false;
-    const level = stream.surface - STREAM_SURFACE_SINK;
+    const level = Math.min(
+      stream.surface - STREAM_SURFACE_SINK,
+      ground + STREAM_DEEPEST
+    );
     if (level <= ground) return false;
     out.wet = true;
     out.level = level;
