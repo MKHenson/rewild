@@ -3,7 +3,7 @@ import type { AudioScope, PlayOptions } from 'rewild-audio';
 
 /**
  * What the player's items sound like: the bag opening and closing, taking
- * an item from the world, arming and disarming, the spear's thrust and throw, and a spear meeting
+ * an item from the world, eating, moving stacks between slots, arming and disarming, the spear's thrust and throw, and a spear meeting
  * a body. Close to the player on the player bus, in 2D; a thrown spear's hit
  * in 3D on the effects bus.
  */
@@ -28,6 +28,16 @@ export class ItemSound {
 
   pickUp(): void {
     this._sink.play('item-pick-up', this._options);
+  }
+
+  /** The player eats something. */
+  eat(): void {
+    this._sink.play('eat', this._options);
+  }
+
+  /** A stack is placed in an inventory or quick slot. */
+  shuffle(): void {
+    this._sink.play('item-shuffle', this._options);
   }
 
   /** An item comes into the player's hand. */

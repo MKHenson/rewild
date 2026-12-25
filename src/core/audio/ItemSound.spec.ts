@@ -26,6 +26,8 @@ describe('ItemSound', () => {
     sound.bagOpen();
     sound.bagClose();
     sound.pickUp();
+    sound.eat();
+    sound.shuffle();
     sound.equip();
     sound.unequip();
     sound.thrust();
@@ -35,6 +37,8 @@ describe('ItemSound', () => {
       { name: 'bag-open', bus: 'player', at: undefined },
       { name: 'bag-close', bus: 'player', at: undefined },
       { name: 'item-pick-up', bus: 'player', at: undefined },
+      { name: 'eat', bus: 'player', at: undefined },
+      { name: 'item-shuffle', bus: 'player', at: undefined },
       { name: 'equip', bus: 'player', at: undefined },
       { name: 'unequip', bus: 'player', at: undefined },
       { name: 'spear-thrust', bus: 'player', at: undefined },

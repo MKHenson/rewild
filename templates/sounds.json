@@ -994,9 +994,31 @@
     },
     {
       "name": "item-pick-up",
-      "files": ["audio/items/item-pick-up.ogg", "audio/items/item-pick-up-2.ogg"],
+      "files": [
+        "audio/items/item-pick-up.ogg",
+        "audio/items/item-pick-up-2.ogg"
+      ],
       "pitch": [0.95, 1.05],
       "gain": [0.8, 0.9],
+      "source": "Soundly: items mix",
+      "license": "soundly"
+    },
+    {
+      "name": "eat",
+      "files": ["audio/items/eat-01.ogg", "audio/items/eat-02.ogg"],
+      "pitch": [0.95, 1.05],
+      "gain": [0.8, 0.9],
+      "source": "Soundly: items mix",
+      "license": "soundly"
+    },
+    {
+      "name": "item-shuffle",
+      "files": [
+        "audio/items/item-shuffle-01.ogg",
+        "audio/items/item-shuffle-02.ogg"
+      ],
+      "pitch": [0.92, 1.08],
+      "gain": [1.2, 1.5],
       "source": "Soundly: items mix",
       "license": "soundly"
     },

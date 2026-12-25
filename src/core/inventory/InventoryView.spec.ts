@@ -31,6 +31,7 @@ function setup(contents: ItemStack[] = []) {
   const dropped: ItemStack[] = [];
   const closed = jest.fn();
   let canDrop = true;
+  let moves = 0;
   const view = new InventoryView({ ...host, carry }, inventory, {
     use: (i) => {
       used.push(i);
@@ -40,6 +41,7 @@ function setup(contents: ItemStack[] = []) {
       if (canDrop) dropped.push(stack);
       return canDrop;
     },
+    moved: () => moves++,
     onClose: closed,
   });
   inventory.onChange = () => view.refresh();
@@ -89,6 +91,7 @@ function setup(contents: ItemStack[] = []) {
     clickSlot,
     update,
     setCanDrop: (value: boolean) => (canDrop = value),
+    moves: () => moves,
   };
 }
 
@@ -158,7 +161,7 @@ describe('InventoryView', () => {
   });
 
   it('opens with a picked up stack carried, and puts it in a slot', () => {
-    const { view, carry, inventory, clickSlot, update } = setup();
+    const { view, carry, inventory, clickSlot, update, moves } = setup();
     view.hold({ id: 'sandwich', count: 1 });
     update();
     expect(view.isOpen).toBe(true);
@@ -166,6 +169,7 @@ describe('InventoryView', () => {
     clickSlot(3);
     expect(inventory.slots[3]).toEqual({ id: 'sandwich', count: 1 });
     expect(carry.held).toBeNull();
+    expect(moves()).toBe(1);
   });
 
   it('puts a carried stack in the pack when the view closes', () => {
@@ -197,12 +201,15 @@ describe('InventoryView', () => {
   });
 
   it('moves the highlighted stack to a quick slot on its number key', () => {
-    const { view, inventory, key, update } = setup([{ id: 'apple', count: 2 }]);
+    const { view, inventory, key, update, moves } = setup([
+      { id: 'apple', count: 2 },
+    ]);
     view.open();
     update();
     key('Digit2');
     expect(inventory.slots[0]).toBeNull();
     expect(inventory.quick(1)).toEqual({ id: 'apple', count: 2 });
+    expect(moves()).toBe(1);
   });
 
   it('closes on a backdrop click, and locks the mouse again', () => {

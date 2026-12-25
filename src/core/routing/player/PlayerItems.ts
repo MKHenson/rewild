@@ -57,6 +57,7 @@ export class PlayerItems {
     this._view ??= new InventoryView(renderer.ui, this.inventory, {
       use: (i) => this.use(i),
       drop: (stack) => this.drop(stack),
+      moved: () => this.player.sounds?.items.shuffle(),
       // The view is closed already, so only the lock is left to do.
       onClose: (relock) => {
         if (relock) this.player.requestLock();
@@ -208,7 +209,13 @@ export class PlayerItems {
   /** Uses one of the item in slot `i` of the inventory. */
   use(i: number): boolean {
     if (this.player.dead) return false;
-    return this.inventory.use(i, this.player.vitals);
+    const stack = this.inventory.slots[i];
+    const use = stack ? itemDef(stack.id).use : undefined;
+    if (!use || !this.inventory.use(i, this.player.vitals)) return false;
+    const sound = this.player.sounds?.items;
+    if (use.verb === 'Eat') sound?.eat();
+    else if (use.effect.health) sound?.shuffle();
+    return true;
   }
 
   /** The selected quick slot. */

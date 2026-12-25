@@ -25,6 +25,8 @@ export interface InventoryActions {
   use(i: number): void;
   /** Puts the stack in the world. False when it cannot be dropped. */
   drop(stack: ItemStack): boolean;
+  /** A stack was placed in a slot or moved to a quick slot. */
+  moved(): void;
   /**
    * The player closed the view. `relock` is true for a click or I, which
    * can lock the mouse again. Escape and B pass false.
@@ -232,7 +234,11 @@ export class InventoryView {
     this.slots = this.slotNodes.map((node, i) =>
       carry.slot<ItemStack>(node, {
         take: (amount) => this.inventory.take(i, amount),
-        put: (stack, amount) => this.inventory.put(i, stack, amount),
+        put: (stack, amount) => {
+          const rest = this.inventory.put(i, stack, amount);
+          if (rest !== stack) this.actions.moved();
+          return rest;
+        },
         ghost: (stack) => drawStack(stack, GHOST_SIZE),
         enter: () => (node.style.backgroundColor = LIT_COLOR),
         leave: () => (node.style.backgroundColor = SLOT_COLOR),
@@ -326,8 +332,11 @@ export class InventoryView {
   // Moves the highlighted stack to quick slot `j`, swapping with what is there.
   private toQuick(j: number): void {
     const i = this.focused;
-    if (i < 0 || j >= this.inventory.quickSize) return;
-    this.inventory.move(i, this.inventory.quickIndex(j));
+    const to = this.inventory.quickIndex(j);
+    if (i < 0 || j >= this.inventory.quickSize || i === to) return;
+    if (!this.inventory.slots[i]) return;
+    this.inventory.move(i, to);
+    this.actions.moved();
   }
 
   private useFocused(): void {
