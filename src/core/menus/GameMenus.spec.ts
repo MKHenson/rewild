@@ -52,6 +52,7 @@ function setup() {
   return { menus, options, surfaces, click, escape };
 }
 
+const MESSAGE = { title: 'Hello', paragraphs: ['World'] };
 const MOUSE = { pointerId: 1, pointerType: 'mouse' as const, button: 0 };
 
 /** The node of a `Button` whose label has this text. */
@@ -107,6 +108,39 @@ describe('GameMenus', () => {
       ['playing'],
       ['gameOver'],
     ]);
+  });
+
+  it('shows a message, and gives the pointer back on Continue', () => {
+    const { menus, options, surfaces, click } = setup();
+    expect(menus.showMessage(MESSAGE)).toBe(true);
+    expect(menus.state).toBe('message');
+    expect(shown(surfaces)).toEqual(['message']);
+    menus.openMenu();
+    expect(menus.state).toBe('message');
+    click('Continue');
+    expect(menus.state).toBe('playing');
+    expect(shown(surfaces)).toEqual([]);
+    expect(options.onResume).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes a message on Escape', () => {
+    const { menus, surfaces, escape } = setup();
+    menus.showMessage(MESSAGE);
+    escape();
+    expect(menus.state).toBe('playing');
+    expect(shown(surfaces)).toEqual([]);
+  });
+
+  it('shows no message over a menu, and game over replaces one', () => {
+    const { menus, surfaces } = setup();
+    menus.openMenu();
+    expect(menus.showMessage(MESSAGE)).toBe(false);
+    expect(shown(surfaces)).toEqual(['in-game-menu']);
+    menus.play();
+    menus.showMessage(MESSAGE);
+    menus.showGameOver();
+    expect(menus.state).toBe('gameOver');
+    expect(shown(surfaces)).toEqual([]);
   });
 
   it('goes to settings and back without lifting the dim', () => {

@@ -1,6 +1,8 @@
 import { UIRenderer } from 'rewild-gpu-ui';
 import { QualitySettings } from 'rewild-renderer/lib/utils/QualitySettings';
 import { audio } from '../audio/audio';
+import { GameMessage } from '../messages/GameMessage';
+import { MessageDialog } from '../messages/MessageDialog';
 import { GameOverScreen } from './GameOverScreen';
 import { InGameMenu } from './InGameMenu';
 import { LoadingScreen } from './LoadingScreen';
@@ -11,6 +13,7 @@ export type GameMenuState =
   | 'playing'
   | 'menu'
   | 'settings'
+  | 'message'
   | 'gameOver'
   | 'loading'
   | 'loadError';
@@ -20,7 +23,7 @@ export type GameMenusTheme = Pick<SettingsMenuOptions, 'getTheme' | 'setTheme'>;
 
 export interface GameMenusOptions extends GameMenusTheme {
   quality: QualitySettings;
-  /** Resume: give the pointer back to the game. */
+  /** Resume, or Continue on a message: give the pointer back to the game. */
   onResume: () => void;
   /** Restart from the menu or on game over. */
   onRestart: () => void;
@@ -34,16 +37,17 @@ export interface GameMenusOptions extends GameMenusTheme {
 const HELD: readonly GameMenuState[] = ['gameOver', 'loading', 'loadError'];
 
 /**
- * The menus over the game: the in-game menu, settings, game over and the
- * loading screen. It decides which one shows, and dims the world sound while a
- * menu is open. The game opens the menu with `openMenu`, shows game over with
- * `showGameOver`, covers a level load with `showLoading` and returns to play
- * with `play`.
+ * The menus over the game: the in-game menu, settings, messages, game over and
+ * the loading screen. It decides which one shows, and dims the world sound while
+ * a menu is open. The game opens the menu with `openMenu`, shows a message with
+ * `showMessage`, shows game over with `showGameOver`, covers a level load with
+ * `showLoading` and returns to play with `play`.
  */
 export class GameMenus {
   private _state: GameMenuState = 'playing';
   private readonly menu: InGameMenu;
   private readonly settings: SettingsMenu;
+  private readonly message: MessageDialog;
   private readonly gameOver: GameOverScreen;
   private readonly loading: LoadingScreen;
   private readonly onStateChange?: (state: GameMenuState) => void;
@@ -66,6 +70,13 @@ export class GameMenus {
       setTheme: options.setTheme,
       onClose: () => this.setState('menu'),
     });
+    this.message = new MessageDialog(ui, {
+      onContinue: () => {
+        this.setState('playing');
+        options.onResume();
+      },
+      onClose: () => this.setState('playing'),
+    });
     this.gameOver = new GameOverScreen(ui, {
       onRestart: options.onRestart,
       onQuit: options.onQuit,
@@ -80,6 +91,14 @@ export class GameMenus {
   /** Opens the in-game menu over play. It does nothing over another menu, game over or a load. */
   openMenu(): void {
     if (this._state === 'playing') this.setState('menu');
+  }
+
+  /** Shows the message over play. False when something else shows. */
+  showMessage(message: GameMessage): boolean {
+    if (this._state !== 'playing') return false;
+    this.message.show(message);
+    this.setState('message');
+    return true;
   }
 
   showGameOver(): void {
@@ -107,6 +126,7 @@ export class GameMenus {
       audio.duckWorld(false);
     this.menu.dispose();
     this.settings.dispose();
+    this.message.dispose();
     this.gameOver.dispose();
     this.loading.dispose();
   }
@@ -125,6 +145,7 @@ export class GameMenus {
     if (open !== wasOpen) audio.duckWorld(open);
     this.menu.isOpen = state === 'menu';
     this.settings.isOpen = state === 'settings';
+    if (from === 'message') this.message.hide();
     if (state === 'gameOver') this.gameOver.show();
     else if (from === 'gameOver') this.gameOver.hide();
     if (state === 'loading') this.loading.show();

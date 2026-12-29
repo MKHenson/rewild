@@ -12,6 +12,7 @@ import { Threat, gameThreats } from '../../creatures/Threats';
 import { PARTICLE_EFFECTS } from '../../effects/ParticleEffects';
 import { Inventory, ItemStack } from '../../inventory/Inventory';
 import { WorldItem } from '../../inventory/WorldItems';
+import { GameMessage } from '../../messages/GameMessage';
 import { Asset3D } from '../Asset3D';
 import { StateMachineData } from '../Types';
 import { BodyTemperature } from './BodyTemperature';
@@ -84,6 +85,8 @@ export class Player extends Node {
   godMode: boolean = false;
   /** The orbit camera round a creature, while following one. */
   readonly follow = new PlayerFollow(this);
+  /** The messages sent to the player, oldest first. They last for one play session. */
+  readonly messages: GameMessage[] = [];
   /** Called once when health reaches zero. */
   onDeath: (() => void) | null = null;
   private _hud: Hud | null = null;
@@ -374,6 +377,7 @@ export class Player extends Node {
     this._fadeHud();
     this.input.createLook(renderer.ui);
     this._assistant ??= new PersonalAssistant(
+      this.messages,
       () =>
         levelPortal(
           this.stateMachine?.nodes.find(

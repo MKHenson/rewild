@@ -40,6 +40,7 @@ to use it.
 | Editor, admin                              | DOM      |
 | HUD: health, hunger, stamina, oxygen, heat | GPU UI   |
 | In-game menu, game over                    | GPU UI   |
+| Message dialog                             | GPU UI   |
 | Settings, opened from the in-game menu     | GPU UI   |
 | The personal assistant                     | GPU UI   |
 
@@ -580,11 +581,18 @@ is free, so the player can click it, and they can still walk.
   down.
 - **Escape or Start** closes it and opens the in-game menu. Dying closes it too.
 - **It does not pause the game.**
-- **Tabs** run down the left side. The **Portal** tab shows the level's portal and whether it is
+- **Tabs** run down the left side. The **Messages** tab lists every message the player was sent,
+  newest first. The **Portal** tab shows the level's portal and whether it is
   locked, with Unlock, Lock and Toggle buttons.
 
 **Files to look at:** `src/core/assistant/PersonalAssistant.ts` (the rig, panel and tabs),
 `PortalTab.ts` (a tab to copy when you add one), `AssistantArms.ts` (the arm model and its clips).
+
+### Sending a message
+
+`gameManager.showMessage(message)` shows a `GameMessage` in a dialog and keeps it in the Messages
+tab. Over a menu, game over or a load, it is only kept. The welcome message, in
+`src/core/messages/GameMessage.ts`, shows each time the player enters the game.
 
 ### Adding a tab
 

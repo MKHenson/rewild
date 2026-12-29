@@ -54,7 +54,7 @@ class FakeArms implements AssistantArms {
 }
 
 const assistant = (onClose = () => {}, arms: AssistantArms | null = null) =>
-  new PersonalAssistant(() => null, onClose, arms);
+  new PersonalAssistant([], () => null, onClose, arms);
 /** Long enough for the arm and the hologram to finish. */
 const ALL = Math.max(ASSISTANT_MOVE_TIME, RAISE_TIME) + ASSISTANT_HOLOGRAM_TIME;
 
@@ -109,10 +109,12 @@ describe('PersonalAssistant', () => {
     expect(strength).toBe(1);
   });
 
-  it('has one tab, Portal, in a column', () => {
-    const { tabs, portalTab } = assistant();
-    expect(tabs.panels).toHaveLength(1);
-    expect(tabs.panels[0].children).toContain(portalTab.node);
+  it('has the tabs Messages and Portal, and opens on Messages', () => {
+    const { tabs, messagesTab, portalTab } = assistant();
+    expect(tabs.panels).toHaveLength(2);
+    expect(tabs.active).toBe(0);
+    expect(tabs.panels[0].children).toContain(messagesTab.node);
+    expect(tabs.panels[1].children).toContain(portalTab.node);
   });
 
   it('puts the panel and the arms on the rig only while they show', () => {

@@ -7,6 +7,8 @@ import {
   UINode,
 } from 'rewild-gpu-ui';
 import { Transform, UISurface3D } from 'rewild-renderer';
+import { GameMessage } from '../messages/GameMessage';
+import { MessagesTab } from './MessagesTab';
 import { PortalTab, PortalTarget } from './PortalTab';
 import {
   ARMS_HOLD,
@@ -67,6 +69,7 @@ export class PersonalAssistant {
    */
   readonly glass: UINode;
   readonly tabs: Tabs;
+  readonly messagesTab: MessagesTab;
   readonly portalTab: PortalTab;
   readonly closeButton: Button;
   private _isOpen = false;
@@ -86,6 +89,7 @@ export class PersonalAssistant {
    * panel opens on the same timing from where the watch would be.
    */
   constructor(
+    messages: readonly GameMessage[],
     findPortal: () => PortalTarget | null,
     onClose: () => void,
     private readonly arms: AssistantArms | null = null
@@ -99,9 +103,13 @@ export class PersonalAssistant {
       depthTest: false,
       effect: 'hologram',
     });
+    this.messagesTab = new MessagesTab(messages);
     this.portalTab = new PortalTab(findPortal);
     this.tabs = new Tabs({
-      tabs: [{ label: 'Portal', children: [this.portalTab] }],
+      tabs: [
+        { label: 'Messages', children: [this.messagesTab] },
+        { label: 'Portal', children: [this.portalTab] },
+      ],
       orientation: 'vertical',
       style: { flexGrow: 1, alignSelf: 'stretch' },
     });
@@ -145,6 +153,7 @@ export class PersonalAssistant {
   open(fov: number, aspect: number): void {
     if (this._isOpen) return;
     this.fit(fov, aspect);
+    this.messagesTab.refresh();
     this.portalTab.refresh();
     if (this.panel.transform.parent !== this.rig)
       this.rig.addChild(this.panel.transform);

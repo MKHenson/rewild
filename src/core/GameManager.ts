@@ -25,6 +25,7 @@ import { CreatureSoundPlayer } from './audio/CreatureSoundPlayer';
 import { Gamepad, GamepadButton } from './input/Gamepad';
 import { GameMenus, GameMenusTheme } from './menus/GameMenus';
 import { LOADING_FADE } from './menus/LoadingScreen';
+import { GameMessage, WELCOME_MESSAGE } from './messages/GameMessage';
 
 /**
  * Longest frame, in seconds, the game advances by. A longer frame, such as a
@@ -132,7 +133,7 @@ export class GameManager {
       document.addEventListener('pointerlockchange', this._onPointerlockChange);
       document.addEventListener('keydown', this._onKeyDown);
       this.unbindScreenshotHotkey = bindScreenshotHotkey(this.renderer);
-      this.player.requestLock();
+      this.showMessage(WELCOME_MESSAGE);
 
       return true;
     } catch (err: unknown) {
@@ -140,6 +141,19 @@ export class GameManager {
       this.loadError = err instanceof Error ? err : new Error(String(err));
       return false;
     }
+  }
+
+  /**
+   * Keeps the message in the assistant's Messages tab, and shows it in a dialog
+   * that frees the mouse. Over a menu, game over or a load it is only kept.
+   */
+  showMessage(message: GameMessage) {
+    this.player.messages.push(message);
+    if (!this.menus?.showMessage(message)) return;
+    this.player.closeAssistant(false);
+    this.player.closeInventory(false);
+    this.player.input.release();
+    if (document.pointerLockElement) document.exitPointerLock();
   }
 
   /** Leaves this level for another of the project. The pointer stays locked. */

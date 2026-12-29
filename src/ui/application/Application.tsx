@@ -63,7 +63,8 @@ export class Application extends Component<Props> {
 
     const mainMenuBackgrounds = [
       'screenshots/understory-plains.webp',
-      'screenshots/pelagic.jpg',
+      'screenshots/shoal/rock-pools.webp',
+      'screenshots/shoal/leap.webp',
     ];
 
     const pickRandomBackground = () => {
