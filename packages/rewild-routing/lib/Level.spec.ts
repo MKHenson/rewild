@@ -11,7 +11,7 @@ describe('Level', () => {
     expect(level.findObjectByName('Skybox')).toBeDefined();
   });
 
-  it('deactivates when its called via onPortalTriggered by an Exit portal ', () => {
+  it('deactivates when its called via onPinTriggered by an Exit pin ', () => {
     const level = new Level('Test', new Asset3D('Test', '1'));
     const stateMachine = new StateMachine();
     stateMachine.addNode(level, true);
@@ -20,7 +20,7 @@ describe('Level', () => {
     expect(level.mounted).toBe(true);
 
     // Fake this call for now
-    level.onPortalTriggered(level.getPortal('Exit')!);
+    level.onPinTriggered(level.getPin('Exit')!);
     stateMachine.OnLoop(0, 0);
 
     expect(level.mounted).toBe(false);
@@ -38,18 +38,18 @@ describe('Level', () => {
     stateMachine.addNode(level, true);
 
     level.addChild(container);
-    expect(level.getPortal('Enter')?.links.length).toBe(1);
-    expect(level.getPortal('Enter')?.links[0].destinationPortal).toBe(
-      container.getPortal('Enter')
+    expect(level.getPin('Enter')?.links.length).toBe(1);
+    expect(level.getPin('Enter')?.links[0].destinationPin).toBe(
+      container.getPin('Enter')
     );
 
-    expect(container.getPortal('Exit')?.links.length).toBe(1);
-    expect(container.getPortal('Exit')?.links[0].destinationPortal).toBe(
-      level.getPortal('Exit')
+    expect(container.getPin('Exit')?.links.length).toBe(1);
+    expect(container.getPin('Exit')?.links[0].destinationPin).toBe(
+      level.getPin('Exit')
     );
   });
 
-  it('will activate its Enter portal on a mount, and activate any containers added to it', () => {
+  it('will activate its Enter pin on a mount, and activate any containers added to it', () => {
     const level = new Level('Test', new Asset3D('Test', '1'));
     const container = new Container(
       'Container',
@@ -70,7 +70,7 @@ describe('Level', () => {
     expect(level.mounted).toBe(true);
   });
 
-  it('will deactivate when any of its container Exit portals are triggered', () => {
+  it('will deactivate when any of its container Exit pins are triggered', () => {
     const level = new Level('Test', new Asset3D('Test', '1'));
     const container = new Container(
       'Container',
@@ -86,7 +86,7 @@ describe('Level', () => {
     expect(container.mounted).toBe(true);
     expect(level.mounted).toBe(true);
 
-    stateMachine.sendSignal(container.getPortal('Exit')!, true);
+    stateMachine.sendSignal(container.getPin('Exit')!, true);
     stateMachine.OnLoop(0, 0);
     expect(container.mounted).toBe(false);
     expect(level.mounted).toBe(false);

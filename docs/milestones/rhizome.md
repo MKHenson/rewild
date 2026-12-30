@@ -13,13 +13,13 @@ proposal. Decisions are marked **Decided** as we make them; everything else is o
 ## The short version
 
 - **The graph is the routing system made visible.** `rewild-routing` is already a signal graph:
-  nodes have portals, links join them, and `StateMachine.sendSignal` activates what a signal
+  nodes have pins, links join them, and `StateMachine.sendSignal` activates what a signal
   reaches. Scripting extends that model with data. It does not add a second system beside it, and
   it retires the parts of the current system it replaces.
 - **Graphs are data, nodes are code.** A graph is JSON stored with its level. Each node type is
   code registered in a library, like `BehaviourManager` does for behaviours. The game interprets
   graphs; it does not compile them.
-- **Four kinds of portal.** _Inputs_ and _outputs_ are triggers: they say _when_. _Params_ and
+- **Four kinds of pin.** _Inputs_ and _outputs_ are triggers: they say _when_. _Params_ and
   _results_ are data: they say _with what_. Linking a result to a param passes data between nodes.
 - **Links are instant.** Waiting is done by nodes: a _Delay_ node for one pause, a timeline for
   choreography.
@@ -42,7 +42,7 @@ proposal. Decisions are marked **Decided** as we make them; everything else is o
 | Decision                                     | Notes                                                                                          |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | The graph editor is DOM UI (`rewild-ui`)     | The browser and editor manage graphs; the game only consumes them                              |
-| Inputs / outputs / params / results portals  | See [Portals](#portals)                                                                        |
+| Inputs / outputs / params / results pins     | See [Pins](#pins)                                                                              |
 | Links are instant                            | Waiting is done by nodes. See [Links](#links)                                                  |
 | Containers carry graphs and nest             | See [Containers](#containers)                                                                  |
 | A container exists once                      | A container node in any graph points at that one container, not a copy                         |
@@ -62,8 +62,8 @@ proposal. Decisions are marked **Decided** as we make them; everything else is o
 
 | Piece         | Where                                     | What it gives scripting                                           |
 | ------------- | ----------------------------------------- | ----------------------------------------------------------------- |
-| Node / Portal | `rewild-routing/lib/Node.ts`, `Portal.ts` | Named trigger portals and an init / mount / update / unmount life |
-| Link          | `rewild-routing/lib/Link.ts`              | A connection from a source portal to a destination portal         |
+| Node / Pin    | `rewild-routing/lib/Node.ts`, `Pin.ts`    | Named trigger pins and an init / mount / update / unmount life    |
+| Link          | `rewild-routing/lib/Link.ts`              | A connection from a source pin to a destination pin               |
 | StateMachine  | `rewild-routing/lib/StateMachine.ts`      | Active nodes, `sendSignal`, the per-frame loop                    |
 | Level         | `rewild-routing/lib/Level.ts`             | Auto-links `Enter` to startup containers and their `Exit` out     |
 | Behaviours    | `src/core/routing/BehaviourManager.ts`    | A registry of named factories, with `serialize` / `restore`       |
@@ -72,21 +72,19 @@ proposal. Decisions are marked **Decided** as we make them; everything else is o
 
 ---
 
-## Portals
+## Pins
 
-**Decided.** A node has four kinds of portal:
+**Decided.** A node has four kinds of pin:
 
-| Portal | Kind    | Direction | What it does                                                                             |
+| Pin    | Kind    | Direction | What it does                                                                             |
 | ------ | ------- | --------- | ---------------------------------------------------------------------------------------- |
 | Input  | Trigger | In        | A trigger arriving calls the node's `onEnter` with the input it came in by               |
 | Output | Trigger | Out       | The node fires it when it exits, or at any point it chooses                              |
 | Param  | Data    | In        | A value the node reads. Edited in the editor when unlinked, read from a link when linked |
 | Result | Data    | Out       | A value the node produces. Linked to params on other nodes                               |
 
-**Naming.** The game already has a _portal_ asset (`PortalAsset`, the doorway between levels), and
-`rewild-routing` calls its trigger pins portals. Scripting adds data pins to that. Three meanings
-of one word will confuse users, and Claude. Proposal: _portal_ means only the in-world doorway, and
-the four pin kinds are called by their own names, with _pin_ as the umbrella word.
+**Naming.** **Decided.** _Pin_ is the umbrella word for the four kinds, in the code and the editor.
+_Portal_ means only the in-world doorway between levels (`PortalAsset`).
 
 A node definition:
 
@@ -125,20 +123,17 @@ const MoveTo: NodeDefinition = {
   that is not running does not update.
 - **State is plain data.** A node's state serializes like a behaviour's `BehaviourState`, so a save
   game can restore a graph mid-cutscene.
-- **Versioned.** Saved graphs record each node's `id` and `version`, and a node ships migrations for
-  its old versions. Graphs sync between devices, so old graphs will meet new code.
+- **Versioned.** Saved graphs record each node's `definitionId` and `version`, and a definition ships
+  migrations for its old versions. Graphs sync between devices, so old graphs will meet new code.
+- **Defaults.** A param with no value and no link reads its default, and so does a param linked to a
+  node that has never run, which reads the result's default. A pin that declares no default uses the
+  empty value of its type: `0`, `false`, an empty list, or nothing for a reference.
 
 ### Fan-out order
 
-**Decided.** An output linked to several inputs fires them in order. With a computed layout, the
-order cannot be "top to bottom on screen", so each link shows its number in the editor. Links are
-numbered in the order they were made; a link's _order_ property in the Properties panel overrides
-it.
-
-### Open on portals
-
-- **Results before a node has run.** A param linked to a node that has never run reads the
-  result's default.
+**Decided.** An output linked to several inputs fires them in the order the graph lists its links.
+New links go at the end. With a computed layout, the order cannot be "top to bottom on screen", so
+each link shows its number in the editor, and the Properties panel can move a link up or down.
 
 ---
 
@@ -160,7 +155,8 @@ Why not delays on links:
   `cancel` and `restart` inputs, `finished` and `cancelled` outputs, and a `remaining` result. On a
   link, there is nowhere to put them.
 - **Links stay simple data.** All state lives in nodes, so a save game, the debugger and an LLM only
-  ever deal with node state. A link is `from` and `to`, nothing more.
+  ever deal with node state. A link is `from` and `to`, nothing more. Its order is its place in the
+  graph's list of links.
 - **Breakpoints stay exact.** A breakpoint on an instant link fires at the moment the trigger was
   fired, so the trace reads in order.
 

@@ -1,5 +1,5 @@
 import { Node } from './Node';
-import { Portal } from './Portal';
+import { Pin } from './Pin';
 import { Container } from './Container';
 import { Link } from './Link';
 import { IAsset } from './IAsset';
@@ -19,8 +19,8 @@ export class Level extends Container {
     const stateMachine = this.stateMachine;
     if (!stateMachine) return;
 
-    // Activate the enter portal
-    stateMachine.sendSignal(this.getPortal('Enter')!, false);
+    // Activate the enter pin
+    stateMachine.sendSignal(this.getPin('Enter')!, false);
   }
 
   unMount(): void {
@@ -37,13 +37,13 @@ export class Level extends Container {
         const entranceLink = new Link();
 
         entranceLink.connect(
-          this.getPortal('Enter')!,
-          container.getPortal('Enter')!
+          this.getPin('Enter')!,
+          container.getPin('Enter')!
         );
       }
 
       const exitLink = new Link();
-      exitLink.connect(container.getPortal('Exit')!, this.getPortal('Exit')!);
+      exitLink.connect(container.getPin('Exit')!, this.getPin('Exit')!);
     }
 
     return super.addChild(node);
@@ -63,13 +63,13 @@ export class Level extends Container {
     return null;
   }
 
-  /** When an exit portal is trigged for a level, it will signal to the runtime to exit */
-  onPortalTriggered(portalEntered: Portal): void {
-    super.onPortalTriggered(portalEntered);
+  /** When an exit pin is trigged for a level, it will signal to the runtime to exit */
+  onPinTriggered(pinEntered: Pin): void {
+    super.onPinTriggered(pinEntered);
 
-    // Activate the exit portal
-    if (portalEntered.name == 'Exit')
-      this.stateMachine!.sendSignal(portalEntered, true);
+    // Activate the exit pin
+    if (pinEntered.name == 'Exit')
+      this.stateMachine!.sendSignal(pinEntered, true);
   }
 
   dispose(): void {

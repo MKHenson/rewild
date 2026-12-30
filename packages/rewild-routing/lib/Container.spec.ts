@@ -9,9 +9,9 @@ describe('Container', () => {
     expect(container.activeOnStartup).toBe(true);
     expect(container.parent).toBeDefined();
 
-    // Has the right portals
-    expect(container.getPortal('Enter')).toBeDefined();
-    expect(container.getPortal('Exit')).toBeDefined();
+    // Has the right pins
+    expect(container.getPin('Enter')).toBeDefined();
+    expect(container.getPin('Exit')).toBeDefined();
   });
 
   it('adds objects to the parent object when mounted', () => {

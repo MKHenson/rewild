@@ -1,5 +1,5 @@
 import { Node } from './Node';
-import { Portal } from './Portal';
+import { Pin } from './Pin';
 import { Container } from './Container';
 import { IAsset } from './IAsset';
 
@@ -155,29 +155,29 @@ export class StateMachine<T = any> {
   }
 
   /**
-   * Fires the signal from a source portal to a destination. Which in turn may start a new node
-   * @param sourcePortal
+   * Fires the signal from a source pin to a destination. Which in turn may start a new node
+   * @param sourcePin
    * @param turnOff Will deactivate the node, which takes it off the update loops
    */
-  sendSignal(sourcePortal: Portal, turnOff: boolean): void {
+  sendSignal(sourcePin: Pin, turnOff: boolean): void {
     const activeNodes = this.activeNodes;
-    const links = sourcePortal.links;
+    const links = sourcePin.links;
 
     // If the source is no longer active then remove it from the active nodes
-    if (turnOff) this.deactivateNode(sourcePortal.node!);
+    if (turnOff) this.deactivateNode(sourcePin.node!);
 
     // Enter each of the destination nodes
     // and add them to the active nodes
     for (let i: i32 = 0, l = links.length; i < l; i++) {
       const link = links[i];
-      const destPortal = link.destinationPortal!;
+      const destPin = link.destinationPin!;
 
-      if (destPortal !== sourcePortal) {
-        if (activeNodes.indexOf(destPortal.node!) == -1) {
-          activeNodes.push(destPortal.node!);
+      if (destPin !== sourcePin) {
+        if (activeNodes.indexOf(destPin.node!) == -1) {
+          activeNodes.push(destPin.node!);
         }
 
-        destPortal.node!.onPortalTriggered(destPortal);
+        destPin.node!.onPinTriggered(destPin);
       }
     }
   }

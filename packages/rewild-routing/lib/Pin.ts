@@ -1,7 +1,7 @@
 import { Link } from './Link';
 import { Node } from './Node';
 
-export class Portal {
+export class Pin {
   node: Node | null;
   name: string;
   links: Link[];
@@ -21,19 +21,16 @@ export class Portal {
 
     for (let i: i32 = 0, l: i32 = this.links.length; i < l; i++) {
       const link = this.links[i];
-      const sourcePortal = link.sourcePortal;
+      const sourcePin = link.sourcePin;
 
-      if (sourcePortal && sourcePortal != this) {
-        sourcePortal.links.splice(sourcePortal.links.indexOf(link), 1);
+      if (sourcePin && sourcePin != this) {
+        sourcePin.links.splice(sourcePin.links.indexOf(link), 1);
       }
 
-      const destinationPortal = link.destinationPortal;
+      const destinationPin = link.destinationPin;
 
-      if (destinationPortal && destinationPortal != this) {
-        destinationPortal.links.splice(
-          destinationPortal.links.indexOf(link),
-          1
-        );
+      if (destinationPin && destinationPin != this) {
+        destinationPin.links.splice(destinationPin.links.indexOf(link), 1);
       }
     }
 

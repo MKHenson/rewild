@@ -1,22 +1,22 @@
 import { Link } from './Link';
-import { Portal } from './Portal';
+import { Pin } from './Pin';
 
-describe('Portal', () => {
+describe('Pin', () => {
   it('defaults to not being disposed', () => {
-    const source = new Portal('source');
+    const source = new Pin('source');
     expect(source.disposed).toBe(false);
   });
 
   it('can be disposed', () => {
-    const source = new Portal('source');
+    const source = new Pin('source');
     source.dispose();
     expect(source.disposed).toBe(true);
   });
 
-  it('will remove itself from a link when disposed as a destination portal', () => {
+  it('will remove itself from a link when disposed as a destination pin', () => {
     const link = new Link();
-    const source = new Portal('source');
-    const destination = new Portal('destination');
+    const source = new Pin('source');
+    const destination = new Pin('destination');
     link.connect(source, destination);
 
     expect(destination.links.length).toBe(1);
@@ -30,10 +30,10 @@ describe('Portal', () => {
     expect(source.disposed).toBe(false);
   });
 
-  it('will remove itself from a link when disposed as a source portal', () => {
+  it('will remove itself from a link when disposed as a source pin', () => {
     const link = new Link();
-    const source = new Portal('source');
-    const destination = new Portal('destination');
+    const source = new Pin('source');
+    const destination = new Pin('destination');
     link.connect(source, destination);
 
     expect(destination.links.length).toBe(1);

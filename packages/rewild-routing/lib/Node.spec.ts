@@ -1,5 +1,5 @@
 import { Node } from './Node';
-import { Portal } from './Portal';
+import { Pin } from './Pin';
 
 describe('Node', () => {
   it('is not disposed by default', () => {
@@ -71,49 +71,49 @@ describe('Node', () => {
     expect(parentNode.isDisposed).toBe(true);
   });
 
-  it('can add a portal to this node', () => {
+  it('can add a pin to this node', () => {
     const parentNode = new Node('parent');
-    const portal = new Portal('portal');
-    parentNode.addPortal(portal);
+    const pin = new Pin('pin');
+    parentNode.addPin(pin);
 
-    expect(parentNode.portals.length).toBe(1);
-    expect(portal.node).toBe(parentNode);
+    expect(parentNode.pins.length).toBe(1);
+    expect(pin.node).toBe(parentNode);
   });
 
-  it('can remove a portal from this node', () => {
+  it('can remove a pin from this node', () => {
     const parentNode = new Node('parent');
-    const portal1 = new Portal('portal01');
-    const portal2 = new Portal('portal02');
-    parentNode.addPortal(portal1);
-    parentNode.addPortal(portal2);
+    const pin1 = new Pin('pin01');
+    const pin2 = new Pin('pin02');
+    parentNode.addPin(pin1);
+    parentNode.addPin(pin2);
 
-    parentNode.removePortal(portal1);
-    expect(parentNode.portals.length).toBe(1);
-    expect(parentNode.portals.at(0)).toBe(portal2);
-    expect(portal1.node).toBe(null);
+    parentNode.removePin(pin1);
+    expect(parentNode.pins.length).toBe(1);
+    expect(parentNode.pins.at(0)).toBe(pin2);
+    expect(pin1.node).toBe(null);
   });
 
-  it('will dispose all portals when disposed', () => {
+  it('will dispose all pins when disposed', () => {
     const parentNode = new Node('parent');
-    const portal1 = new Portal('portal01');
-    const portal2 = new Portal('portal02');
-    parentNode.addPortal(portal1);
-    parentNode.addPortal(portal2);
+    const pin1 = new Pin('pin01');
+    const pin2 = new Pin('pin02');
+    parentNode.addPin(pin1);
+    parentNode.addPin(pin2);
 
     parentNode.dispose();
-    expect(parentNode.portals.length).toBe(0);
-    expect(portal1.disposed).toBe(true);
-    expect(portal2.disposed).toBe(true);
+    expect(parentNode.pins.length).toBe(0);
+    expect(pin1.disposed).toBe(true);
+    expect(pin2.disposed).toBe(true);
   });
 
-  it('can get a portal by name', () => {
+  it('can get a pin by name', () => {
     const parentNode = new Node('parent');
-    const portal1 = new Portal('portal01');
-    const portal2 = new Portal('portal02');
-    parentNode.addPortal(portal1);
-    parentNode.addPortal(portal2);
+    const pin1 = new Pin('pin01');
+    const pin2 = new Pin('pin02');
+    parentNode.addPin(pin1);
+    parentNode.addPin(pin2);
 
-    expect(parentNode.getPortal('portal01')).toBe(portal1);
-    expect(parentNode.getPortal('portal02')).toBe(portal2);
+    expect(parentNode.getPin('pin01')).toBe(pin1);
+    expect(parentNode.getPin('pin02')).toBe(pin2);
   });
 });

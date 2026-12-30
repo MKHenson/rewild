@@ -1,6 +1,6 @@
 import { Link } from './Link';
 import { Node } from './Node';
-import { Portal } from './Portal';
+import { Pin } from './Pin';
 import { StateMachine } from './StateMachine';
 
 describe('StateMachine', () => {
@@ -74,14 +74,14 @@ describe('StateMachine', () => {
   it('will dispose of a node whose signal has exited, if autoDispose is true', () => {
     const stateMachine = new StateMachine();
     const node = new Node('test1');
-    const exitPortal = node.addPortal(new Portal('exit'));
+    const exitPin = node.addPin(new Pin('exit'));
 
     stateMachine.addNode(node, true);
     stateMachine.OnLoop(0, 0);
 
     expect(node.isDisposed).toBe(false);
 
-    stateMachine.sendSignal(exitPortal, true);
+    stateMachine.sendSignal(exitPin, true);
     stateMachine.OnLoop(0, 0);
 
     expect(node.isDisposed).toBe(true);
@@ -91,14 +91,14 @@ describe('StateMachine', () => {
   it('will not dispose of a node whose signal has exited, if autoDispose is false', () => {
     const stateMachine = new StateMachine();
     const node = new Node('test1', false);
-    const exitPortal = node.addPortal(new Portal('exit'));
+    const exitPin = node.addPin(new Pin('exit'));
 
     stateMachine.addNode(node, true);
     stateMachine.OnLoop(0, 0);
 
     expect(node.isDisposed).toBe(false);
 
-    stateMachine.sendSignal(exitPortal, true);
+    stateMachine.sendSignal(exitPin, true);
     stateMachine.OnLoop(0, 0);
 
     expect(node.isDisposed).toBe(false);
@@ -128,12 +128,12 @@ describe('StateMachine', () => {
     const node3 = new Node('test3');
 
     // Link node1 to node2
-    const exitPortal = node1.addPortal(new Portal('exit from test1'));
-    const entryToNode2 = node2.addPortal(new Portal('start node 2'));
-    const entryToNode3 = node3.addPortal(new Portal('start node 3'));
+    const exitPin = node1.addPin(new Pin('exit from test1'));
+    const entryToNode2 = node2.addPin(new Pin('start node 2'));
+    const entryToNode3 = node3.addPin(new Pin('start node 3'));
 
-    new Link().connect(exitPortal, entryToNode2);
-    new Link().connect(exitPortal, entryToNode3);
+    new Link().connect(exitPin, entryToNode2);
+    new Link().connect(exitPin, entryToNode3);
 
     stateMachine.addNode(node1, true);
     stateMachine.addNode(node2, false);
@@ -148,7 +148,7 @@ describe('StateMachine', () => {
     expect(node2.mounted).toBe(false);
     expect(node3.mounted).toBe(false);
 
-    stateMachine.sendSignal(exitPortal, true);
+    stateMachine.sendSignal(exitPin, true);
     stateMachine.OnLoop(0, 0);
 
     expect(stateMachine.activeNodes.length).toBe(2);

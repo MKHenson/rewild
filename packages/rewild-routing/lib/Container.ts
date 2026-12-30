@@ -1,7 +1,7 @@
 import { Dispatcher } from 'rewild-common';
 import { IAsset } from './IAsset';
 import { Node } from './Node';
-import { Portal } from './Portal';
+import { Pin } from './Pin';
 
 type ContainerEvent = { kind: 'loading'; loadingPercent: f32 };
 
@@ -23,8 +23,8 @@ export class Container extends Node {
     this.activeOnStartup = activeOnStartup;
     this.dispatcher = new Dispatcher<ContainerEvent>();
 
-    this.addPortal(new Portal('Enter'));
-    this.addPortal(new Portal('Exit'));
+    this.addPin(new Pin('Enter'));
+    this.addPin(new Pin('Exit'));
   }
 
   protected onLoadingUpdate(): void {

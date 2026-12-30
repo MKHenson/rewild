@@ -3,6 +3,7 @@ export * from './Level';
 export * from './Node';
 export * from './StateMachine';
 export * from './Link';
-export * from './Portal';
+export * from './Pin';
 export * from './IAsset';
 export * from './IBehaviour';
+export * from './graph';

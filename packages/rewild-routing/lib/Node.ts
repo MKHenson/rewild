@@ -1,8 +1,8 @@
 import { StateMachine } from './StateMachine';
-import { Portal } from './Portal';
+import { Pin } from './Pin';
 
 export class Node {
-  portals: Portal[];
+  pins: Pin[];
   parent: Node | null;
   children: Node[];
   stateMachine: StateMachine | null;
@@ -15,7 +15,7 @@ export class Node {
   constructor(name: string, autoDispose: boolean = true) {
     this.name = name;
     this.children = [];
-    this.portals = [];
+    this.pins = [];
     this.initialized = false;
     this.isDisposed = false;
     this.parent = null;
@@ -26,9 +26,9 @@ export class Node {
   dispose(): void {
     this.isDisposed = true;
 
-    for (let p: i32 = 0, pl: i32 = this.portals.length; p < pl; p++) {
-      const portal = this.portals[p];
-      portal.dispose();
+    for (let p: i32 = 0, pl: i32 = this.pins.length; p < pl; p++) {
+      const pin = this.pins[p];
+      pin.dispose();
     }
 
     for (let i: i32 = 0, l: i32 = this.children.length; i < l; i++) {
@@ -39,7 +39,7 @@ export class Node {
     this.parent = null;
     this.stateMachine = null;
     this.children.length = 0;
-    this.portals.length = 0;
+    this.pins.length = 0;
   }
 
   addChild(node: Node): Node {
@@ -65,31 +65,31 @@ export class Node {
     return this;
   }
 
-  addPortal(portal: Portal): Portal {
-    if (this.portals.indexOf(portal) == -1) {
-      this.portals.push(portal);
-      portal.node = this;
+  addPin(pin: Pin): Pin {
+    if (this.pins.indexOf(pin) == -1) {
+      this.pins.push(pin);
+      pin.node = this;
     }
-    return portal;
+    return pin;
   }
 
-  removePortal(portal: Portal): Portal {
-    const i = this.portals.indexOf(portal);
+  removePin(pin: Pin): Pin {
+    const i = this.pins.indexOf(pin);
     if (i != -1) {
-      this.portals.splice(i, 1);
-      portal.node = null;
+      this.pins.splice(i, 1);
+      pin.node = null;
     }
-    return portal;
+    return pin;
   }
 
   init(): void {
     this.initialized = true;
   }
 
-  getPortal(name: string): Portal | null {
-    const portals = this.portals;
-    for (let i: i32 = 0, l = portals.length; i < l; i++)
-      if (portals[i].name == name) return portals[i];
+  getPin(name: string): Pin | null {
+    const pins = this.pins;
+    for (let i: i32 = 0, l = pins.length; i < l; i++)
+      if (pins[i].name == name) return pins[i];
 
     return null;
   }
@@ -103,5 +103,5 @@ export class Node {
   }
 
   onUpdate(delta: f32, total: u32): void {}
-  onPortalTriggered(portalEntered: Portal): void {}
+  onPinTriggered(pinEntered: Pin): void {}
 }
