@@ -17,6 +17,11 @@ import { sceneGraphStore } from './SceneGraphStore';
 import { createExporterObj } from '../utils/exportHelper';
 import { Dispatcher } from 'rewild-common';
 import { db } from 'src/database/database';
+import {
+  createLevelGraph,
+  getLevelGraph,
+  syncLevelGraph,
+} from 'src/core/graph/levelGraph';
 import { LevelRef } from 'src/database/local-asset-store';
 
 export type ProjectStoreEvents =
@@ -83,6 +88,7 @@ export class ProjectStore {
       hasTerrain: true,
       startEvent: '',
       sceneGraph: ProjectStore.createSceneGraph(),
+      graph: createLevelGraph([]),
     };
   }
 
@@ -185,12 +191,15 @@ export class ProjectStore {
       terrain: level.sceneGraph.terrain,
     };
 
+    const graph = syncLevelGraph(getLevelGraph(level), sceneGraph.containers);
+
     const saved = await this.write(() =>
-      patchLevel(level.id, { sceneGraph: createExporterObj(sceneGraph) })
+      patchLevel(level.id, createExporterObj({ sceneGraph, graph }))
     );
     if (!saved) return;
 
     level.sceneGraph = sceneGraph;
+    level.graph = graph;
     this.dirty = false;
     this.dispatcher.dispatch({ kind: 'changed' });
   }
@@ -198,6 +207,7 @@ export class ProjectStore {
   private async fetchLevel(levelId: string) {
     const level = await getLevelApi(levelId);
     level.sceneGraph ??= ProjectStore.createSceneGraph();
+    level.graph = getLevelGraph(level);
     return level;
   }
 

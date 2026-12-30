@@ -1,7 +1,5 @@
-import { Node } from './Node';
 import { Pin } from './Pin';
 import { Container } from './Container';
-import { Link } from './Link';
 import { IAsset } from './IAsset';
 
 export class Level extends Container {
@@ -10,7 +8,7 @@ export class Level extends Container {
     parentObject3D: IAsset,
     autoDispose: boolean = false
   ) {
-    super(name, true, parentObject3D, autoDispose);
+    super(name, parentObject3D, autoDispose);
   }
 
   mount(): void {
@@ -28,25 +26,6 @@ export class Level extends Container {
     const stateMachine = this.stateMachine;
 
     if (!stateMachine) return;
-  }
-
-  addChild(node: Node): Node {
-    if (node instanceof Container) {
-      const container = node as Container;
-      if (container.activeOnStartup) {
-        const entranceLink = new Link();
-
-        entranceLink.connect(
-          this.getPin('Enter')!,
-          container.getPin('Enter')!
-        );
-      }
-
-      const exitLink = new Link();
-      exitLink.connect(container.getPin('Exit')!, this.getPin('Exit')!);
-    }
-
-    return super.addChild(node);
   }
 
   /** The asset with this id in the level or any of its containers, active or not. */

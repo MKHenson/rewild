@@ -1,5 +1,10 @@
 import { GraphRunner } from './GraphRunner';
-import { NodeContext, NodeImplementation } from './nodeImplementation';
+import {
+  EmittedCommand,
+  GraphCommand,
+  NodeContext,
+  NodeImplementation,
+} from './nodeImplementation';
 import {
   DataPinDefinition,
   GraphNode,
@@ -88,7 +93,7 @@ export class RunnerNode implements NodeContext {
       this.runner.dispatch(targets[i].node, targets[i].input);
   }
 
-  emit(type: string, data: Record<string, PinValue> = {}): void {
+  emit({ type, data }: EmittedCommand<GraphCommand>): void {
     this.runner.addCommand({ type, node: this.nodeId, data });
   }
 

@@ -22,16 +22,16 @@ export interface GraphRunError {
 
 /**
  * Runs one graph. The host calls `update` once a frame and carries out the
- * commands it returns. The graph must be valid and migrated.
+ * commands it returns, whose union is `C`. The graph must be valid and migrated.
  */
-export class GraphRunner {
+export class GraphRunner<C extends GraphCommand = GraphCommand> {
   /** Why the graph stopped itself, or null. */
   error: GraphRunError | null = null;
 
   private library: NodeLibrary;
   private nodes: RunnerNode[] = [];
   private listeners = new Map<string, RunnerNode[]>();
-  private commands: GraphCommand[] = [];
+  private commands: C[] = [];
   private frame = 0;
   private triggers = 0;
   private stopped = false;
@@ -39,7 +39,7 @@ export class GraphRunner {
   constructor(
     graph: Graph,
     library: NodeLibrary,
-    implementations: ReadonlyMap<string, NodeImplementation>
+    implementations: ReadonlyMap<string, NodeImplementation<any, C>>
   ) {
     const issues = validateGraph(graph, library);
     if (issues.length)
@@ -95,7 +95,7 @@ export class GraphRunner {
   update(
     delta: number,
     events: readonly GraphEvent[] = NO_EVENTS
-  ): readonly GraphCommand[] {
+  ): readonly C[] {
     this.commands.length = 0;
     if (this.stopped) return this.commands;
     this.frame++;
@@ -125,7 +125,7 @@ export class GraphRunner {
   }
 
   /** Stops the graph for good. Returns the commands that clean up after it. */
-  stop(): readonly GraphCommand[] {
+  stop(): readonly C[] {
     this.commands.length = 0;
     if (!this.stopped) this.stopNodes();
     return this.commands;
@@ -172,7 +172,7 @@ export class GraphRunner {
 
   /** @internal */
   addCommand(command: GraphCommand): void {
-    this.commands.push(command);
+    this.commands.push(command as C);
   }
 
   /** @internal Every trigger in the graph passes through here. */

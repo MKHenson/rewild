@@ -7,20 +7,17 @@ type ContainerEvent = { kind: 'loading'; loadingPercent: f32 };
 
 export class Container extends Node {
   protected objects: IAsset[];
-  readonly activeOnStartup: boolean;
   parentObject3D: IAsset;
   dispatcher: Dispatcher<ContainerEvent>;
 
   constructor(
     name: string,
-    activeOnStartup: boolean,
     parentObject3D: IAsset,
     autoDispose: boolean = false
   ) {
     super(name, autoDispose);
     this.objects = [];
     this.parentObject3D = parentObject3D;
-    this.activeOnStartup = activeOnStartup;
     this.dispatcher = new Dispatcher<ContainerEvent>();
 
     this.addPin(new Pin('Enter'));

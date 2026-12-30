@@ -241,6 +241,33 @@ class SyncRoutesTest {
     }
 
     @Test
+    fun `keeps a level's graph, and a level without one`() = testApplication {
+        installTestApp()
+        val userId = "user-graph"
+        val token = jwtService.generateToken(userId, "$userId@test.com", userId)
+        val graph = json.parseToJsonElement(
+            """{"nodes":[{"id":"start","definitionId":"rewild.level-start","version":1,"params":{}}],"links":[]}"""
+        )
+
+        val response = client.post("/api/sync") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(SyncRequest(
+                lastSyncedAt = 0,
+                records = listOf(
+                    makeProject("graph-proj").toSyncRecord(),
+                    makeLevel("graph-level").copy(projectId = "graph-proj", graph = graph).toSyncRecord(),
+                    makeLevel("no-graph-level").copy(projectId = "graph-proj").toSyncRecord()
+                )
+            )))
+        }
+
+        val records = json.decodeFromString<SyncResponse>(response.bodyAsText()).records
+        assertEquals(graph, records.first { it.id == "graph-level" }.data["graph"])
+        assertNull(levelService.getById(userId, "no-graph-level")?.graph)
+    }
+
+    @Test
     fun `handles projects and levels in a single request`() = testApplication {
         installTestApp()
         val userId = "user-mixed"

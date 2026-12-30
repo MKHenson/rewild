@@ -19,7 +19,7 @@ function target(id: string, type: string) {
 
 function levelWith(...assets: Asset3D[]): Level {
   const level = new Level('Test', new Asset3D('Root', 'root'));
-  const container = new Container('Inactive', false, new Asset3D('C', 'c'));
+  const container = new Container('Inactive', new Asset3D('C', 'c'));
   for (const asset of assets) container.addAsset(asset);
   level.addChild(container);
   return level;

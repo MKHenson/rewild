@@ -1,8 +1,98 @@
-import { Level } from 'rewild-routing';
+import {
+  Container,
+  Graph,
+  GraphRunner,
+  Level,
+  Link,
+  Pin,
+} from 'rewild-routing';
+import {
+  GameCommand,
+  GameEvent,
+  nodeImplementations,
+  nodeLibrary,
+} from '../graph/gameNodes';
 import { Asset3D } from './Asset3D';
 
+/** A level that runs its graph, which decides when its containers are entered. */
 export class InGameLevel extends Level {
-  constructor(name: string, parentObject3D: Asset3D, autoDispose = false) {
+  private runner: GraphRunner<GameCommand>;
+  private readonly events: GameEvent[] = [];
+  private readonly containers = new Map<string, Container>();
+  /** The pin each container's exit arrives at, to the container's id. */
+  private readonly exits = new Map<Pin, string>();
+
+  /** Throws when the graph is not valid. */
+  constructor(
+    name: string,
+    parentObject3D: Asset3D,
+    private readonly graph: Graph,
+    autoDispose = false
+  ) {
     super(name, parentObject3D, autoDispose);
+    this.runner = this.createRunner();
+  }
+
+  /** Adds a container that the graph refers to by `id`. */
+  addContainer(id: string, container: Container): void {
+    this.addChild(container);
+    this.containers.set(id, container);
+
+    const exit = this.addPin(new Pin(`Exit ${id}`));
+    this.exits.set(exit, id);
+    new Link().connect(container.getPin('Exit')!, exit);
+  }
+
+  mount(): void {
+    super.mount();
+    if (this.runner.isStopped) this.runner = this.createRunner();
+    this.events.push({ type: 'level-start' });
+  }
+
+  unMount(): void {
+    this.events.length = 0;
+    this.carryOut(this.runner.stop());
+    super.unMount();
+  }
+
+  onUpdate(delta: f32, total: u32): void {
+    super.onUpdate(delta, total);
+    const runner = this.runner;
+    if (runner.isStopped) return;
+
+    const commands = runner.update(delta, this.events);
+    this.events.length = 0;
+    this.carryOut(commands);
+    if (runner.error)
+      console.error(
+        `The graph of level ${this.name} stopped: ${runner.error.message}`
+      );
+  }
+
+  onPinTriggered(pin: Pin): void {
+    const container = this.exits.get(pin);
+    if (container === undefined) super.onPinTriggered(pin);
+    else this.events.push({ type: 'container-exit', data: { container } });
+  }
+
+  private createRunner(): GraphRunner<GameCommand> {
+    return new GraphRunner(this.graph, nodeLibrary, nodeImplementations);
+  }
+
+  private carryOut(commands: readonly GameCommand[]): void {
+    for (let i = 0; i < commands.length; i++) {
+      const { type, data } = commands[i];
+      switch (type) {
+        case 'enter-container':
+          this.enterContainer(data.container);
+          break;
+      }
+    }
+  }
+
+  private enterContainer(id: string): void {
+    const container = this.containers.get(id);
+    if (container) this.stateMachine?.triggerPin(container.getPin('Enter')!);
+    else console.warn(`Level ${this.name} has no container ${id}`);
   }
 }

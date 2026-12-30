@@ -154,13 +154,19 @@ export class StateMachine<T = any> {
     }
   }
 
+  /** Triggers one pin of a node, and activates the node if it is not active. */
+  triggerPin(pin: Pin): void {
+    const node = pin.node!;
+    if (this.activeNodes.indexOf(node) == -1) this.activeNodes.push(node);
+    node.onPinTriggered(pin);
+  }
+
   /**
    * Fires the signal from a source pin to a destination. Which in turn may start a new node
    * @param sourcePin
    * @param turnOff Will deactivate the node, which takes it off the update loops
    */
   sendSignal(sourcePin: Pin, turnOff: boolean): void {
-    const activeNodes = this.activeNodes;
     const links = sourcePin.links;
 
     // If the source is no longer active then remove it from the active nodes
@@ -173,11 +179,7 @@ export class StateMachine<T = any> {
       const destPin = link.destinationPin!;
 
       if (destPin !== sourcePin) {
-        if (activeNodes.indexOf(destPin.node!) == -1) {
-          activeNodes.push(destPin.node!);
-        }
-
-        destPin.node!.onPinTriggered(destPin);
+        this.triggerPin(destPin);
       }
     }
   }

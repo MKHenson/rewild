@@ -1,6 +1,7 @@
 package com.rewild.models
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 
 @Serializable
 data class Level(
@@ -11,6 +12,8 @@ data class Level(
     val hasTerrain: Boolean,
     val startEvent: String,
     val sceneGraph: SceneGraph,
+    // The level's script. The server stores it as is. Null on older records.
+    val graph: JsonElement? = null,
     val updatedAt: Long,
     val syncedAt: Long = 0,
     val deletedAt: Long? = null,

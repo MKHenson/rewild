@@ -3,10 +3,9 @@ import { Asset3D } from './testUtils';
 
 describe('Container', () => {
   it('creates a container with the correct defaults', () => {
-    const container = new Container('Test', true, new Asset3D('Test', '1'));
+    const container = new Container('Test', new Asset3D('Test', '1'));
 
     expect(container.name).toBe('Test');
-    expect(container.activeOnStartup).toBe(true);
     expect(container.parent).toBeDefined();
 
     // Has the right pins
@@ -17,7 +16,7 @@ describe('Container', () => {
   it('adds objects to the parent object when mounted', () => {
     const parent = new Asset3D('Parent', '1');
     const childObject = new Asset3D('Child', '2');
-    const container = new Container('Test', true, parent);
+    const container = new Container('Test', parent);
     container.addAsset(childObject);
 
     container.mount();
@@ -25,7 +24,7 @@ describe('Container', () => {
   });
 
   it('removes assets correctly', () => {
-    const container = new Container('Test', true, new Asset3D('Test', '1'));
+    const container = new Container('Test', new Asset3D('Test', '1'));
     const asset1 = new Asset3D('Asset1', '2');
     const asset2 = new Asset3D('Asset2', '3');
     container.addAsset(asset1);
@@ -40,7 +39,7 @@ describe('Container', () => {
   });
 
   it('finds assets by id', () => {
-    const container = new Container('Test', true, new Asset3D('Test', '1'));
+    const container = new Container('Test', new Asset3D('Test', '1'));
     const asset = new Asset3D('Asset', '2');
     container.addAsset(asset);
 
@@ -51,7 +50,7 @@ describe('Container', () => {
   it('removes objects from the parent object when unmounted', () => {
     const parent = new Asset3D('Parent', '1');
     const childObject = new Asset3D('Child', '2');
-    const container = new Container('Test', true, parent);
+    const container = new Container('Test', parent);
     container.addAsset(childObject);
 
     container.mount();
@@ -60,13 +59,13 @@ describe('Container', () => {
   });
 
   it('disposes itself correct', () => {
-    const container = new Container('Test', true, new Asset3D('Test', '1'));
+    const container = new Container('Test', new Asset3D('Test', '1'));
     container.dispose();
     expect(container.isDisposed).toBe(true);
   });
 
   it('disposes its assets', () => {
-    const container = new Container('Test', true, new Asset3D('Test', '1'));
+    const container = new Container('Test', new Asset3D('Test', '1'));
     const asset = new Asset3D('Asset', '2');
     const dispose = jest.fn();
     container.addAsset(Object.assign(asset, { dispose }));
@@ -76,7 +75,7 @@ describe('Container', () => {
   });
 
   it('calls onUpdate for each behavior of each asset in a container', () => {
-    const container = new Container('Test', true, new Asset3D('Test', '1'));
+    const container = new Container('Test', new Asset3D('Test', '1'));
     const asset1 = new Asset3D('Asset1', '2');
     const asset2 = new Asset3D('Asset2', '3');
     container.addAsset(asset1);

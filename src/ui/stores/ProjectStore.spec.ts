@@ -1,4 +1,5 @@
 import 'rewild-ui/compiler/jsx';
+import { ITemplateTreeNode } from 'models';
 import { db } from '../../database/database';
 import { installOPFSMock } from '../../database/opfs-mock';
 import { clearDatabase } from '../../database/local-db';
@@ -65,6 +66,20 @@ describe('ProjectStore', () => {
     const first = await db.levels.getOne(firstId);
     expect(first!.sceneGraph.atmosphere.cloudiness).toBe(0.1);
     expect(store.level!.id).toBe(secondId);
+  });
+
+  it('saves a graph that starts the containers active on startup', async () => {
+    const parent = sceneGraphStore.nodes[0] as ITemplateTreeNode;
+    sceneGraphStore.createChildNode(parent);
+    sceneGraphStore.createChildNode(parent);
+    const [on, off] = parent.children!.map((node) => node.resource!);
+    off.properties!.find((p) => p.type === 'active')!.value = false;
+
+    await store.saveLevel();
+
+    const { graph } = (await db.levels.getOne(firstId))!;
+    expect(graph!.nodes.map((node) => node.id)).toEqual(['start', on.id, off.id]);
+    expect(graph!.links.map((link) => link.to.node)).toEqual([on.id]);
   });
 
   it('stays on the open level when the save fails', async () => {

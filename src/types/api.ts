@@ -1735,6 +1735,7 @@ export interface components {
              * Format: int64
              */
             deletedAt?: null | number;
+            graph?: null | components["schemas"]["kotlinx.serialization.json.JsonElement"];
             /** Boolean */
             hasTerrain: boolean;
             /** String */
@@ -1761,27 +1762,6 @@ export interface components {
             /** String */
             userId?: null | string;
         };
-        /** SceneGraph */
-        "com.rewild.models.SceneGraph": {
-            atmosphere: components["schemas"]["com.rewild.models.Atmosphere"];
-            /** List<Container> */
-            containers: components["schemas"]["com.rewild.models.Container"][];
-            terrain?: null | components["schemas"]["com.rewild.models.WorldGenConfig"];
-        };
-        /** Atmosphere */
-        "com.rewild.models.Atmosphere": {
-            cloudiness: components["schemas"]["kotlinx.serialization.json.JsonElement"];
-            dayNightCycle: components["schemas"]["kotlinx.serialization.json.JsonElement2"];
-            elevation: components["schemas"]["kotlinx.serialization.json.JsonElement3"];
-            foginess: components["schemas"]["kotlinx.serialization.json.JsonElement4"];
-            moonPhase: components["schemas"]["kotlinx.serialization.json.JsonElement5"];
-            precipitation: components["schemas"]["kotlinx.serialization.json.JsonElement6"];
-            randomMoonPhase: components["schemas"]["kotlinx.serialization.json.JsonElement7"];
-            temperature: components["schemas"]["kotlinx.serialization.json.JsonElement8"];
-            weatherState: components["schemas"]["kotlinx.serialization.json.JsonElement9"];
-            windDirection: components["schemas"]["kotlinx.serialization.json.JsonElement10"];
-            windiness: components["schemas"]["kotlinx.serialization.json.JsonElement11"];
-        };
         /** JsonElement */
         "kotlinx.serialization.json.JsonElement": unknown[] | {
             [key: string]: unknown;
@@ -1801,6 +1781,27 @@ export interface components {
             content: string;
             /** Boolean */
             isString: boolean;
+        };
+        /** SceneGraph */
+        "com.rewild.models.SceneGraph": {
+            atmosphere: components["schemas"]["com.rewild.models.Atmosphere"];
+            /** List<Container> */
+            containers: components["schemas"]["com.rewild.models.Container"][];
+            terrain?: null | components["schemas"]["com.rewild.models.WorldGenConfig"];
+        };
+        /** Atmosphere */
+        "com.rewild.models.Atmosphere": {
+            cloudiness: components["schemas"]["kotlinx.serialization.json.JsonElement2"];
+            dayNightCycle: components["schemas"]["kotlinx.serialization.json.JsonElement3"];
+            elevation: components["schemas"]["kotlinx.serialization.json.JsonElement4"];
+            foginess: components["schemas"]["kotlinx.serialization.json.JsonElement5"];
+            moonPhase: components["schemas"]["kotlinx.serialization.json.JsonElement6"];
+            precipitation: components["schemas"]["kotlinx.serialization.json.JsonElement7"];
+            randomMoonPhase: components["schemas"]["kotlinx.serialization.json.JsonElement8"];
+            temperature: components["schemas"]["kotlinx.serialization.json.JsonElement9"];
+            weatherState: components["schemas"]["kotlinx.serialization.json.JsonElement10"];
+            windDirection: components["schemas"]["kotlinx.serialization.json.JsonElement11"];
+            windiness: components["schemas"]["kotlinx.serialization.json.JsonElement12"];
         };
         /** JsonElement */
         "kotlinx.serialization.json.JsonElement2": unknown[] | {
@@ -1842,6 +1843,10 @@ export interface components {
         "kotlinx.serialization.json.JsonElement11": unknown[] | {
             [key: string]: unknown;
         } | components["schemas"]["kotlinx.serialization.json.JsonPrimitive"];
+        /** JsonElement */
+        "kotlinx.serialization.json.JsonElement12": unknown[] | {
+            [key: string]: unknown;
+        } | components["schemas"]["kotlinx.serialization.json.JsonPrimitive"];
         /** Container */
         "com.rewild.models.Container": {
             /** String */
@@ -1849,7 +1854,7 @@ export interface components {
             /** String */
             name: string;
             /** List<JsonElement> */
-            properties?: null | components["schemas"]["kotlinx.serialization.json.JsonElement12"][];
+            properties?: null | components["schemas"]["kotlinx.serialization.json.JsonElement13"][];
             /** String */
             templateId?: null | string;
             /** String */
@@ -1861,7 +1866,7 @@ export interface components {
             pod: components["schemas"]["com.rewild.models.ContainerPod"];
         };
         /** JsonElement */
-        "kotlinx.serialization.json.JsonElement12": unknown[] | {
+        "kotlinx.serialization.json.JsonElement13": unknown[] | {
             [key: string]: unknown;
         } | components["schemas"]["kotlinx.serialization.json.JsonPrimitive"];
         /** Actor */
@@ -1871,7 +1876,7 @@ export interface components {
             /** String */
             name: string;
             /** List<JsonElement> */
-            properties?: null | components["schemas"]["kotlinx.serialization.json.JsonElement12"][];
+            properties?: null | components["schemas"]["kotlinx.serialization.json.JsonElement13"][];
             /** String */
             templateId?: null | string;
             /** String */

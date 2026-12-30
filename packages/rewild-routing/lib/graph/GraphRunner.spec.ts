@@ -43,10 +43,13 @@ register(
   },
   {
     onEnter(context) {
-      context.emit('log', {
-        text: context.param('text'),
-        amount: context.param('amount'),
-        target: context.param('target'),
+      context.emit({
+        type: 'log',
+        data: {
+          text: context.param('text'),
+          amount: context.param('amount'),
+          target: context.param('target'),
+        },
       });
       context.fire('out');
     },
@@ -76,7 +79,7 @@ register(
       context.fire('finished');
     },
     onGraphStop(context) {
-      context.emit('cleanup');
+      context.emit({ type: 'cleanup', data: {} });
       context.fire('finished');
     },
   }

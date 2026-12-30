@@ -1,4 +1,4 @@
-import { StateMachine } from 'rewild-routing';
+import { Link, StateMachine } from 'rewild-routing';
 import { InGameLevel } from './routing/InGameLevel';
 import { Asset3D } from './routing/Asset3D';
 import { DEFAULT_CLIMATE_PRESET, Renderer } from 'rewild-renderer';
@@ -10,6 +10,7 @@ import { StateMachineData } from './routing/Types';
 import { GameManager } from './GameManager';
 import { setTerrainProviders } from './TerrainProviders';
 import { GameSource } from './GameSource';
+import { createLevelGraph, getLevelGraph } from './graph/levelGraph';
 import { applyAtmosphere, AtmosphereProps } from './AtmosphereSync';
 
 /**
@@ -57,7 +58,8 @@ export async function loadLevel(
 
   const levelRouter = new InGameLevel(
     level?.name ?? 'Untitled Level',
-    new Asset3D(renderer.scene)
+    new Asset3D(renderer.scene),
+    level ? getLevelGraph(level) : createLevelGraph([])
   );
   stateMachine.addNode(player, true);
   stateMachine.addNode(levelRouter, true);
@@ -68,7 +70,7 @@ export async function loadLevel(
         container,
         levelRouter.parentObject3D
       );
-      levelRouter.addChild(containerRouter);
+      levelRouter.addContainer(container.id, containerRouter);
 
       for (const actor of container.actors) {
         const object = (await templateLoader.createResource(
@@ -86,10 +88,14 @@ export async function loadLevel(
     throw err;
   }
 
-  if (renderer.terrainRenderer.enabled)
-    levelRouter.addChild(
-      new CreatureSpawner(templateLoader, levelRouter.parentObject3D)
+  if (renderer.terrainRenderer.enabled) {
+    const spawner = new CreatureSpawner(
+      templateLoader,
+      levelRouter.parentObject3D
     );
+    levelRouter.addChild(spawner);
+    new Link().connect(levelRouter.getPin('Enter')!, spawner.getPin('Enter')!);
+  }
 
   return stateMachine;
 }

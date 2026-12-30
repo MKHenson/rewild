@@ -1834,6 +1834,16 @@
                         "format": "int64",
                         "title": "Long"
                     },
+                    "graph": {
+                        "oneOf": [
+                            {
+                                "type": "null"
+                            },
+                            {
+                                "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement"
+                            }
+                        ]
+                    },
                     "hasTerrain": {
                         "type": "boolean",
                         "title": "Boolean"
@@ -1893,88 +1903,6 @@
                     "updatedAt"
                 ],
                 "title": "Level"
-            },
-            "com.rewild.models.SceneGraph": {
-                "type": "object",
-                "properties": {
-                    "atmosphere": {
-                        "$ref": "#/components/schemas/com.rewild.models.Atmosphere"
-                    },
-                    "containers": {
-                        "type": "array",
-                        "items": {
-                            "$ref": "#/components/schemas/com.rewild.models.Container"
-                        },
-                        "title": "List<Container>"
-                    },
-                    "terrain": {
-                        "oneOf": [
-                            {
-                                "type": "null"
-                            },
-                            {
-                                "$ref": "#/components/schemas/com.rewild.models.WorldGenConfig"
-                            }
-                        ]
-                    }
-                },
-                "required": [
-                    "atmosphere",
-                    "containers"
-                ],
-                "title": "SceneGraph"
-            },
-            "com.rewild.models.Atmosphere": {
-                "type": "object",
-                "properties": {
-                    "cloudiness": {
-                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement"
-                    },
-                    "dayNightCycle": {
-                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement2"
-                    },
-                    "elevation": {
-                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement3"
-                    },
-                    "foginess": {
-                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement4"
-                    },
-                    "moonPhase": {
-                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement5"
-                    },
-                    "precipitation": {
-                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement6"
-                    },
-                    "randomMoonPhase": {
-                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement7"
-                    },
-                    "temperature": {
-                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement8"
-                    },
-                    "weatherState": {
-                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement9"
-                    },
-                    "windDirection": {
-                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement10"
-                    },
-                    "windiness": {
-                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement11"
-                    }
-                },
-                "required": [
-                    "cloudiness",
-                    "dayNightCycle",
-                    "elevation",
-                    "foginess",
-                    "moonPhase",
-                    "precipitation",
-                    "randomMoonPhase",
-                    "temperature",
-                    "weatherState",
-                    "windDirection",
-                    "windiness"
-                ],
-                "title": "Atmosphere"
             },
             "kotlinx.serialization.json.JsonElement": {
                 "anyOf": [
@@ -2040,6 +1968,88 @@
                     "isString"
                 ],
                 "title": "JsonNull"
+            },
+            "com.rewild.models.SceneGraph": {
+                "type": "object",
+                "properties": {
+                    "atmosphere": {
+                        "$ref": "#/components/schemas/com.rewild.models.Atmosphere"
+                    },
+                    "containers": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/com.rewild.models.Container"
+                        },
+                        "title": "List<Container>"
+                    },
+                    "terrain": {
+                        "oneOf": [
+                            {
+                                "type": "null"
+                            },
+                            {
+                                "$ref": "#/components/schemas/com.rewild.models.WorldGenConfig"
+                            }
+                        ]
+                    }
+                },
+                "required": [
+                    "atmosphere",
+                    "containers"
+                ],
+                "title": "SceneGraph"
+            },
+            "com.rewild.models.Atmosphere": {
+                "type": "object",
+                "properties": {
+                    "cloudiness": {
+                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement2"
+                    },
+                    "dayNightCycle": {
+                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement3"
+                    },
+                    "elevation": {
+                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement4"
+                    },
+                    "foginess": {
+                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement5"
+                    },
+                    "moonPhase": {
+                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement6"
+                    },
+                    "precipitation": {
+                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement7"
+                    },
+                    "randomMoonPhase": {
+                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement8"
+                    },
+                    "temperature": {
+                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement9"
+                    },
+                    "weatherState": {
+                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement10"
+                    },
+                    "windDirection": {
+                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement11"
+                    },
+                    "windiness": {
+                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement12"
+                    }
+                },
+                "required": [
+                    "cloudiness",
+                    "dayNightCycle",
+                    "elevation",
+                    "foginess",
+                    "moonPhase",
+                    "precipitation",
+                    "randomMoonPhase",
+                    "temperature",
+                    "weatherState",
+                    "windDirection",
+                    "windiness"
+                ],
+                "title": "Atmosphere"
             },
             "kotlinx.serialization.json.JsonElement2": {
                 "anyOf": [
@@ -2221,6 +2231,24 @@
                 ],
                 "title": "JsonElement"
             },
+            "kotlinx.serialization.json.JsonElement12": {
+                "anyOf": [
+                    {
+                        "type": "array",
+                        "items": {},
+                        "title": "JsonArray"
+                    },
+                    {
+                        "type": "object",
+                        "additionalProperties": {},
+                        "title": "JsonObject"
+                    },
+                    {
+                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonPrimitive"
+                    }
+                ],
+                "title": "JsonElement"
+            },
             "com.rewild.models.Container": {
                 "type": "object",
                 "properties": {
@@ -2238,7 +2266,7 @@
                             "array"
                         ],
                         "items": {
-                            "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement12"
+                            "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement13"
                         },
                         "title": "List<JsonElement>"
                     },
@@ -2278,7 +2306,7 @@
                 ],
                 "title": "Container"
             },
-            "kotlinx.serialization.json.JsonElement12": {
+            "kotlinx.serialization.json.JsonElement13": {
                 "anyOf": [
                     {
                         "type": "array",
@@ -2313,7 +2341,7 @@
                             "array"
                         ],
                         "items": {
-                            "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement12"
+                            "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement13"
                         },
                         "title": "List<JsonElement>"
                     },

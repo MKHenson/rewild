@@ -16,11 +16,16 @@ export interface GraphCommand {
   data: Record<string, PinValue>;
 }
 
+/** A command as a node emits it. The runner adds the node. */
+export type EmittedCommand<C extends GraphCommand> = C extends unknown
+  ? { type: C['type']; data: C['data'] }
+  : never;
+
 /**
  * What a node can do while its code runs. Treat values that are read as
  * read-only, since they may be shared.
  */
-export interface NodeContext {
+export interface NodeContext<C extends GraphCommand = GraphCommand> {
   readonly nodeId: string;
   /** True between `run` and `stop`. */
   readonly running: boolean;
@@ -32,7 +37,7 @@ export interface NodeContext {
    * include this node, so call `run` or `stop` first.
    */
   fire(output: string): void;
-  emit(type: string, data?: Record<string, PinValue>): void;
+  emit(command: EmittedCommand<C>): void;
   /** Starts `onUpdate` calls, from the next frame. */
   run(): void;
   /** Ends `onUpdate` calls. */
@@ -41,20 +46,24 @@ export interface NodeContext {
 
 /**
  * The code behind a node definition. One is shared by every node of its type,
- * so anything a node remembers goes in its state.
+ * so anything a node remembers goes in its state. `C` is the union of commands
+ * the host can carry out.
  */
-export interface NodeImplementation<S = any> {
+export interface NodeImplementation<
+  S = any,
+  C extends GraphCommand = GraphCommand
+> {
   /** Makes the state of one node: an object of plain JSON, so it can be saved. */
   createState?(): S;
   /** Called when a trigger arrives at one of the node's inputs. */
-  onEnter?(context: NodeContext, input: string, state: S): void;
+  onEnter?(context: NodeContext<C>, input: string, state: S): void;
   /** Called every frame while the node runs. `delta` is in seconds. */
-  onUpdate?(context: NodeContext, delta: number, state: S): void;
+  onUpdate?(context: NodeContext<C>, delta: number, state: S): void;
   /** The event types `onEvent` receives, whether or not the node runs. */
   events?: readonly string[];
-  onEvent?(context: NodeContext, event: GraphEvent, state: S): void;
+  onEvent?(context: NodeContext<C>, event: GraphEvent, state: S): void;
   /** Called on a running node when its graph stops. Outputs no longer fire. */
-  onGraphStop?(context: NodeContext, state: S): void;
+  onGraphStop?(context: NodeContext<C>, state: S): void;
   /** Sets the results of a pure node. Called each time one is read. */
-  evaluate?(context: NodeContext): void;
+  evaluate?(context: NodeContext<C>): void;
 }

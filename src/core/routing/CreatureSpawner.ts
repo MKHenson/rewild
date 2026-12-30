@@ -222,7 +222,7 @@ export class CreatureSpawner extends Container implements PopulationSite {
     private readonly templateLoader: TemplateLoader,
     parentObject3D: IAsset
   ) {
-    super('Spawned creatures', true, parentObject3D);
+    super('Spawned creatures', parentObject3D);
   }
 
   mount(): void {

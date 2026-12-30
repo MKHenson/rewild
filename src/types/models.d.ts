@@ -8,6 +8,7 @@ declare module 'models' {
     | 'viewport';
   import type { IDragDropAction, ITreeNode, IconType } from 'rewild-ui';
   import type { PhysicsShape } from 'rewild-renderer';
+  import type { Graph } from 'rewild-routing';
 
   export type FactoryKey = 'actor' | 'container' | 'sky';
 
@@ -165,6 +166,8 @@ declare module 'models' {
     hasTerrain: boolean;
     startEvent: string;
     sceneGraph: ISceneGraph;
+    /** The level's script. A level saved without one gets it from its startup containers. */
+    graph?: Graph | null;
     /** When a device last removed all of the level's chunk files. */
     chunksClearedAt?: number | null;
   }

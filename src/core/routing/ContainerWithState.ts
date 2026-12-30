@@ -19,7 +19,7 @@ export class ContainerWithState extends Container {
     parentObject3D: IAsset,
     autoDispose = false
   ) {
-    super(resource.name, resource.activeOnStartup, parentObject3D, autoDispose);
+    super(resource.name, parentObject3D, autoDispose);
     this.resource = resource;
   }
 

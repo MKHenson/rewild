@@ -11,6 +11,7 @@ object LevelsTable : Table("levels") {
     val hasTerrain = bool("has_terrain")
     val startEvent = text("start_event")
     val sceneGraph = jsonb("scene_graph")
+    val graph = jsonb("graph").nullable()
     val updatedAt = long("updated_at")
     val syncedAt = long("synced_at")
     val syncError = text("sync_error").nullable()

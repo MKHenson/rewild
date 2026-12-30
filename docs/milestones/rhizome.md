@@ -65,7 +65,7 @@ proposal. Decisions are marked **Decided** as we make them; everything else is o
 | Node / Pin    | `rewild-routing/lib/Node.ts`, `Pin.ts`    | Named trigger pins and an init / mount / update / unmount life    |
 | Link          | `rewild-routing/lib/Link.ts`              | A connection from a source pin to a destination pin               |
 | StateMachine  | `rewild-routing/lib/StateMachine.ts`      | Active nodes, `sendSignal`, the per-frame loop                    |
-| Level         | `rewild-routing/lib/Level.ts`             | Auto-links `Enter` to startup containers and their `Exit` out     |
+| Level         | `src/core/routing/InGameLevel.ts`         | Hosts the level's graph, and enters the containers it asks for    |
 | Behaviours    | `src/core/routing/BehaviourManager.ts`    | A registry of named factories, with `serialize` / `restore`       |
 | Asset actions | `src/core/routing/actions.ts`             | Asset types declare actions (`unlock`, `lock`, `toggle`)          |
 | `startEvent`  | `ILevel` in `models.d.ts`                 | A field reserved for a level's entry event, unused today          |
@@ -508,7 +508,10 @@ type with actions appears in the graph editor with no extra work.
 | Container | The container is mounted | Logic for the content in it; unloads with it                                                                               |
 | Asset     | The asset is mounted     | Stays a behaviour. Graph behaviours come later, if at all, since a graph per creature times a thousand creatures is costly |
 
-Graphs are stored in the level record next to `sceneGraph`, so they sync with the level.
+Graphs are stored in the level record as `graph`, next to `sceneGraph`, so they sync with the level.
+
+Until the graph editor exists, a container's _Active On Startup_ property edits its graph: saving a
+level adds or removes the link from the level's start to the container. The game reads only the graph.
 
 ---
 
@@ -525,6 +528,9 @@ work reaches each one. Candidates:
 | `ActionSelect` property and asset-action wiring | Action nodes generated from `assetActions`               |
 | `PortalTrigger` travelling to `targetLevel`     | A _player touched_ output and a _Travel to level_ node   |
 | Small behaviours such as `Spin`                 | Nodes, where they are triggered rather than always on    |
+
+`Level.addChild` no longer links anything. `activeOnStartup` is read only to edit the graph, or to make
+one for a level saved without it.
 
 Existing levels are migrated on load: their startup containers become links in a generated level
 graph, so they behave as before.
@@ -562,7 +568,7 @@ later:
 - [x] 1. Play in the editor: run the level in the editor viewport and return to the editor on Stop.
 - [x] 2. Graph data model and runtime over `rewild-routing`: the four pin kinds, state serialization and
       versioned node definitions. Unit tested, no UI.
-- [ ] 3. Level graphs, with existing levels migrated so they behave the same.
+- [x] 3. Level graphs, with existing levels migrated so they behave the same.
 - [ ] 4. A small library: level start, trigger volume, branch, sequence, delay, asset actions, travel.
 - [ ] 5. The graph editor panel with computed layout: add, link, edit params.
 - [ ] 6. Live view and the trace, then breakpoints.
