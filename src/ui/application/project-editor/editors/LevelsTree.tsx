@@ -13,6 +13,7 @@ import {
 } from 'rewild-ui';
 import { levelsStore } from '../../../stores/LevelsStore';
 import { projectStore } from '../../../stores/ProjectStore';
+import { playStore } from '../../../stores/PlayStore';
 import { confirmationStore } from '../../../stores/ConfirmationStore';
 
 type LevelNode = ITreeNode<StoredRecord<ILevel>>;
@@ -29,6 +30,7 @@ export class LevelsTree extends Component<Props> {
     const [selectedId, setSelectedId] = this.useState<string | null>(null);
 
     this.on(levelsStore.dispatcher);
+    this.on(playStore.dispatcher, () => this.render());
     this.on(projectStore.dispatcher, (event) => {
       if (event.kind === 'loading-completed')
         levelsStore.load(event.project.id);

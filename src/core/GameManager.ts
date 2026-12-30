@@ -23,6 +23,7 @@ import { AudioScope } from 'rewild-audio';
 import { WorldSound } from './audio/WorldSound';
 import { CreatureSoundPlayer } from './audio/CreatureSoundPlayer';
 import { Gamepad, GamepadButton } from './input/Gamepad';
+import { isPageControlKey } from './input/pageFocus';
 import { GameMenus, GameMenusTheme } from './menus/GameMenus';
 import { LOADING_FADE } from './menus/LoadingScreen';
 import { GameMessage, WELCOME_MESSAGE } from './messages/GameMessage';
@@ -352,6 +353,7 @@ export class GameManager {
    */
   private _handleKeyDown(event: KeyboardEvent) {
     if (event.key !== 'Escape') return;
+    if (isPageControlKey(event, this.renderer.canvas)) return;
     if (this.player.following) {
       this.player.stopFollowing(true);
       return;

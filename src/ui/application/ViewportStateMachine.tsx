@@ -18,6 +18,8 @@ interface Props {
 export class ViewportStateMachine extends Component<Props> {
   gameManager: GameManager;
   player: Player;
+  private starting: Promise<unknown> | null = null;
+  private disposed = false;
 
   init() {
     this.player = new Player('Player');
@@ -70,12 +72,16 @@ export class ViewportStateMachine extends Component<Props> {
 
     const onCanvasReady = async (pane3D: Pane3D) => {
       loadActivity.add(onLoadActivity);
-      const initialized = await this.gameManager.init(
+      const starting = this.gameManager.init(
         pane3D,
         this.props.projectId,
         this.props.levelId
       );
+      this.starting = starting;
+      const initialized = await starting;
+      this.starting = null;
       loadActivity.remove(onLoadActivity);
+      if (this.disposed) return;
       // init() swallows its own errors, so drop the overlay either way rather
       // than leaving the player staring at a shell that will never clear.
       setLoading(false);
@@ -126,8 +132,12 @@ export class ViewportStateMachine extends Component<Props> {
     return StyledInGame;
   }
 
+  /** Ends the game. One that is still starting ends once it has started. */
   dispose() {
-    this.gameManager.dispose();
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.starting) this.starting.then(() => this.gameManager.dispose());
+    else this.gameManager.dispose();
   }
 }
 

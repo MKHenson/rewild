@@ -2,6 +2,7 @@ import 'rewild-ui/compiler/jsx';
 import { RibbonButtons } from './RibbonButtons';
 import { projectStore } from '../../../stores/ProjectStore';
 import { sculptStore } from '../../../stores/SculptStore';
+import { playStore } from '../../../stores/PlayStore';
 import { db } from 'src/database/database';
 
 function buttonsOf(ribbon: RibbonButtons): HTMLElement[] {
@@ -23,6 +24,8 @@ describe('RibbonButtons', () => {
 
   afterEach(() => {
     sculptStore.setEnabled(false);
+    playStore.stop();
+    jest.restoreAllMocks();
     document.body.replaceChildren();
   });
 
@@ -79,14 +82,34 @@ describe('RibbonButtons', () => {
     ).not.toBeNull();
   });
 
-  it('plays the open project', async () => {
-    projectStore.project = { id: 'p1' } as any;
+  it('plays the open level in the editor, and stops it', async () => {
+    const path = window.location.pathname;
+    const ribbon = createRibbon();
+    const play = buttonsOf(ribbon)[PLAY];
+
+    play.click();
+    await Promise.resolve();
+    expect(playStore.playing).toBe(true);
+    expect(window.location.pathname).toBe(path);
+    expect(buttonsOf(ribbon)[PLAY]).toBe(play);
+    expect(play.title).toBe('Stop');
+    expect(buttonsOf(ribbon)[SCULPT].hasAttribute('disabled')).toBe(true);
+
+    play.click();
+    expect(playStore.playing).toBe(false);
+    expect(play.title).toBe('Play');
+  });
+
+  it('does not play when the save fails', async () => {
+    jest.spyOn(projectStore, 'saveLevel').mockResolvedValue();
+    projectStore.dirty = true;
     const ribbon = createRibbon();
 
     buttonsOf(ribbon)[PLAY].click();
-    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
 
-    expect(window.location.pathname).toBe('/game/p1');
+    expect(projectStore.saveLevel).toHaveBeenCalled();
+    expect(playStore.playing).toBe(false);
   });
 
   it('marks the armed brush, in place', () => {

@@ -22,6 +22,7 @@ import { sculptStore } from '../../../stores/SculptStore';
 import { biomePaintStore } from '../../../stores/BiomePaintStore';
 import { scatterPaintStore } from '../../../stores/ScatterPaintStore';
 import { waterPinStore } from '../../../stores/WaterPinStore';
+import { playStore } from '../../../stores/PlayStore';
 import { Subscriber } from 'rewild-common';
 
 interface Props {}
@@ -61,11 +62,12 @@ export class SceneGraph extends Component<Props> {
     this.on(sceneGraphStore.dispatcher, onSceneGraphEvent);
 
     this.keyUpDelegate = async (e: KeyboardEvent) => {
-      // Escape is already claimed by the terrain brushes, so it only
-      // deactivates the container once no brush mode is running.
+      // Escape is already claimed by the terrain brushes and a running game,
+      // so it only deactivates the container once neither is active.
       if (
         e.key === 'Escape' &&
         sceneGraphStore.selectedContainerId &&
+        !playStore.playing &&
         !sculptStore.enabled &&
         !biomePaintStore.enabled &&
         !scatterPaintStore.enabled &&

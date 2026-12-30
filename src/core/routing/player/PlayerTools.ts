@@ -50,7 +50,6 @@ const _forward = new Vector3();
 const _right = new Vector3();
 const _up = new Vector3();
 const _start = new Vector3();
-const _hit = createSpearHit();
 const _water = createWaterQuerySample();
 
 /**
@@ -63,6 +62,7 @@ const _water = createWaterQuerySample();
  */
 export class PlayerTools {
   readonly spear = new SpearAction();
+  private readonly hit = createSpearHit();
   /** Radians the view wobbles by, over where the player looks. */
   swayYaw = 0;
   swayPitch = 0;
@@ -271,13 +271,13 @@ export class PlayerTools {
   private strike(): void {
     if (!this._held?.tip(_tip)) return;
     const last = this.lastTip;
-    if (spearHit(gamePrey, last, _tip, TIP_REACH, _hit) && _hit.prey) {
+    if (spearHit(gamePrey, last, _tip, TIP_REACH, this.hit) && this.hit.prey) {
       this.spear.struck = true;
       this.hitPause = HIT_PAUSE;
       this.player.sounds?.items.hit();
       this.kickPitchSpeed -= KICK_PITCH;
       this.kickYawSpeed += (Math.random() * 2 - 1) * KICK_YAW;
-      const caught = this.hurt(_hit.prey, _hit.index, THRUST_DAMAGE);
+      const caught = this.hurt(this.hit.prey, this.hit.index, THRUST_DAMAGE);
       if (caught) this.player.items.keep(caught);
     }
     last.copy(_tip);

@@ -3,6 +3,7 @@ import { Ray } from '@dimforge/rapier3d-compat';
 import { Euler, EulerRotationOrder, Quaternion } from 'rewild-common';
 import { UILookPointer, UILookPointerHost } from 'rewild-gpu-ui';
 import { GamepadButton } from '../../input/Gamepad';
+import { blurPageControl, isPageControlKey } from '../../input/pageFocus';
 import { StateMachineData } from '../Types';
 import type { Player } from './Player';
 
@@ -413,7 +414,7 @@ export class PlayerInput {
 
   private onKeyDown = (e: KeyboardEvent): void => {
     const player = this.player;
-    if (player.dead) return;
+    if (player.dead || isPageControlKey(e, this._canvas)) return;
     if (player.following) {
       if (e.code === 'KeyM' && !e.repeat) player.stopFollowing(true);
       return;
@@ -472,7 +473,9 @@ export class PlayerInput {
   private onPointerlockChange = (): void => {
     this.locked = !!document.pointerLockElement;
     this._lastLookDelta = 0;
-    if (!this.locked) this.aimMouse = false;
+    // A control that kept focus would go on taking the game's keys.
+    if (this.locked) blurPageControl();
+    else this.aimMouse = false;
   };
 
   private onCanvasClick = (): void => {

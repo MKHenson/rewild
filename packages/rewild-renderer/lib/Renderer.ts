@@ -171,6 +171,8 @@ export class Renderer {
 
   private context: GPUCanvasContext;
   disposed: boolean;
+  /** While true, frames neither update nor draw, and the canvas keeps its last image. */
+  paused = false;
   /** HDR colour target the scene pass renders into. */
   private sceneColorTexture: GPUTexture | undefined;
   private sceneColorView: GPUTextureView | undefined;
@@ -624,6 +626,11 @@ export class Renderer {
 
   onFrame() {
     if (this.disposed) return;
+    if (this.paused) {
+      this.lastTime = performance.now();
+      if (this.autoFrame) requestAnimationFrame(this.onFrameHandler);
+      return;
+    }
 
     this.sky.update(this, this.camera.camera);
     for (let i = 0; i < this.portals.length; i++) this.portals[i].update(this);

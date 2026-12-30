@@ -3,6 +3,7 @@ import { Dispatcher } from 'rewild-common';
 import { addLevel, getLevels, patchLevel } from '../../api';
 import { db } from '../../database/database';
 import { ProjectStore, projectStore } from './ProjectStore';
+import { playStore } from './PlayStore';
 
 export type LevelsStoreEvents = { kind: 'changed' };
 
@@ -42,9 +43,9 @@ export class LevelsStore {
     });
   }
 
-  /** The project's start level cannot be removed. */
+  /** The project's start level cannot be removed, nor any level while the game plays, as it may be reading its files. */
   canRemove(id: string) {
-    return projectStore.project?.levelId !== id;
+    return !playStore.playing && projectStore.project?.levelId !== id;
   }
 
   async remove(id: string) {

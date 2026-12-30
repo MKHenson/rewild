@@ -9,6 +9,7 @@ import {
   PORTAL_VIEW_FILENAME,
 } from 'src/core/routing/PortalAsset';
 import { projectStore } from 'src/ui/stores/ProjectStore';
+import { playStore } from 'src/ui/stores/PlayStore';
 import { db } from 'src/database/database';
 
 interface Props {
@@ -29,6 +30,9 @@ function getActiveOrbitController(): OrbitController | null {
 export class CameraCapture extends Component<Props> {
   init() {
     const [baking, setBaking] = this.useState(false);
+    this.on(playStore.dispatcher, () => this.render());
+    // While the level plays, the active renderer is the game's.
+    const disabled = () => this.props.readOnly || playStore.playing;
 
     // Portals that lead to this level show it from here.
     const onBakeClick = async () => {
@@ -84,18 +88,18 @@ export class CameraCapture extends Component<Props> {
 
     return () => (
       <div>
-        <Button disabled={this.props.readOnly} onClick={onCaptureClick}>
+        <Button disabled={disabled()} onClick={onCaptureClick}>
           Capture
         </Button>
         <Button
           variant="text"
-          disabled={this.props.readOnly}
+          disabled={disabled()}
           onClick={onRestoreClick}>
           Restore
         </Button>
         <Button
           variant="text"
-          disabled={this.props.readOnly || baking()}
+          disabled={disabled() || baking()}
           onClick={onBakeClick}>
           {baking() ? 'Baking…' : 'Bake Portal View'}
         </Button>

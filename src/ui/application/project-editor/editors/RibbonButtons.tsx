@@ -2,18 +2,19 @@ import {
   theme,
   Component,
   register,
+  Icon,
   StyledIcon,
   ButtonGroup,
   Card,
   Button,
   IconType,
-  navigate,
 } from 'rewild-ui';
 import { projectStore } from '../../../stores/ProjectStore';
 import { sculptStore } from '../../../stores/SculptStore';
 import { biomePaintStore } from '../../../stores/BiomePaintStore';
 import { scatterPaintStore } from '../../../stores/ScatterPaintStore';
 import { waterPinStore } from '../../../stores/WaterPinStore';
+import { playStore } from '../../../stores/PlayStore';
 import { TerrainSettingsDialog } from './TerrainSettingsDialog';
 import { ProjectSettingsDialog } from './ProjectSettingsDialog';
 
@@ -33,6 +34,8 @@ export class RibbonButtons extends Component<Props> {
     this.on(waterPinStore.dispatcher, (event) => {
       if (event.kind === 'changed') this.render();
     });
+
+    this.on(playStore.dispatcher, () => this.render());
 
     const [openDialog, setOpenDialog] = this.useState<
       'project' | 'terrain' | null
@@ -66,10 +69,21 @@ export class RibbonButtons extends Component<Props> {
 
     const home = iconButton('house', () => this.props.onHome());
     const save = iconButton('save', () => projectStore.saveLevel());
-    const play = iconButton('play', async () => {
-      if (projectStore.dirty) await projectStore.saveLevel();
-      navigate(`/game/${projectStore.project!.id}`);
-    });
+    const playIcon = (<StyledIcon icon="play" size="s" />) as Icon;
+    const play = (
+      <Button
+        variant="text"
+        onClick={async () => {
+          if (playStore.playing) {
+            playStore.stop();
+            return;
+          }
+          if (projectStore.dirty) await projectStore.saveLevel();
+          if (!projectStore.dirty) playStore.start();
+        }}>
+        {playIcon}
+      </Button>
+    ) as unknown as Button & HTMLElement;
     const settings = iconButton('settings', () => setOpenDialog('project'));
     const terrain = iconButton('mountain-snow', () => setOpenDialog('terrain'));
     const brushButtons = brushes.map((store, i) =>
@@ -104,11 +118,16 @@ export class RibbonButtons extends Component<Props> {
 
     return () => {
       const { loading, dirty } = projectStore;
-      const noTerrain = loading || !projectStore.level?.sceneGraph?.terrain;
+      const { playing } = playStore;
+      const noTerrain =
+        loading || playing || !projectStore.level?.sceneGraph?.terrain;
 
       home.disabled = loading;
       save.disabled = !dirty || loading;
-      play.disabled = loading || !projectStore.project;
+      play.disabled = !playing && (loading || !projectStore.level);
+      play.title = playing ? 'Stop' : 'Play';
+      const icon = playing ? 'square' : 'play';
+      if (playIcon.props.icon !== icon) playIcon.props = { icon, size: 's' };
       settings.disabled = loading || !projectStore.project;
       terrain.disabled = noTerrain;
       brushButtons.forEach((button, i) => {

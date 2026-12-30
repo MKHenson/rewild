@@ -63,6 +63,10 @@ import { ScatterPaintToolbar } from './ScatterPaintToolbar';
 import { PositionReadout } from './PositionReadout';
 import { TerrainScatterPaintController } from './utils/TerrainScatterPaintController';
 import { waterPinStore } from 'src/ui/stores/WaterPinStore';
+import { playStore } from 'src/ui/stores/PlayStore';
+import { ViewportStateMachine } from '../../ViewportStateMachine';
+import { registerDebugCommands } from 'src/core/debug';
+import { blurPageControl } from 'src/core/input/pageFocus';
 import { WaterPinToolbar } from './WaterPinToolbar';
 import { WaterPinController } from './utils/WaterPinController';
 import {
@@ -189,6 +193,7 @@ export class EditorViewport extends Component<Props> {
 
     const onProjectEvent: Subscriber<ProjectStoreEvents> = (event) => {
       if (event.kind === 'loading-initiated') {
+        playStore.stop();
         // The brushes write to the open level's files, so none stays armed
         // across a level change.
         sculptStore.setEnabled(false);
@@ -451,6 +456,7 @@ export class EditorViewport extends Component<Props> {
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (playStore.playing) return;
       if (event.code === 'Escape' && sculptStore.enabled) {
         sculptStore.setEnabled(false);
       } else if (event.code === 'Escape' && biomePaintStore.enabled) {
@@ -473,6 +479,55 @@ export class EditorViewport extends Component<Props> {
     };
 
     let unbindScreenshotHotkey: (() => void) | null = null;
+    let game: ViewportStateMachine | null = null;
+
+    // The game runs over the viewport with its own renderer, so the editor's
+    // scene stays as it was. The editor's camera sound and hotkeys give way to it.
+    const startGame = () => {
+      const { project, level } = projectStore;
+      if (!project || !level) return;
+      sculptStore.setEnabled(false);
+      biomePaintStore.setEnabled(false);
+      scatterPaintStore.setEnabled(false);
+      waterPinStore.setEnabled(false);
+      blurPageControl();
+      this.renderer.paused = true;
+      unbindScreenshotHotkey?.();
+      unbindScreenshotHotkey = null;
+      positionReadout.remove();
+      game = (
+        <ViewportStateMachine
+          projectId={project.id}
+          levelId={level.id}
+          onQuit={() => playStore.stop()}
+        />
+      ) as ViewportStateMachine;
+      game.classList.add('game');
+      container.appendChild(game);
+      this.toggleAttribute('playing', true);
+    };
+
+    const stopGame = () => {
+      const ended = game;
+      if (!ended) return;
+      game = null;
+      ended.remove();
+      this.toggleAttribute('playing', false);
+      try {
+        ended.dispose();
+      } finally {
+        container.appendChild(positionReadout);
+        unbindScreenshotHotkey = bindScreenshotHotkey(this.renderer);
+        this.renderer.paused = false;
+        if (this.rendererReady && projectStore.project)
+          registerDebugCommands(this.renderer, projectStore.project);
+      }
+    };
+
+    this.on(playStore.dispatcher, () => {
+      if (playStore.playing) startGame();
+      else stopGame();
+    });
 
     this.onMount = () => {
       document.addEventListener('request-renderer', onRequestRendererEvent);
@@ -482,6 +537,7 @@ export class EditorViewport extends Component<Props> {
     };
 
     this.onCleanup = () => {
+      playStore.stop();
       document.removeEventListener('request-renderer', onRequestRendererEvent);
       document.removeEventListener('keydown', onKeyDown);
       loadActivity.remove(onLoadActivity);
@@ -1058,11 +1114,14 @@ export class EditorViewport extends Component<Props> {
       edgeGlow.dataset.forward = String(dir.forward);
       edgeGlow.dataset.right = String(dir.right);
     };
+    const positionReadout = (
+      <PositionReadout renderer={this.renderer} />
+    ) as PositionReadout;
     const container = (
       <div class="viewport-container">
         {pane3D}
         {edgeGlow}
-        <PositionReadout renderer={this.renderer} />
+        {positionReadout}
       </div>
     ) as HTMLDivElement;
 
@@ -1239,6 +1298,7 @@ export class EditorViewport extends Component<Props> {
   }
 
   dispose() {
+    playStore.stop();
     if (this.cameraSaveHandle !== null) {
       window.clearTimeout(this.cameraSaveHandle);
       this.cameraSaveHandle = null;
@@ -1281,6 +1341,14 @@ const StyledContainer = cssStylesheet(css`
     height: 100%;
     width: 100%;
     position: relative;
+  }
+
+  .game {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 6;
   }
 
   .edge-glow {
@@ -1371,6 +1439,10 @@ const StyledContainer = cssStylesheet(css`
     width: 100%;
     pointer-events: none;
     box-sizing: border-box;
+  }
+
+  :host([playing])::after {
+    display: none;
   }
 
   :host([container-not-activated])::after {

@@ -79,7 +79,6 @@ interface Flight {
 const _back = new Vector3(0, 0, -1);
 const _dir = new Vector3();
 const _turn = new Quaternion();
-const _hit = createSpearHit();
 const _centre = new Vector3();
 const _from = new Vector3();
 const _to = new Vector3();
@@ -94,6 +93,7 @@ const _to = new Vector3();
 export class ThrownSpears {
   readonly root = new Transform();
   private readonly flights: Flight[] = [];
+  private readonly hit = createSpearHit();
 
   constructor(private readonly models: ItemModels) {
     this.root.name = 'thrown-spears';
@@ -180,11 +180,11 @@ export class ThrownSpears {
     _to.set(ax + mx, ay + my, az + mz);
     if (
       !f.struck &&
-      spearHit(gamePrey, _from, _to, TIP_REACH, _hit) &&
-      _hit.prey
+      spearHit(gamePrey, _from, _to, TIP_REACH, this.hit) &&
+      this.hit.prey
     ) {
       f.struck = true;
-      f.catch = world.strike(_hit.prey, _hit.index);
+      f.catch = world.strike(this.hit.prey, this.hit.index);
       f.vx *= HIT_KEEP;
       f.vy *= HIT_KEEP;
       f.vz *= HIT_KEEP;

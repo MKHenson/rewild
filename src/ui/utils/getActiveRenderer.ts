@@ -18,5 +18,8 @@ export function getActiveRenderer(): Renderer | null {
   // renderer from a previous session would otherwise be returned unchanged.
   details.renderer = null;
   document.dispatchEvent(event);
-  return details.renderer;
+  const { renderer } = details;
+  // Kept here, it would hold a finished game in memory.
+  details.renderer = null;
+  return renderer;
 }

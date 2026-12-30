@@ -5,6 +5,7 @@ import { clearDatabase } from '../../database/local-db';
 import { emptySceneGraph } from '../../test-utils';
 import { LevelsStore } from './LevelsStore';
 import { projectStore } from './ProjectStore';
+import { playStore } from './PlayStore';
 
 describe('LevelsStore', () => {
   const projectId = 'p1';
@@ -35,6 +36,7 @@ describe('LevelsStore', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+    playStore.stop();
     projectStore.project = null;
   });
 
@@ -94,6 +96,19 @@ describe('LevelsStore', () => {
     await store.remove(startLevelId);
 
     expect(await db.levels.getOne(startLevelId)).not.toBeNull();
+  });
+
+  it('removes no level while the game plays', async () => {
+    const caves = await addLevel('Caves');
+    await store.load(projectId);
+    playStore.start();
+
+    expect(store.canRemove(caves)).toBe(false);
+    await store.remove(caves);
+    expect(await db.levels.getOne(caves)).not.toBeNull();
+
+    playStore.stop();
+    expect(store.canRemove(caves)).toBe(true);
   });
 
   it('keeps the level and reports the error when the delete fails', async () => {

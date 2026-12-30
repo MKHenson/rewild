@@ -52,7 +52,7 @@ proposal. Decisions are marked **Decided** as we make them; everything else is o
 | Asset access follows the container tree      | See [Which assets a graph can reach](#which-assets-a-graph-can-reach)                          |
 | Graphs lay themselves out                    | Free drag-and-drop graphs become wired messes. See [Layout](#layout)                           |
 | Scripting replaces existing routing concepts | Which ones is decided later. See [What it retires](#what-it-retires)                           |
-| Play-in-editor needs to improve              | Today Play leaves the editor. Debugging needs the editor beside the game                       |
+| Play runs in the editor viewport             | See [Play in the editor](#play-in-the-editor)                                                  |
 | User code is in the first version            | Not in the first tickets. See [Running scripts](#running-scripts-interpreted-compiled-or-rust) |
 | In multiplayer, the server runs graphs       | Assumed for now. See [Multiplayer](#multiplayer)                                               |
 
@@ -348,10 +348,16 @@ All triggers go through `sendSignal`, so one hook instruments everything:
 
 ### Play in the editor
 
-Debugging needs the game running with the editor beside it. Today Play starts the game and leaves
-the editor. Proposal: Play runs the level in the editor viewport, with the graph panel still open,
-and Stop returns the level to how it was before Play. This is the first piece of work, because
-every other part is tested through it.
+**Decided.** Play runs the open level in the editor viewport, with the panels still beside it.
+
+- **The game has its own renderer**, drawn over the editor's viewport, which pauses. The game never
+  touches the editor's scene, so Stop only has to remove the game.
+- **Play saves first.** The game loads the saved level, so an edit made while it runs shows on the
+  next Play.
+- **Keys go to one side at a time.** Escape frees the mouse for the panels. Keys typed into a panel
+  do not reach the game, and a click on the game takes the mouse and keys back.
+- **The terrain tools and deleting levels are off** while the game runs, since it may be reading a
+  level's files. Opening another level stops it.
 
 ---
 
