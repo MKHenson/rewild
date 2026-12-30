@@ -35,6 +35,11 @@ interface FoundPin {
   data: DataPinDefinition | null;
 }
 
+/** True for a node without triggers, whose results are worked out when read. */
+export function isPureNode(definition: NodeDefinition): boolean {
+  return !definition.inputs.length && !definition.outputs.length;
+}
+
 /** Everything wrong with a graph, or an empty list. Migrate the graph first. */
 export function validateGraph(
   graph: Graph,
@@ -195,10 +200,7 @@ function findDataLoops(
   definitions: Map<string, NodeDefinition | null>,
   issues: GraphIssue[]
 ): void {
-  const isPure = (id: string) => {
-    const definition = definitions.get(id)!;
-    return !definition.inputs.length && !definition.outputs.length;
-  };
+  const isPure = (id: string) => isPureNode(definitions.get(id)!);
 
   const sources = new Map<string, string[]>();
   for (const { from, to } of links) {

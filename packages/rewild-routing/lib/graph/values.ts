@@ -91,6 +91,16 @@ export function convertValue(
   return convert(value);
 }
 
+/** Brings a number, or a list of them, within the pin's limits. */
+export function clampValue(value: PinValue, pin: ParamDefinition): PinValue {
+  if (pin.min === undefined && pin.max === undefined) return value;
+  if (typeof value === 'number')
+    return Math.min(Math.max(value, pin.min ?? -Infinity), pin.max ?? Infinity);
+  if (pin.type === 'list<number>' && Array.isArray(value))
+    return value.map((item) => clampValue(item, pin));
+  return value;
+}
+
 function isValidScalar(
   value: PinValue,
   type: ScalarType,

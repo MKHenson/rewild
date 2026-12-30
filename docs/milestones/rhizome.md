@@ -12,10 +12,10 @@ proposal. Decisions are marked **Decided** as we make them; everything else is o
 
 ## The short version
 
-- **The graph is the routing system made visible.** `rewild-routing` is already a signal graph:
-  nodes have pins, links join them, and `StateMachine.sendSignal` activates what a signal
-  reaches. Scripting extends that model with data. It does not add a second system beside it, and
-  it retires the parts of the current system it replaces.
+- **Graphs decide, routing does.** A graph runs in its own core, which passes triggers and data
+  between nodes. `rewild-routing`'s `StateMachine` and `Container` load, mount and update the real
+  things. A level hosts its graph: it tells the core what happened and carries out the commands it
+  gets back. Graphs retire the parts of the current wiring they replace.
 - **Graphs are data, nodes are code.** A graph is JSON stored with its level. Each node type is
   code registered in a library, like `BehaviourManager` does for behaviours. The game interprets
   graphs; it does not compile them.
@@ -128,12 +128,15 @@ const MoveTo: NodeDefinition = {
 - **Defaults.** A param with no value and no link reads its default, and so does a param linked to a
   node that has never run, which reads the result's default. A pin that declares no default uses the
   empty value of its type: `0`, `false`, an empty list, or nothing for a reference.
+- **Limits.** A number read from a link is clamped to the param's `min` and `max`.
 
 ### Fan-out order
 
 **Decided.** An output linked to several inputs fires them in the order the graph lists its links.
 New links go at the end. With a computed layout, the order cannot be "top to bottom on screen", so
 each link shows its number in the editor, and the Properties panel can move a link up or down.
+
+Everything a link sets off finishes before the next link fires.
 
 ---
 
@@ -168,6 +171,9 @@ The cases a delay would cover, and what covers them instead:
 | Several timed steps                          | A timeline                                        |
 | Let the world settle a frame (after a spawn) | A _Next Frame_ node                               |
 | Several things in a set order                | A _Sequence_ node, or the link order on a fan-out |
+
+**A loop needs a node that waits.** Links are instant, so a loop without one never ends. The core
+stops a graph that sets off more than 1000 triggers in one step, and reports the node it stopped at.
 
 **Delays are in seconds, on the game clock.** A frame count runs at different speeds on a 60 Hz
 monitor and a 90 or 120 Hz headset. _Next Frame_ is the one frame-based node, and it only means
@@ -328,7 +334,7 @@ container exits.
 
 ## Visual debugging
 
-All triggers go through `sendSignal`, so one hook instruments everything:
+All triggers go through the core's `GraphRunner.dispatch`, so one hook instruments everything:
 
 - **Live view.** A link flashes when a trigger crosses it. A running node glows and shows its
   progress, so a _Delay_ shows its countdown. Hovering a param shows the value it last read.
