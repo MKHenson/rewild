@@ -3,6 +3,7 @@ import {
   DataPinDefinition,
   Graph,
   GraphLink,
+  GraphNode,
   NodeDefinition,
   PinRef,
 } from './types';
@@ -148,6 +149,27 @@ export function validateGraph(
 
   findDataLoops(dataLinks, definitions, issues);
   return issues;
+}
+
+/**
+ * Splits off the nodes the library cannot run, because it has no definition for
+ * them or another version of it. `graph` is the rest, without their links.
+ */
+export function splitUnusableNodes(
+  graph: Graph,
+  library: NodeLibrary
+): { graph: Graph; unusable: GraphNode[] } {
+  const isUsable = ({ definitionId, version }: GraphNode) =>
+    library.get(definitionId)?.version === version;
+  const unusable = graph.nodes.filter((node) => !isUsable(node));
+  if (!unusable.length) return { graph, unusable };
+
+  const nodes = graph.nodes.filter(isUsable);
+  const ids = new Set(unusable.map((node) => node.id));
+  const links = graph.links.filter(
+    ({ from, to }) => !ids.has(from.node) && !ids.has(to.node)
+  );
+  return { graph: { ...graph, nodes, links }, unusable };
 }
 
 function findPin(

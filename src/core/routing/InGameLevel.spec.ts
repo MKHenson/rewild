@@ -1,6 +1,6 @@
 import { Container, Graph, StateMachine } from 'rewild-routing';
 import { Asset3D } from 'rewild-routing/lib/testUtils';
-import { TRAVEL, TRIGGER_VOLUME } from '../graph/gameNodes';
+import { assetActionId, TRAVEL, TRIGGER_VOLUME } from '../graph/gameNodes';
 import { createLevelGraph } from '../graph/levelGraph';
 import { InGameLevel } from './InGameLevel';
 
@@ -107,9 +107,60 @@ describe('InGameLevel', () => {
     expect(travelTo).toHaveBeenCalledWith('next');
   });
 
+  it('tells an asset in a container to do an action', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation();
+    const graph = createLevelGraph([]);
+    for (const portal of ['p1', 'gone']) {
+      graph.nodes.push({
+        id: portal,
+        definitionId: assetActionId('portal', 'unlock'),
+        version: 1,
+        params: { portal },
+      });
+      graph.links.push({
+        from: { node: 'start', pin: 'start' },
+        to: { node: portal, pin: 'start' },
+      });
+    }
+    const { machine, a } = setup(graph);
+    const doAction = jest.fn();
+    const portal = new Asset3D('Portal', 'p1');
+    portal.data = { id: 'p1', name: 'Portal', type: 'portal' };
+    a.addAsset(Object.assign(portal, { doAction }) as never);
+
+    machine.OnLoop(0.1, 0);
+    expect(doAction).toHaveBeenCalledTimes(1);
+    expect(doAction).toHaveBeenCalledWith('unlock');
+    expect(warn).toHaveBeenCalledWith(
+      'Level Test has no asset gone that can unlock'
+    );
+  });
+
+  it('leaves out an unknown node with a warning, and runs the rest', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation();
+    const graph = createLevelGraph(STARTUP);
+    graph.nodes.push({
+      id: 'old',
+      definitionId: 'rewild.portal.gone',
+      version: 1,
+      params: {},
+    });
+    graph.links.unshift({
+      from: { node: 'start', pin: 'start' },
+      to: { node: 'old', pin: 'start' },
+    });
+    const { machine, a } = setup(graph);
+    expect(warn).toHaveBeenCalledWith(
+      'Level Test left out graph node old: rewild.portal.gone version 1 is not available'
+    );
+    machine.OnLoop(0.1, 0);
+    machine.OnLoop(0.1, 0);
+    expect(a.mounted).toBe(true);
+  });
+
   it('rejects an invalid graph', () => {
     const graph = createLevelGraph(STARTUP);
-    graph.nodes[0].definitionId = 'gone';
+    graph.links[0].to.pin = 'gone';
     expect(() => setup(graph)).toThrow('Invalid graph');
   });
 });

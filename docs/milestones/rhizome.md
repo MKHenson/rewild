@@ -128,6 +128,9 @@ const MoveTo: NodeDefinition = {
 - **Versioned.** Saved graphs record each node's `definitionId` and `version`, and a definition ships
   migrations for its old versions, covering params, links and saved state. Graphs sync between
   devices, so old graphs will meet new code.
+- **Unknown nodes are left out.** A level whose graph has a node the game no longer has, or has in
+  another version, still loads. The node and its links are skipped with a warning, and stay in the
+  saved graph.
 - **Defaults.** A param with no value and no link reads its default, and so does a param linked to a
   node that has never run, which reads the result's default. A pin that declares no default uses the
   empty value of its type: `0`, `false`, an empty list, or nothing for a reference.
@@ -494,8 +497,8 @@ The library is what makes the system usable on day one. Built-in nodes, by categ
 | Cinematic | Timeline, camera cut, fade, letterbox, subtitle, lock player input                                                                       |
 | Data      | Maths, compare, vectors, distance, get player, get asset, variables (graph / level / project)                                            |
 
-Built so far: level start, container, trigger volume, branch, sequence, delay, next frame and travel
-to level.
+Built so far: level start, container, trigger volume, branch, sequence, delay, next frame, travel to
+level and the asset actions.
 
 - The flow nodes touch nothing in the game, so they are part of the core
   (`rewild-routing/lib/graph/flowNodes.ts`). The rest are in `src/core/graph/gameNodes.ts`.
@@ -504,9 +507,10 @@ to level.
 - A node's outputs are fixed by its definition, so a _Sequence_ has four. Chain them for more.
 - _Next Frame_ and _Delay_ hold one wait at a time. Starting one again while it waits does nothing.
 
-**Asset actions become nodes automatically.** The `assetActions` table in `actions.ts` already
-lists what each asset type can do. The library reads it and makes a node per action, so a new asset
-type with actions appears in the graph editor with no extra work.
+**Asset actions become nodes automatically.** The `assetActions` table in `actions.ts` lists what
+each asset type can do. The library reads it and makes a node per action, such as
+`rewild.portal.unlock`, so a new asset type with actions appears in the graph editor with no extra
+work.
 
 ---
 
@@ -580,7 +584,7 @@ later:
 - [x] 2. Graph data model and runtime over `rewild-routing`: the four pin kinds, state serialization and
       versioned node definitions. Unit tested, no UI.
 - [x] 3. Level graphs, with existing levels migrated so they behave the same.
-- [ ] 4. A small library: level start, trigger volume, branch, sequence, delay, asset actions, travel.
+- [x] 4. A small library: level start, trigger volume, branch, sequence, delay, asset actions, travel.
 - [ ] 5. The graph editor panel with computed layout: add, link, edit params.
 - [ ] 6. Live view and the trace, then breakpoints.
 - [ ] 7. Container signatures and nesting, then scripts (graphs with a signature and no assets).

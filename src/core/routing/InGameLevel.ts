@@ -5,6 +5,7 @@ import {
   Level,
   Link,
   Pin,
+  splitUnusableNodes,
 } from 'rewild-routing';
 import {
   GameCommand,
@@ -12,25 +13,36 @@ import {
   nodeImplementations,
   nodeLibrary,
 } from '../graph/gameNodes';
+import { doAssetAction } from './actions';
 import { Asset3D } from './Asset3D';
 import { StateMachineData } from './Types';
 
 /** A level that runs its graph, which decides when its containers are entered. */
 export class InGameLevel extends Level {
+  private readonly graph: Graph;
   private runner: GraphRunner<GameCommand>;
   private readonly events: GameEvent[] = [];
   private readonly containers = new Map<string, Container>();
   /** The pin each container's exit arrives at, to the container's id. */
   private readonly exits = new Map<Pin, string>();
 
-  /** Throws when the graph is not valid. */
+  /**
+   * Nodes the library cannot run are left out with a warning. Throws when the
+   * rest of the graph is not valid.
+   */
   constructor(
     name: string,
     parentObject3D: Asset3D,
-    private readonly graph: Graph,
+    graph: Graph,
     autoDispose = false
   ) {
     super(name, parentObject3D, autoDispose);
+    const { graph: usable, unusable } = splitUnusableNodes(graph, nodeLibrary);
+    for (const { id, definitionId, version } of unusable)
+      console.warn(
+        `Level ${name} left out graph node ${id}: ${definitionId} version ${version} is not available`
+      );
+    this.graph = usable;
     this.runner = this.createRunner();
   }
 
@@ -98,6 +110,12 @@ export class InGameLevel extends Level {
           break;
         case 'travel':
           this.game?.gameManager.travelTo(data.level);
+          break;
+        case 'asset-action':
+          if (!doAssetAction(this, data.asset, data.action))
+            console.warn(
+              `Level ${this.name} has no asset ${data.asset} that can ${data.action}`
+            );
           break;
       }
     }

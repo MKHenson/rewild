@@ -1,6 +1,6 @@
 import { NodeLibrary } from './NodeLibrary';
 import { Graph, GraphLink, GraphNode, PinSignature } from './types';
-import { validateGraph } from './validateGraph';
+import { splitUnusableNodes, validateGraph } from './validateGraph';
 
 const library = new NodeLibrary();
 
@@ -135,5 +135,35 @@ describe('validateGraph', () => {
         [link('m.progress', 'x.a'), link('x.sum', 'm.seconds')]
       )
     ).toEqual([]);
+  });
+});
+
+describe('splitUnusableNodes', () => {
+  const node = (id: string, definitionId = 'move', version = 1): GraphNode => ({
+    id,
+    definitionId,
+    version,
+    params: {},
+  });
+  const link = (from: string, to: string): GraphLink => ({
+    from: { node: from, pin: 'finished' },
+    to: { node: to, pin: 'start' },
+  });
+
+  it('takes out unknown nodes and their links, and keeps the rest', () => {
+    const saved: Graph = {
+      nodes: [node('a'), node('b', 'gone'), node('c', 'move', 9), node('d')],
+      links: [link('a', 'b'), link('a', 'd'), link('c', 'd')],
+    };
+    const { graph, unusable } = splitUnusableNodes(saved, library);
+    expect(unusable.map(({ id }) => id)).toEqual(['b', 'c']);
+    expect(graph.nodes.map(({ id }) => id)).toEqual(['a', 'd']);
+    expect(graph.links).toEqual([link('a', 'd')]);
+    expect(validateGraph(graph, library)).toEqual([]);
+  });
+
+  it('gives back the same graph when every node is usable', () => {
+    const saved: Graph = { nodes: [node('a')], links: [] };
+    expect(splitUnusableNodes(saved, library).graph).toBe(saved);
   });
 });
