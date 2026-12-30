@@ -1,12 +1,13 @@
 import { Container, Graph, StateMachine } from 'rewild-routing';
 import { Asset3D } from 'rewild-routing/lib/testUtils';
+import { TRAVEL, TRIGGER_VOLUME } from '../graph/gameNodes';
 import { createLevelGraph } from '../graph/levelGraph';
 import { InGameLevel } from './InGameLevel';
 
-function setup(graph: Graph) {
+function setup(graph: Graph, data: unknown = null) {
   const root = () => new Asset3D('Root', 'root') as never;
   const level = new InGameLevel('Test', root(), graph);
-  const machine = new StateMachine();
+  const machine = new StateMachine(data);
   machine.addNode(level, true);
   const a = new Container('A', root());
   const b = new Container('B', root());
@@ -70,6 +71,40 @@ describe('InGameLevel', () => {
     );
     machine.OnLoop(0.1, 0);
     expect(warn).toHaveBeenCalledWith('Level Test has no container gone');
+  });
+
+  it('travels when the player enters a linked volume', () => {
+    const graph = createLevelGraph([]);
+    graph.nodes.push(
+      {
+        id: 'volume',
+        definitionId: TRIGGER_VOLUME,
+        version: 1,
+        params: { volume: 'v1' },
+      },
+      {
+        id: 'travel',
+        definitionId: TRAVEL,
+        version: 1,
+        params: { level: 'next' },
+      }
+    );
+    graph.links.push({
+      from: { node: 'volume', pin: 'entered' },
+      to: { node: 'travel', pin: 'start' },
+    });
+    const travelTo = jest.fn();
+    const { machine, level } = setup(graph, { gameManager: { travelTo } });
+
+    level.queueEvent({ type: 'volume-enter', data: { volume: 'v2' } });
+    level.queueEvent({ type: 'volume-exit', data: { volume: 'v1' } });
+    machine.OnLoop(0.1, 0);
+    expect(travelTo).not.toHaveBeenCalled();
+
+    level.queueEvent({ type: 'volume-enter', data: { volume: 'v1' } });
+    machine.OnLoop(0.1, 0);
+    expect(travelTo).toHaveBeenCalledTimes(1);
+    expect(travelTo).toHaveBeenCalledWith('next');
   });
 
   it('rejects an invalid graph', () => {

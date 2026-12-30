@@ -424,7 +424,11 @@ export class EditorViewport extends Component<Props> {
         this.render();
       } else if (event.kind === 'node-removed') {
         const type = event.node.resource?.type;
-        if (type === 'actor' || type === 'portal') {
+        if (
+          type === 'actor' ||
+          type === 'portal' ||
+          type === 'trigger-volume'
+        ) {
           const container = event.node.parent!;
           projectStore.containerPods[container.resource!.id].asset3D =
             projectStore.containerPods[container.resource!.id].asset3D.filter(

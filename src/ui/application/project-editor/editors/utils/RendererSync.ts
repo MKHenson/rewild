@@ -7,6 +7,7 @@ import { registerDebugCommands } from 'src/core/debug';
 import { applyAtmosphere } from 'src/core/AtmosphereSync';
 import { PortalAsset } from 'src/core/routing/PortalAsset';
 import { SchoolAsset } from 'src/core/routing/SchoolAsset';
+import { TriggerVolumeAsset } from 'src/core/routing/TriggerVolumeAsset';
 
 export function SyncRendererFromLevel(
   renderer: Renderer,
@@ -48,12 +49,16 @@ export function syncFromEditorResource(id: string, renderer: Renderer) {
   } else if (sceneObject && editorResource) {
     const portal = sceneObject.userData.portal;
     const school = sceneObject.userData.school;
+    const volume = sceneObject.userData.volume;
     if (portal instanceof PortalAsset) {
       const resource = sceneGraphStore.findNodeById(id)?.resource;
       if (resource) portal.applyProperties(resource);
     } else if (school instanceof SchoolAsset) {
       const resource = sceneGraphStore.findNodeById(id)?.resource;
       if (resource) school.applyProperties(resource);
+    } else if (volume instanceof TriggerVolumeAsset) {
+      const resource = sceneGraphStore.findNodeById(id)?.resource;
+      if (resource) volume.applyProperties(resource);
     } else if (sceneObject.component instanceof PointLight) {
       const color = editorResource.color as Vector3;
       sceneObject.component.color.setRGB(color[0], color[1], color[2]);

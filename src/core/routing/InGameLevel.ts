@@ -13,6 +13,7 @@ import {
   nodeLibrary,
 } from '../graph/gameNodes';
 import { Asset3D } from './Asset3D';
+import { StateMachineData } from './Types';
 
 /** A level that runs its graph, which decides when its containers are entered. */
 export class InGameLevel extends Level {
@@ -43,10 +44,15 @@ export class InGameLevel extends Level {
     new Link().connect(container.getPin('Exit')!, exit);
   }
 
+  /** Tells the graph of `event` on its next update. */
+  queueEvent(event: GameEvent): void {
+    this.events.push(event);
+  }
+
   mount(): void {
     super.mount();
     if (this.runner.isStopped) this.runner = this.createRunner();
-    this.events.push({ type: 'level-start' });
+    this.queueEvent({ type: 'level-start' });
   }
 
   unMount(): void {
@@ -72,7 +78,11 @@ export class InGameLevel extends Level {
   onPinTriggered(pin: Pin): void {
     const container = this.exits.get(pin);
     if (container === undefined) super.onPinTriggered(pin);
-    else this.events.push({ type: 'container-exit', data: { container } });
+    else this.queueEvent({ type: 'container-exit', data: { container } });
+  }
+
+  private get game(): StateMachineData | null {
+    return this.stateMachine?.data ?? null;
   }
 
   private createRunner(): GraphRunner<GameCommand> {
@@ -85,6 +95,9 @@ export class InGameLevel extends Level {
       switch (type) {
         case 'enter-container':
           this.enterContainer(data.container);
+          break;
+        case 'travel':
+          this.game?.gameManager.travelTo(data.level);
           break;
       }
     }

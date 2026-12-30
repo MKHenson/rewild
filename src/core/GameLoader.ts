@@ -50,17 +50,17 @@ export async function loadLevel(
   const { level, readLevel } = source;
   templateLoader.levelReader = readLevel;
 
-  const stateMachine = new StateMachine<StateMachineData>({
-    renderer,
-    player,
-    gameManager,
-  });
-
   const levelRouter = new InGameLevel(
     level?.name ?? 'Untitled Level',
     new Asset3D(renderer.scene),
     level ? getLevelGraph(level) : createLevelGraph([])
   );
+  const stateMachine = new StateMachine<StateMachineData>({
+    renderer,
+    player,
+    gameManager,
+    level: levelRouter,
+  });
   stateMachine.addNode(player, true);
   stateMachine.addNode(levelRouter, true);
 

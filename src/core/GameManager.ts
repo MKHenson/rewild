@@ -157,9 +157,12 @@ export class GameManager {
     if (document.pointerLockElement) document.exitPointerLock();
   }
 
-  /** Leaves this level for another of the project. The pointer stays locked. */
+  /**
+   * Leaves this level for another of the project. The pointer stays locked.
+   * Does nothing once the player is dead.
+   */
   travelTo(levelId: string) {
-    if (this.loading) return;
+    if (this.loading || this.player.dead) return;
     this.changeLevel(() => loadGameSource(this.projectId, levelId), false);
   }
 

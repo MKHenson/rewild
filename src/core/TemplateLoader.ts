@@ -24,6 +24,8 @@ import { SchoolBehaviour } from './routing/behaviours/SchoolBehaviour';
 import { LightAsset } from './routing/LightAsset';
 import { createColliderDesc } from './physics/ColliderShapes';
 import { LevelReader, PortalAsset } from './routing/PortalAsset';
+import { TriggerVolumeAsset } from './routing/TriggerVolumeAsset';
+import { TriggerVolume } from './routing/behaviours/TriggerVolume';
 
 export class TemplateLoader {
   templateLibrary: ITemplateItems;
@@ -53,6 +55,11 @@ export class TemplateLoader {
       toReturn = new PlayerStart();
     } else if (resource?.type === 'portal') {
       toReturn = new PortalAsset(renderer, this.levelReader, gameManager);
+    } else if (resource?.type === 'trigger-volume') {
+      const volume = new TriggerVolumeAsset();
+      if (gameManager) volume.addBehavior(new TriggerVolume());
+      else volume.addVisualHelper(renderer);
+      toReturn = volume;
     } else if (template?.type === 'light') {
       toReturn = new LightAsset(new PointLight());
       if (toReturn instanceof LightAsset) {
@@ -192,6 +199,7 @@ export class TemplateLoader {
     toReturn.data = resource;
     if (toReturn instanceof Asset3D) toReturn.transform.name = resource.name;
     if (toReturn instanceof PortalAsset) toReturn.applyProperties();
+    if (toReturn instanceof TriggerVolumeAsset) toReturn.applyProperties();
     if (toReturn instanceof SchoolAsset) toReturn.applyProperties();
 
     return toReturn;

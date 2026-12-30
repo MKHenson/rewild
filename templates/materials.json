@@ -213,6 +213,12 @@
       "opacity": 0.1
     },
     {
+      "name": "trigger-volume-wireframe",
+      "type": "wireframe",
+      "color": [0.2, 1.0, 0.5],
+      "opacity": 0.3
+    },
+    {
       "name": "block-concrete",
       "type": "standard",
       "baseColorMap": "block-concrete-4",

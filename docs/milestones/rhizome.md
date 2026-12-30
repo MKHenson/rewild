@@ -67,6 +67,7 @@ proposal. Decisions are marked **Decided** as we make them; everything else is o
 | StateMachine  | `rewild-routing/lib/StateMachine.ts`      | Active nodes, `sendSignal`, the per-frame loop                    |
 | Level         | `src/core/routing/InGameLevel.ts`         | Hosts the level's graph, and enters the containers it asks for    |
 | Behaviours    | `src/core/routing/BehaviourManager.ts`    | A registry of named factories, with `serialize` / `restore`       |
+| Trigger volume | `src/core/routing/TriggerVolumeAsset.ts` | A sphere placed in a container that tells the graph when the player enters or leaves |
 | Asset actions | `src/core/routing/actions.ts`             | Asset types declare actions (`unlock`, `lock`, `toggle`)          |
 | `startEvent`  | `ILevel` in `models.d.ts`                 | A field reserved for a level's entry event, unused today          |
 
@@ -492,6 +493,16 @@ The library is what makes the system usable on day one. Built-in nodes, by categ
 | World     | Set weather, set time of day, set atmosphere knob, set lighting                                                                          |
 | Cinematic | Timeline, camera cut, fade, letterbox, subtitle, lock player input                                                                       |
 | Data      | Maths, compare, vectors, distance, get player, get asset, variables (graph / level / project)                                            |
+
+Built so far: level start, container, trigger volume, branch, sequence, delay, next frame and travel
+to level.
+
+- The flow nodes touch nothing in the game, so they are part of the core
+  (`rewild-routing/lib/graph/flowNodes.ts`). The rest are in `src/core/graph/gameNodes.ts`.
+- One _Trigger volume_ node covers both events: outputs `entered` and `exited`, and an `inside` result
+  that a _Branch_ can read.
+- A node's outputs are fixed by its definition, so a _Sequence_ has four. Chain them for more.
+- _Next Frame_ and _Delay_ hold one wait at a time. Starting one again while it waits does nothing.
 
 **Asset actions become nodes automatically.** The `assetActions` table in `actions.ts` already
 lists what each asset type can do. The library reads it and makes a node per action, so a new asset

@@ -184,7 +184,12 @@ declare module 'models' {
     version?: number;
   }
 
-  export type ResourceType = 'container' | 'actor' | 'player-start' | 'portal';
+  export type ResourceType =
+    | 'container'
+    | 'actor'
+    | 'player-start'
+    | 'portal'
+    | 'trigger-volume';
   export interface IResource {
     id: string;
     name: string;

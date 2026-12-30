@@ -1,5 +1,6 @@
 import { BehaviourState, IAsset, IBehaviour } from 'rewild-routing';
 import { PortalAsset } from '../PortalAsset';
+import { playerDistanceSq } from '../player/playerDistance';
 import { StateMachineData } from '../Types';
 
 /** Extra reach past the sphere's surface at which the player is taken. */
@@ -54,13 +55,7 @@ export class PortalTrigger implements IBehaviour {
     if (!asset.targetLevel || following) return;
 
     const touch = asset.radius + TOUCH_MARGIN;
-    const centre = asset.transform.position;
-    // Nearest point on the body, feet to eye, so a swimmer held off the bed still reaches it.
-    const bodyY = Math.min(Math.max(centre.y, data.player.feetY), eye.y);
-    const dx = eye.x - centre.x;
-    const dy = bodyY - centre.y;
-    const dz = eye.z - centre.z;
-    const distanceSq = dx * dx + dy * dy + dz * dz;
+    const distanceSq = playerDistanceSq(data, asset.transform.position);
 
     if (!this.armed) {
       const armAt = touch + ARM_MARGIN;

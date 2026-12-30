@@ -27,6 +27,11 @@
             { "type": "intensity", "value": 1 },
             { "type": "locked", "value": false }
           ]
+        },
+        {
+          "name": "Trigger Volume",
+          "type": "trigger-volume",
+          "properties": [{ "type": "radius", "value": 3 }]
         }
       ]
     },
