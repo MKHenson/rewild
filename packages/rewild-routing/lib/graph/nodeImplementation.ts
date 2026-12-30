@@ -44,7 +44,7 @@ export interface NodeContext {
  * so anything a node remembers goes in its state.
  */
 export interface NodeImplementation<S = any> {
-  /** Makes the state of one node. The state must be plain JSON. */
+  /** Makes the state of one node: an object of plain JSON, so it can be saved. */
   createState?(): S;
   /** Called when a trigger arrives at one of the node's inputs. */
   onEnter?(context: NodeContext, input: string, state: S): void;

@@ -3,9 +3,10 @@ import {
   GraphEvent,
   NodeImplementation,
 } from './nodeImplementation';
+import { migrateSavedNode } from './migrateGraph';
 import { NodeLibrary } from './NodeLibrary';
 import { RunnerNode } from './RunnerNode';
-import { Graph } from './types';
+import { Graph, GraphState } from './types';
 import { validateGraph } from './validateGraph';
 
 /** The most triggers one node update or one event delivery can set off. */
@@ -27,6 +28,7 @@ export class GraphRunner {
   /** Why the graph stopped itself, or null. */
   error: GraphRunError | null = null;
 
+  private library: NodeLibrary;
   private nodes: RunnerNode[] = [];
   private listeners = new Map<string, RunnerNode[]>();
   private commands: GraphCommand[] = [];
@@ -45,6 +47,7 @@ export class GraphRunner {
         `Invalid graph: ${issues.map((issue) => issue.message).join('; ')}`
       );
 
+    this.library = library;
     const byId = new Map<string, RunnerNode>();
     for (const graphNode of graph.nodes) {
       const { id, definitionId } = graphNode;
@@ -126,6 +129,40 @@ export class GraphRunner {
     this.commands.length = 0;
     if (!this.stopped) this.stopNodes();
     return this.commands;
+  }
+
+  /** The graph as it stands, as plain JSON. Call it between updates. */
+  serialize(): GraphState {
+    return {
+      stopped: this.stopped,
+      nodes: this.nodes
+        .filter((node) => !node.isPure)
+        .map((node) => node.serialize()),
+    };
+  }
+
+  /**
+   * Carries on from a saved state. Call it before the first update. Nodes added
+   * to the graph since the save start fresh. Returns the ids of saved nodes that
+   * were skipped, because the graph or library no longer has a match for them.
+   */
+  restore(saved: GraphState): string[] {
+    if (this.frame > 0 || this.stopped)
+      throw new Error('A graph can only be restored before it runs');
+
+    const byId = new Map(this.nodes.map((node) => [node.nodeId, node]));
+    const skipped: string[] = [];
+    for (const savedNode of saved.nodes) {
+      const node = byId.get(savedNode.id);
+      const migrated =
+        node?.definition.id === savedNode.definitionId
+          ? migrateSavedNode(savedNode, this.library)
+          : null;
+      if (node && migrated) node.restore(migrated);
+      else skipped.push(savedNode.id);
+    }
+    this.stopped = saved.stopped;
+    return skipped;
   }
 
   /** @internal */

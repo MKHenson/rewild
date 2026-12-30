@@ -1,6 +1,6 @@
-import { migrateGraph } from './migrateGraph';
+import { migrateGraph, migrateSavedNode } from './migrateGraph';
 import { NodeLibrary } from './NodeLibrary';
-import { Graph } from './types';
+import { Graph, SavedNode } from './types';
 
 function createLibrary(): NodeLibrary {
   const library = new NodeLibrary();
@@ -30,6 +30,7 @@ function createLibrary(): NodeLibrary {
           ...params,
           seconds: (params.seconds as number) / 1000,
         }),
+        state: ({ ms }) => ({ left: (ms as number) / 1000 }),
       },
     ]
   );
@@ -100,5 +101,35 @@ describe('migrateGraph', () => {
       links: [],
     };
     expect(migrateGraph(graph, createLibrary())).toBe(graph);
+  });
+});
+
+describe('migrateSavedNode', () => {
+  const saved: SavedNode = {
+    id: 'a',
+    definitionId: 'test.move',
+    version: 1,
+    running: true,
+    state: { ms: 1500 },
+    results: { amount: 0.5 },
+  };
+
+  it('runs each missing step on state and results', () => {
+    const before = JSON.stringify(saved);
+    expect(migrateSavedNode(saved, createLibrary())).toEqual({
+      ...saved,
+      version: 3,
+      state: { left: 1.5 },
+      results: { progress: 0.5 },
+    });
+    expect(JSON.stringify(saved)).toBe(before);
+  });
+
+  it('returns null for an unknown definition or a newer version', () => {
+    const library = createLibrary();
+    expect(
+      migrateSavedNode({ ...saved, definitionId: 'gone' }, library)
+    ).toBeNull();
+    expect(migrateSavedNode({ ...saved, version: 4 }, library)).toBeNull();
   });
 });

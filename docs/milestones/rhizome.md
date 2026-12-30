@@ -122,9 +122,11 @@ const MoveTo: NodeDefinition = {
   firing their output, using the mount / update / unmount life that containers already have. A node
   that is not running does not update.
 - **State is plain data.** A node's state serializes like a behaviour's `BehaviourState`, so a save
-  game can restore a graph mid-cutscene.
+  game can restore a graph mid-cutscene. A save holds each node's state, its results and whether it
+  is running. Saved nodes that no longer match the graph are skipped and reported.
 - **Versioned.** Saved graphs record each node's `definitionId` and `version`, and a definition ships
-  migrations for its old versions. Graphs sync between devices, so old graphs will meet new code.
+  migrations for its old versions, covering params, links and saved state. Graphs sync between
+  devices, so old graphs will meet new code.
 - **Defaults.** A param with no value and no link reads its default, and so does a param linked to a
   node that has never run, which reads the result's default. A pin that declares no default uses the
   empty value of its type: `0`, `false`, an empty list, or nothing for a reference.
@@ -558,7 +560,7 @@ later:
 ## First slice (suggested)
 
 - [x] 1. Play in the editor: run the level in the editor viewport and return to the editor on Stop.
-- [ ] 2. Graph data model and runtime over `rewild-routing`: the four pin kinds, state serialization and
+- [x] 2. Graph data model and runtime over `rewild-routing`: the four pin kinds, state serialization and
       versioned node definitions. Unit tested, no UI.
 - [ ] 3. Level graphs, with existing levels migrated so they behave the same.
 - [ ] 4. A small library: level start, trigger volume, branch, sequence, delay, asset actions, travel.

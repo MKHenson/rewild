@@ -60,6 +60,34 @@ export interface GraphNode {
   params: Record<string, PinValue>;
 }
 
+export type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | JsonValue[]
+  | { [key: string]: JsonValue };
+
+/** What a node remembers while its graph runs. */
+export type NodeState = { [key: string]: JsonValue };
+
+/** A node of a running graph, as saved. */
+export interface SavedNode {
+  id: string;
+  definitionId: string;
+  /** The definition version the node ran with. */
+  version: number;
+  running: boolean;
+  state: NodeState;
+  results: Record<string, PinValue>;
+}
+
+/** A running graph as plain JSON. Pure nodes are left out. */
+export interface GraphState {
+  stopped: boolean;
+  nodes: SavedNode[];
+}
+
 export interface PinRef {
   node: string;
   pin: string;

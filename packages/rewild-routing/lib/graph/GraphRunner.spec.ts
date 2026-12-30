@@ -1,7 +1,7 @@
 import { GraphRunner, MAX_TRIGGERS } from './GraphRunner';
 import { NodeImplementation } from './nodeImplementation';
 import { NodeLibrary } from './NodeLibrary';
-import { GraphLink, GraphNode, PinSignature } from './types';
+import { GraphLink, GraphNode, GraphState, PinSignature } from './types';
 
 const library = new NodeLibrary();
 const implementations = new Map<string, NodeImplementation>();
@@ -244,6 +244,99 @@ describe('GraphRunner', () => {
       { type: 'cleanup', node: 'wait', data: {} },
     ]);
     expect(runner.stop()).toEqual([]);
+  });
+
+  describe('save and restore', () => {
+    const waiting = () =>
+      run(
+        [
+          node('wait', 'delay', { seconds: 3 }),
+          node('sum', 'add'),
+          node('a', 'log'),
+        ],
+        [
+          link('begin.out', 'wait.start'),
+          link('wait.finished', 'a.in'),
+          link('wait.remaining', 'a.text'),
+        ]
+      );
+
+    it('carries on mid-run', () => {
+      const original = waiting();
+      original.update(0, BEGIN);
+      original.update(1);
+      const saved: GraphState = JSON.parse(
+        JSON.stringify(original.serialize())
+      );
+
+      const restored = waiting();
+      expect(restored.restore(saved)).toEqual([]);
+      expect(restored.serialize()).toEqual(saved);
+      for (const runner of [original, restored]) {
+        expect(runner.update(1)).toHaveLength(0);
+        expect(texts(runner.update(1))).toEqual(['0']);
+      }
+    });
+
+    it('leaves out pure nodes', () => {
+      const ids = waiting()
+        .serialize()
+        .nodes.map((saved) => saved.id);
+      expect(ids).toEqual(['begin', 'wait', 'a']);
+    });
+
+    it('does not share data with the save', () => {
+      const original = waiting();
+      original.update(0, BEGIN);
+      const saved = original.serialize();
+      const before = JSON.stringify(saved);
+
+      const restored = waiting();
+      restored.restore(saved);
+      original.update(1);
+      restored.update(1);
+      expect(JSON.stringify(saved)).toBe(before);
+    });
+
+    it('keeps a stopped graph stopped', () => {
+      const original = waiting();
+      original.stop();
+      const restored = waiting();
+      restored.restore(original.serialize());
+      expect(restored.isStopped).toBe(true);
+    });
+
+    it('skips saved nodes the graph no longer matches', () => {
+      const original = waiting();
+      original.update(0, BEGIN);
+      const changed = run([node('wait', 'log'), node('new', 'delay')], []);
+      expect(changed.restore(original.serialize())).toEqual(['wait', 'a']);
+      expect(changed.update(5)).toHaveLength(0);
+    });
+
+    it('keeps defaults for missing state and unusable results', () => {
+      const original = waiting();
+      original.update(0, BEGIN);
+      const saved = original.serialize();
+      const wait = saved.nodes.find((savedNode) => savedNode.id === 'wait')!;
+      wait.state = {};
+      wait.results = { remaining: 'soon', gone: 1 };
+
+      const restored = waiting();
+      restored.restore(saved);
+      expect(restored.serialize().nodes[1]).toMatchObject({
+        running: true,
+        state: { left: 0 },
+        results: { remaining: -1 },
+      });
+    });
+
+    it('refuses to restore a graph that has run', () => {
+      const runner = waiting();
+      const saved = runner.serialize();
+      runner.update(0);
+      expect(() => runner.restore(saved)).toThrow('before it runs');
+    });
   });
 
   describe('params', () => {

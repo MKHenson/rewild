@@ -6,9 +6,10 @@ import {
   NodeDefinition,
   ParamDefinition,
   PinValue,
+  SavedNode,
 } from './types';
 import { isPureNode } from './validateGraph';
-import { clampValue, convertValue, defaultValue } from './values';
+import { clampValue, convertValue, defaultValue, isValidValue } from './values';
 
 interface RunnerResult {
   definition: DataPinDefinition;
@@ -25,7 +26,9 @@ interface RunnerParam {
 export class RunnerNode implements NodeContext {
   readonly nodeId: string;
   readonly implementation: NodeImplementation;
-  readonly state: any;
+  readonly definition: NodeDefinition;
+  readonly isPure: boolean;
+  state: any;
   readonly outputs = new Map<string, { node: RunnerNode; input: string }[]>();
   readonly params = new Map<string, RunnerParam>();
   readonly results = new Map<string, RunnerResult>();
@@ -33,8 +36,6 @@ export class RunnerNode implements NodeContext {
   startFrame = 0;
 
   private runner: GraphRunner;
-  private definitionId: string;
-  private isPure: boolean;
 
   constructor(
     runner: GraphRunner,
@@ -44,7 +45,7 @@ export class RunnerNode implements NodeContext {
   ) {
     this.runner = runner;
     this.nodeId = node.id;
-    this.definitionId = definition.id;
+    this.definition = definition;
     this.implementation = implementation;
     this.isPure = isPureNode(definition);
     this.state = implementation.createState?.() ?? {};
@@ -101,7 +102,36 @@ export class RunnerNode implements NodeContext {
     this.running = false;
   }
 
-  private unknownPin(kind: string, name: string): Error {
-    return new Error(`${this.definitionId} has no ${kind} ${name}`);
+  serialize(): SavedNode {
+    const results: Record<string, PinValue> = {};
+    for (const [name, result] of this.results) results[name] = result.value;
+    return copyJson({
+      id: this.nodeId,
+      definitionId: this.definition.id,
+      version: this.definition.version,
+      running: this.running,
+      state: this.state,
+      results,
+    });
   }
+
+  /** Missing state fields and unusable results keep the values they have. */
+  restore(saved: SavedNode): void {
+    const { state, results } = copyJson(saved);
+    this.running = saved.running;
+    this.state = { ...this.state, ...state };
+    for (const [name, value] of Object.entries(results)) {
+      const result = this.results.get(name);
+      if (result && isValidValue(value, result.definition))
+        result.value = value;
+    }
+  }
+
+  private unknownPin(kind: string, name: string): Error {
+    return new Error(`${this.definition.id} has no ${kind} ${name}`);
+  }
+}
+
+function copyJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value));
 }

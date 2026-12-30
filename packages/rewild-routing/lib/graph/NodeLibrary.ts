@@ -1,6 +1,7 @@
 import {
   DataPinDefinition,
   NodeDefinition,
+  NodeState,
   PinSignature,
   PinValue,
 } from './types';
@@ -8,10 +9,12 @@ import { isPinType, isValidValue, listItemType } from './values';
 
 /** Takes a saved node from one version of its definition to the next. */
 export interface NodeMigration {
-  /** Old pin names to new ones. Params and links both follow. */
+  /** Old pin names to new ones. Params, links and saved results follow. */
   rename?: Partial<Record<keyof PinSignature, Record<string, string>>>;
   /** Rewrites the param values, after any renames. */
   params?(params: Record<string, PinValue>): Record<string, PinValue>;
+  /** Rewrites the state of a node saved while its graph ran. */
+  state?(state: NodeState): NodeState;
 }
 
 interface LibraryEntry {
