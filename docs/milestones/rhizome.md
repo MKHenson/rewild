@@ -555,14 +555,14 @@ later:
 
 ## First slice (suggested)
 
-1. Play in the editor: run the level in the editor viewport and return to the editor on Stop.
-2. Graph data model and runtime over `rewild-routing`: the four pin kinds, state serialization and
-   versioned node definitions. Unit tested, no UI.
-3. Level graphs, with existing levels migrated so they behave the same.
-4. A small library: level start, trigger volume, branch, sequence, delay, asset actions, travel.
-5. The graph editor panel with computed layout: add, link, edit params.
-6. Live view and the trace, then breakpoints.
-7. Container signatures and nesting, then scripts (graphs with a signature and no assets).
-8. The timeline.
-9. User nodes: uploaded WASM files, checked, metered and run on the host functions.
-10. Claude, later.
+- [x] 1. Play in the editor: run the level in the editor viewport and return to the editor on Stop.
+- [ ] 2. Graph data model and runtime over `rewild-routing`: the four pin kinds, state serialization and
+      versioned node definitions. Unit tested, no UI.
+- [ ] 3. Level graphs, with existing levels migrated so they behave the same.
+- [ ] 4. A small library: level start, trigger volume, branch, sequence, delay, asset actions, travel.
+- [ ] 5. The graph editor panel with computed layout: add, link, edit params.
+- [ ] 6. Live view and the trace, then breakpoints.
+- [ ] 7. Container signatures and nesting, then scripts (graphs with a signature and no assets).
+- [ ] 8. The timeline.
+- [ ] 9. User nodes: uploaded WASM files, checked, metered and run on the host functions.
+- [ ] 10. Claude, later.
