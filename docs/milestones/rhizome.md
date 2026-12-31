@@ -268,23 +268,21 @@ Proposal:
 
 - **Layered, left to right, by trigger flow.** Each node sits in a column by its distance from the
   graph's inputs. Within a column, the order is chosen to cross as few links as possible.
-- **Data links are not drawn as long wires.** A linked param shows as a chip naming its source
-  (`Door ▸ isOpen`). Hovering it highlights the source. Only trigger links are drawn as wires, and
-  they are what give the graph its shape.
+- **Every link is a wire from pin to pin.** **Decided.** Trigger wires are solid. Data wires are
+  dashed and in another colour, so the flow still reads first. Both count when columns are chosen.
 - **Loops are return wires.** **Decided.** A trigger back to an earlier node is drawn as a wire
   routed below the graph, so it never crosses the main flow.
 - **Ghost references, if return wires get messy.** For later. Instead of a wire, the output ends in
   a small ghost of the target node beside it (`↩ Open Door ▸ start`). Hovering the ghost highlights
   the real node; clicking it jumps there. The target shows a matching mark on its input, listing
-  what reaches it from afar. This is the trigger form of the data chips above, and suits long links
-  as well as loops.
+  what reaches it from afar. This suits long links as well as loops.
 - **Containers fold.** A container node shows only its pins; opening it shows its own graph. Most
   graphs stay small because of this.
 - **The layout is not saved.** It is computed from the graph each time. The file holds only nodes,
   params and links, which also makes it smaller and easier for an LLM to read and write.
 - **Engine.** A layered layout for graphs of tens of nodes is a few hundred lines to write.
   [ELK](https://eclipse.dev/elk/) (`elkjs`) does it well with port support, but is a large dependency.
-  Proposal: write our own, and reach for ELK only if ours is not good enough.
+  We wrote our own, and reach for ELK only if it is not good enough.
 
 ---
 
@@ -498,13 +496,16 @@ The library is what makes the system usable on day one. Built-in nodes, by categ
 | Data      | Maths, compare, vectors, distance, get player, get asset, variables (graph / level / project)                                            |
 
 Built so far: level start, container, trigger volume, branch, sequence, delay, next frame, travel to
-level and the asset actions.
+level, message user and the asset actions.
 
 - The flow nodes touch nothing in the game, so they are part of the core
   (`rewild-routing/lib/graph/flowNodes.ts`). The rest are in `src/core/graph/gameNodes.ts`.
 - One _Trigger volume_ node covers both events: outputs `entered` and `exited`, and an `inside` result
   that a _Branch_ can read.
 - A node's outputs are fixed by its definition, so a _Sequence_ has four. Chain them for more.
+- _Message User_ shows a title, text and picture in a dialog (`openModal`), keeps them in the personal
+  assistant (`addToAssistant`), or both. `exit` fires when the dialog closes, or at once without one.
+  Dialogs show one at a time, each waiting for other messages and menus to close.
 - _Next Frame_ and _Delay_ hold one wait at a time. Starting one again while it waits does nothing.
 
 **Asset actions become nodes automatically.** The `assetActions` table in `actions.ts` lists what
@@ -525,8 +526,36 @@ work.
 
 Graphs are stored in the level record as `graph`, next to `sceneGraph`, so they sync with the level.
 
-Until the graph editor exists, a container's _Active On Startup_ property edits its graph: saving a
-level adds or removes the link from the level's start to the container. The game reads only the graph.
+Adding a container in the editor adds its node to the level's graph, linked from the level's start.
+Deleting the container removes its nodes. Every other change to the graph is the author's.
+
+---
+
+## The graph panel
+
+The _Graph_ panel sits under the viewport and edits the open level's graph.
+
+- **Look around.** Drag the background, or anything with the middle button, to pan. The wheel zooms at
+  the mouse. _Fit_, or the F key, shows the whole graph.
+- **Events.** A node that starts a chain (category _Events_) has a green title with a lightning icon.
+- **Add.** Shift+A opens a dialog to search the library and pick a node. The new node goes after the
+  selected one: it is linked from that node's first output, and takes over the links that output had.
+  With a wire selected it goes in the middle of that wire. It is then selected, so Shift+A again
+  carries on from it.
+- **Add at an end.** A plus follows each node whose outputs are all unlinked, and opens the same
+  dialog. So does dragging from a pin to the background, which adds a branch and moves no links.
+- **Link.** Drag from one pin to another, or press one and then the other. The pins that can take the
+  link are outlined and the rest are dimmed. A param holds one link, so a new one replaces it.
+- **Edit.** The Properties panel shows the selected node: its params, and each output's links in the
+  order they fire, with controls to move or remove them. A param that names an asset offers only
+  assets of the type its definition asks for (`assetType`).
+- **Remove.** The Delete key removes the selected wire, or the selected node and its links.
+
+Edits are saved with the level. The pure edits are in `rewild-routing/lib/graph/editGraph.ts`, and
+`src/ui/stores/GraphStore.ts` applies them to the open level.
+The layout is `src/ui/utils/layoutGraph.ts`: groups of nodes that are not linked to each other are
+stacked, and unlinked nodes go in rows below them. An output with several links shows each one's number
+on its wire.
 
 ---
 
@@ -538,17 +567,13 @@ work reaches each one. Candidates:
 | Today                                           | Becomes                                                  |
 | ----------------------------------------------- | -------------------------------------------------------- |
 | `Level.addChild` auto-wiring                    | Links in the level graph, created for a new level        |
-| `IContainer.activeOnStartup`                    | A link from the level's start to the container's `Enter` |
 | `ILevel.startEvent` (unused)                    | Removed; the level graph's start is the entry point      |
 | `ActionSelect` property and asset-action wiring | Action nodes generated from `assetActions`               |
 | `PortalTrigger` travelling to `targetLevel`     | A _player touched_ output and a _Travel to level_ node   |
 | Small behaviours such as `Spin`                 | Nodes, where they are triggered rather than always on    |
 
-`Level.addChild` no longer links anything. `activeOnStartup` is read only to edit the graph, or to make
-one for a level saved without it.
-
-Existing levels are migrated on load: their startup containers become links in a generated level
-graph, so they behave as before.
+`Level.addChild` links nothing. A link from the level's start to a container's `Enter` is what starts
+it with the level. A level without a graph gets one on load that starts all its containers.
 
 ---
 
@@ -585,7 +610,7 @@ later:
       versioned node definitions. Unit tested, no UI.
 - [x] 3. Level graphs, with existing levels migrated so they behave the same.
 - [x] 4. A small library: level start, trigger volume, branch, sequence, delay, asset actions, travel.
-- [ ] 5. The graph editor panel with computed layout: add, link, edit params.
+- [x] 5. The graph editor panel with computed layout: add, link, edit params.
 - [ ] 6. Live view and the trace, then breakpoints.
 - [ ] 7. Container signatures and nesting, then scripts (graphs with a signature and no assets).
 - [ ] 8. The timeline.

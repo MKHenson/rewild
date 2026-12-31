@@ -5,6 +5,7 @@ declare module 'models' {
     | 'scene-graph'
     | 'actors'
     | 'levels'
+    | 'graph'
     | 'viewport';
   import type { IDragDropAction, ITreeNode, IconType } from 'rewild-ui';
   import type { PhysicsShape } from 'rewild-renderer';
@@ -36,7 +37,6 @@ declare module 'models' {
     | 'randomMoonPhase'
     | 'color'
     | 'target'
-    | 'active'
     | 'geometry'
     | 'intensity'
     | 'radius'
@@ -48,6 +48,7 @@ declare module 'models' {
     | 'camera-transform';
   export type PropValueType =
     | 'string'
+    | 'text'
     | 'boolean'
     | 'enum'
     | 'vec3'
@@ -166,7 +167,7 @@ declare module 'models' {
     hasTerrain: boolean;
     startEvent: string;
     sceneGraph: ISceneGraph;
-    /** The level's script. A level saved without one gets it from its startup containers. */
+    /** The level's script. A level without one starts all its containers. */
     graph?: Graph | null;
     /** When a device last removed all of the level's chunk files. */
     chunksClearedAt?: number | null;
@@ -225,7 +226,6 @@ declare module 'models' {
   }
 
   export interface IContainer extends IResource {
-    activeOnStartup: boolean;
     type: 'container';
     pod: IContainerPod;
     actors: IActor[];

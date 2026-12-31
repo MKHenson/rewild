@@ -27,6 +27,10 @@ export interface DataPinDefinition {
 export interface ParamDefinition extends DataPinDefinition {
   min?: number;
   max?: number;
+  /** The type of asset an `asset` param is for. An editor offers only those. */
+  assetType?: string;
+  /** True for a `string` that may have several lines. */
+  multiline?: boolean;
 }
 
 /**

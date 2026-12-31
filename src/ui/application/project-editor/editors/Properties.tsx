@@ -3,6 +3,8 @@ import { PropertyValue } from './PropertyValue';
 import { projectStore } from '../../../stores/ProjectStore';
 import { propertyTemplates } from './utils/PropertyTemplates';
 import { sceneGraphStore } from 'src/ui/stores/SceneGraphStore';
+import { graphStore } from 'src/ui/stores/GraphStore';
+import { GraphNodeProperties } from './GraphNodeProperties';
 
 interface Props {}
 /** The property, or `'name'`, to refocus after an edit re-renders the grid. */
@@ -15,9 +17,14 @@ export class Properties extends Component<Props> {
       if (event.kind === 'resource-selected' || event.kind === 'nodes-updated')
         this.render();
     });
+    this.on(graphStore.dispatcher, () => this.render());
     lastFocussedProp = null;
 
+    const nodeProperties = <GraphNodeProperties />;
+
     return () => {
+      if (graphStore.selectedNode) return nodeProperties;
+
       const selectedResource = sceneGraphStore.selectedResource;
 
       return (
@@ -27,7 +34,7 @@ export class Properties extends Component<Props> {
               {selectedResource.properties
                 ?.filter((p) => {
                   const template = propertyTemplates[p.type];
-                  if (template.hidden) return false;
+                  if (!template || template.hidden) return false;
                   const rule = template.shownWhen;
                   if (!rule) return true;
                   const sibling = selectedResource.properties?.find(

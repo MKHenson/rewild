@@ -11,6 +11,19 @@ export type GameCommand =
   | { type: 'enter-container'; node: string; data: { container: string } }
   | { type: 'travel'; node: string; data: { level: string } }
   | {
+      type: 'show-message';
+      node: string;
+      data: {
+        title: string;
+        message: string;
+        image: string;
+        /** Shows it in a dialog. The host sends `message-closed` once it closes. */
+        openModal: boolean;
+        /** Keeps it in the personal assistant. */
+        addToAssistant: boolean;
+      };
+    }
+  | {
       type: 'asset-action';
       node: string;
       data: { asset: string; action: string };
@@ -20,12 +33,14 @@ export type GameCommand =
 export type GameEvent =
   | { type: 'level-start' }
   | { type: 'container-exit'; data: { container: string } }
+  | { type: 'message-closed'; node: string }
   | { type: 'volume-enter' | 'volume-exit'; data: { volume: string } };
 
 export const LEVEL_START = 'rewild.level-start';
 export const CONTAINER = 'rewild.container';
 export const TRIGGER_VOLUME = 'rewild.trigger-volume';
 export const TRAVEL = 'rewild.travel';
+export const MESSAGE_USER = 'rewild.message-user';
 
 /** The id of the node that tells assets of `type` to do `action`. */
 export function assetActionId(type: string, action: string): string {
@@ -102,7 +117,7 @@ register(
     description: 'Fires when the player enters or leaves a trigger volume.',
     inputs: [],
     outputs: ['entered', 'exited'],
-    params: { volume: { type: 'asset' } },
+    params: { volume: { type: 'asset', assetType: 'trigger-volume' } },
     results: {
       inside: { type: 'bool', description: 'True while the player is in it.' },
     },
@@ -137,6 +152,59 @@ register(
   }
 );
 
+register(
+  {
+    id: MESSAGE_USER,
+    version: 1,
+    category: 'Actions',
+    description:
+      'Sends the player a message. Fires exit when its dialog closes, or at once without one.',
+    inputs: ['start'],
+    outputs: ['exit'],
+    params: {
+      title: { type: 'string' },
+      message: {
+        type: 'string',
+        multiline: true,
+        description: 'Each line is a paragraph.',
+      },
+      image: {
+        type: 'string',
+        description: 'The URL of a picture to show above the title.',
+      },
+      openModal: {
+        type: 'bool',
+        default: true,
+        description: 'Shows the message in a dialog.',
+      },
+      addToAssistant: {
+        type: 'bool',
+        default: true,
+        description: "Keeps the message in the personal assistant's Messages.",
+      },
+    },
+    results: {},
+  },
+  {
+    onEnter(context) {
+      const openModal = context.param('openModal') as boolean;
+      context.emit({
+        type: 'show-message',
+        data: {
+          title: context.param('title') as string,
+          message: context.param('message') as string,
+          image: context.param('image') as string,
+          openModal,
+          addToAssistant: context.param('addToAssistant') as boolean,
+        },
+      });
+      if (!openModal) context.fire('exit');
+    },
+    events: ['message-closed'],
+    onEvent: (context) => context.fire('exit'),
+  }
+);
+
 for (const [type, actions] of Object.entries(assetActions))
   for (const [action, label] of Object.entries(actions))
     register(
@@ -147,7 +215,7 @@ for (const [type, actions] of Object.entries(assetActions))
         description: `${label} a ${type}.`,
         inputs: ['start'],
         outputs: [],
-        params: { [type]: { type: 'asset' } },
+        params: { [type]: { type: 'asset', assetType: type } },
         results: {},
       },
       {

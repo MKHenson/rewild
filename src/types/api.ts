@@ -1859,8 +1859,6 @@ export interface components {
             templateId?: null | string;
             /** String */
             type: string;
-            /** Boolean */
-            activeOnStartup: boolean;
             /** List<Actor> */
             actors: components["schemas"]["com.rewild.models.Actor"][];
             pod: components["schemas"]["com.rewild.models.ContainerPod"];

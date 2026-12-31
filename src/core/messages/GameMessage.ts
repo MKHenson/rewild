@@ -7,7 +7,7 @@ const IMAGE_HEIGHT = 200;
 /** A message the game shows the player, and keeps in the assistant's Messages tab. */
 export interface GameMessage {
   title: string;
-  /** The shared asset path of a picture, shown above the title. */
+  /** A picture shown above the title: a shared asset path or a full URL. */
   image?: string;
   paragraphs: readonly string[];
   /** Keys and what each does, listed in two columns under the text. */
@@ -86,11 +86,15 @@ export function drawMessage(message: GameMessage): UINode {
             }),
           ]
         : []),
-      new Label({
-        text: message.title,
-        name: 'title',
-        style: { fontSize: 24, fontWeight: 'bold' },
-      }),
+      ...(message.title
+        ? [
+            new Label({
+              text: message.title,
+              name: 'title',
+              style: { fontSize: 24, fontWeight: 'bold' },
+            }),
+          ]
+        : []),
       ...message.paragraphs.map((text) => new Label({ text })),
     ],
   }).node;

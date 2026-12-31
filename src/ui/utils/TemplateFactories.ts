@@ -22,13 +22,6 @@ export const containerFactory: () => ITreeNode<IResource> = () => ({
     type: 'container',
     id: createUUID(),
     name: 'New Container',
-    properties: [
-      {
-        label: 'Active On Startup',
-        type: 'active',
-        valueType: 'boolean',
-        value: true,
-      },
-    ],
+    properties: [],
   },
 });

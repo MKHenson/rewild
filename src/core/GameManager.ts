@@ -35,6 +35,15 @@ import { GameMessage, WELCOME_MESSAGE } from './messages/GameMessage';
  */
 export const MAX_FRAME_DELTA = 0.1;
 
+export interface ShowMessageOptions {
+  /** Shows it in a dialog. True unless set. */
+  openModal?: boolean;
+  /** Keeps it in the assistant's Messages tab. True unless set. */
+  addToAssistant?: boolean;
+  /** The player closed the dialog. Not called when the level ends first. */
+  onClose?: () => void;
+}
+
 export class GameManager {
   renderer: Renderer;
   stateMachine: StateMachine;
@@ -125,7 +134,9 @@ export class GameManager {
         quality: this.renderer.quality,
         getTheme: this.theme.getTheme,
         setTheme: this.theme.setTheme,
-        onResume: () => this.lock(),
+        onResume: () => {
+          if (!this.showNextMessage()) this.lock();
+        },
         onRestart: () => this.restart(),
         onQuit: () => this.onQuit?.(),
         onStateChange: (state) => this.player.setMenuOpen(state !== 'playing'),
@@ -146,15 +157,27 @@ export class GameManager {
 
   /**
    * Keeps the message in the assistant's Messages tab, and shows it in a dialog
-   * that frees the mouse. Over a menu, game over or a load it is only kept.
+   * that frees the mouse. The dialog waits for other messages and menus to close.
    */
-  showMessage(message: GameMessage) {
-    this.player.messages.push(message);
-    if (!this.menus?.showMessage(message)) return;
+  showMessage(
+    message: GameMessage,
+    {
+      openModal = true,
+      addToAssistant = true,
+      onClose,
+    }: ShowMessageOptions = {}
+  ) {
+    if (addToAssistant) this.player.messages.push(message);
+    if (openModal) this.menus?.queueMessage(message, onClose);
+  }
+
+  private showNextMessage(): boolean {
+    if (!this.menus?.showNextMessage()) return false;
     this.player.closeAssistant(false);
     this.player.closeInventory(false);
     this.player.input.release();
     if (document.pointerLockElement) document.exitPointerLock();
+    return true;
   }
 
   /**
@@ -243,6 +266,7 @@ export class GameManager {
   }
 
   private unloadLevel() {
+    this.menus?.clearMessages();
     const stateMachine = this.stateMachine;
     this.stateMachine = new StateMachine();
     this.releaseLevel(stateMachine);
@@ -338,9 +362,14 @@ export class GameManager {
    * Losing the pointer, such as to Escape, opens the menu. The personal
    * assistant and the backpack free the pointer too, and that does not open
    * the menu. Escape while following a creature goes to god mode instead;
-   * losing the window's focus keeps following.
+   * losing the window's focus keeps following. A lock that arrives once a
+   * message shows is let go, as the message needs the mouse.
    */
   private _handlePointerlockChange() {
+    if (document.pointerLockElement && this.menus?.state === 'message') {
+      document.exitPointerLock();
+      return;
+    }
     if (document.pointerLockElement || this.player.mouseFree) return;
     if (this.player.following) {
       if (document.hasFocus()) this.player.stopFollowing(true);
@@ -389,6 +418,7 @@ export class GameManager {
 
     this.routeGamepad();
     if (!this.loading) this.stateMachine.OnLoop(delta, total);
+    this.showNextMessage();
     this.renderer.onFrame();
     audio.setListenerFromMatrix(
       this.renderer.camera.camera.transform.matrixWorld

@@ -67,7 +67,6 @@ data class Container(
     override val type: String,
     override val properties: List<JsonElement>? = null,
     override val templateId: String? = null,
-    val activeOnStartup: Boolean,
     val pod: ContainerPod,
     val actors: List<Actor>
 ) : Resource

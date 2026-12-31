@@ -18,9 +18,10 @@ import { createExporterObj } from '../utils/exportHelper';
 import { Dispatcher } from 'rewild-common';
 import { db } from 'src/database/database';
 import {
+  addContainer,
   createLevelGraph,
   getLevelGraph,
-  syncLevelGraph,
+  removeContainer,
 } from 'src/core/graph/levelGraph';
 import { LevelRef } from 'src/database/local-asset-store';
 
@@ -44,6 +45,8 @@ export class ProjectStore {
 
   readonly dispatcher = new Dispatcher<ProjectStoreEvents>();
   containerPods: { [id: string]: IContainerPod };
+  /** The containers `syncContainers` has already matched to the graph. */
+  private syncedContainers = new Set<string>();
 
   constructor() {
     this.containerPods = {};
@@ -163,45 +166,67 @@ export class ProjectStore {
   /** Saves the editor's scene graph to the open level and clears `dirty`. */
   async saveLevel() {
     const level = this.level!;
-    const containerNodes = sceneGraphStore.nodes.find(
-      (n) => n.name === 'Containers'
-    )!.children;
+    this.syncContainers();
+    const containerNodes = this.findContainersNode()!.children;
 
     const sceneGraph: ISceneGraph = {
       containers:
-        containerNodes?.map(
-          (containerNode) =>
-            ({
-              ...containerNode.resource,
-              actors: containerNode.children?.map((child) => ({
-                ...child.resource,
-              })),
-              activeOnStartup: sceneGraphStore.getNodePropertyValue(
-                containerNode,
-                'active'
-              ),
-              pod: containerNode.resource?.id
-                ? this.containerPods[containerNode.resource?.id]
-                : { asset3D: [] },
-            } as IContainer)
-        ) || [],
+        containerNodes?.map((containerNode) => {
+          const { id, name, type, properties, templateId } =
+            containerNode.resource!;
+          return {
+            id,
+            name,
+            type,
+            properties,
+            templateId,
+            actors: containerNode.children?.map((child) => ({
+              ...child.resource,
+            })),
+            pod: this.containerPods[id],
+          } as IContainer;
+        }) || [],
       atmosphere: {
         ...sceneGraphStore.buildObjectFromProperties('SKY')!,
       },
       terrain: level.sceneGraph.terrain,
     };
 
-    const graph = syncLevelGraph(getLevelGraph(level), sceneGraph.containers);
-
     const saved = await this.write(() =>
-      patchLevel(level.id, createExporterObj({ sceneGraph, graph }))
+      patchLevel(level.id, createExporterObj({ sceneGraph, graph: level.graph }))
     );
     if (!saved) return;
 
     level.sceneGraph = sceneGraph;
-    level.graph = graph;
     this.dirty = false;
     this.dispatcher.dispatch({ kind: 'changed' });
+  }
+
+  /**
+   * Gives each container added to the scene graph a node in the level's graph,
+   * linked from the level's start, and removes the nodes of deleted ones.
+   */
+  syncContainers() {
+    const level = this.level;
+    const containersNode = this.findContainersNode();
+    if (!level || !containersNode) return;
+
+    const ids = new Set(
+      containersNode.children?.map((node) => node.resource!.id)
+    );
+    let graph = getLevelGraph(level);
+    for (const id of this.syncedContainers)
+      if (!ids.has(id)) graph = removeContainer(graph, id);
+    for (const id of ids)
+      if (!this.syncedContainers.has(id))
+        graph = addContainer(graph, id);
+
+    this.syncedContainers = ids;
+    level.graph = graph;
+  }
+
+  private findContainersNode() {
+    return sceneGraphStore.nodes.find((node) => node.name === 'Containers');
   }
 
   private async fetchLevel(levelId: string) {
@@ -224,6 +249,9 @@ export class ProjectStore {
 
     if (loaded) {
       this.containerPods = {};
+      this.syncedContainers = new Set(
+        level.sceneGraph.containers.map((container) => container.id)
+      );
       level.sceneGraph.containers.forEach((container) => {
         this.containerPods[container.id] = container.pod || {
           asset3D: [],

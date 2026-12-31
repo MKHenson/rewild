@@ -31,9 +31,10 @@ export class AssetUrls {
     return this.loading;
   }
 
-  /** The URL of a path under the shared asset bucket. */
+  /** The URL of a path under the shared asset bucket. A full URL stays as it is. */
   resolve(path: string): string {
-    return this.version(this.base + path);
+    const isFull = /^[a-z][a-z\d+.-]*:/i.test(path);
+    return this.version(isFull ? path : this.base + path);
   }
 
   /** `url` with its hash, when it is a shared asset the manifest lists. */

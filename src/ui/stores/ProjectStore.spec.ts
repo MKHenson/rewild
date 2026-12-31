@@ -68,18 +68,43 @@ describe('ProjectStore', () => {
     expect(store.level!.id).toBe(secondId);
   });
 
-  it('saves a graph that starts the containers active on startup', async () => {
-    const parent = sceneGraphStore.nodes[0] as ITemplateTreeNode;
-    sceneGraphStore.createChildNode(parent);
-    sceneGraphStore.createChildNode(parent);
-    const [on, off] = parent.children!.map((node) => node.resource!);
-    off.properties!.find((p) => p.type === 'active')!.value = false;
+  describe('containers in the graph', () => {
+    const addContainers = (count: number) => {
+      const parent = sceneGraphStore.nodes[0] as ITemplateTreeNode;
+      for (let i = 0; i < count; i++) sceneGraphStore.createChildNode(parent);
+      store.syncContainers();
+      return parent.children!.map((node) => node.resource!.id);
+    };
+    const saved = async () => {
+      await store.saveLevel();
+      return (await db.levels.getOne(firstId))!;
+    };
 
-    await store.saveLevel();
+    it('starts a new container', async () => {
+      const [a, b] = addContainers(2);
+      const { graph } = await saved();
+      expect(graph!.nodes.map((node) => node.id)).toEqual(['start', a, b]);
+      expect(graph!.links.map((link) => link.to.node)).toEqual([a, b]);
+    });
 
-    const { graph } = (await db.levels.getOne(firstId))!;
-    expect(graph!.nodes.map((node) => node.id)).toEqual(['start', on.id, off.id]);
-    expect(graph!.links.map((link) => link.to.node)).toEqual([on.id]);
+    it('keeps the links and nodes the author removed out', async () => {
+      const [a, b] = addContainers(2);
+      const graph = store.level!.graph!;
+      store.level!.graph = {
+        nodes: graph.nodes.filter((node) => node.id !== a),
+        links: [],
+      };
+      const level = await saved();
+      expect(level.graph!.nodes.map((node) => node.id)).toEqual(['start', b]);
+      expect(level.graph!.links).toEqual([]);
+    });
+
+    it('drops the node of a deleted container', async () => {
+      const [a, b] = addContainers(2);
+      sceneGraphStore.removeNode(sceneGraphStore.findNodeById(a)!);
+      const { graph } = await saved();
+      expect(graph!.nodes.map((node) => node.id)).toEqual(['start', b]);
+    });
   });
 
   it('stays on the open level when the save fails', async () => {

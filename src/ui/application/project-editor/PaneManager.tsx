@@ -14,6 +14,7 @@ import { Properties } from './editors/Properties';
 import { ActorsTree } from './editors/ActorsTree';
 import { LevelsTree } from './editors/LevelsTree';
 import { EditorViewport } from './editors/EditorViewport';
+import { GraphPanel } from './editors/GraphPanel';
 
 interface Props {
   onHome: () => void;
@@ -40,6 +41,7 @@ export class PaneManager extends Component<Props> {
       ribbon: <RibbonButtons onHome={this.props.onHome} />,
       actors: <ActorsTree />,
       levels: <LevelsTree />,
+      graph: <GraphPanel />,
     };
 
     this.viewport = editors.viewport as EditorViewport;
@@ -65,7 +67,15 @@ export class PaneManager extends Component<Props> {
                     ]}
                   />
                 }
-                pane2={editors.viewport}
+                pane2={
+                  <SplitPane
+                    mode="horizontal"
+                    initalRatio="70%"
+                    pane1={editors.viewport}
+                    pane2={editors.graph}
+                    pane2Title="Graph"
+                  />
+                }
               />
             }
             pane2={

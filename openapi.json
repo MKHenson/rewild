@@ -2281,10 +2281,6 @@
                         "type": "string",
                         "title": "String"
                     },
-                    "activeOnStartup": {
-                        "type": "boolean",
-                        "title": "Boolean"
-                    },
                     "actors": {
                         "type": "array",
                         "items": {
@@ -2297,7 +2293,6 @@
                     }
                 },
                 "required": [
-                    "activeOnStartup",
                     "actors",
                     "id",
                     "name",

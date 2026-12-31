@@ -123,6 +123,37 @@ describe('GameMenus', () => {
     expect(options.onResume).toHaveBeenCalledTimes(1);
   });
 
+  it('shows waiting messages one at a time, and tells of each that closes', () => {
+    const { menus, click, escape } = setup();
+    const closed: string[] = [];
+    menus.queueMessage(MESSAGE, () => closed.push('first'));
+    menus.queueMessage(MESSAGE, () => closed.push('second'));
+    menus.openMenu();
+    expect(menus.showNextMessage()).toBe(false);
+    menus.play();
+
+    expect(menus.showNextMessage()).toBe(true);
+    expect(menus.showNextMessage()).toBe(false);
+    click('Continue');
+    expect(closed).toEqual(['first']);
+    expect(menus.showNextMessage()).toBe(true);
+    escape();
+    expect(closed).toEqual(['first', 'second']);
+    expect(menus.showNextMessage()).toBe(false);
+  });
+
+  it('does not tell of a message that a load covers, or show those cleared', () => {
+    const { menus } = setup();
+    const onClosed = jest.fn();
+    menus.showMessage(MESSAGE, onClosed);
+    menus.queueMessage(MESSAGE, onClosed);
+    menus.showLoading();
+    menus.clearMessages();
+    menus.play();
+    expect(menus.showNextMessage()).toBe(false);
+    expect(onClosed).not.toHaveBeenCalled();
+  });
+
   it('closes a message on Escape', () => {
     const { menus, surfaces, escape } = setup();
     menus.showMessage(MESSAGE);

@@ -38,6 +38,9 @@ describe('AssetUrls', () => {
   it('leaves URLs outside the bucket alone', async () => {
     const { assets } = urls({ 'a.png': '1' });
     await assets.load();
+    expect(assets.resolve('https://elsewhere.example/a.png')).toBe(
+      'https://elsewhere.example/a.png'
+    );
     expect(assets.version('https://elsewhere.example/a.png')).toBe(
       'https://elsewhere.example/a.png'
     );

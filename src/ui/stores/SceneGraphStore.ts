@@ -41,6 +41,7 @@ export class SceneGraphStore {
   handleSceneGraphEvent(event: SceneGraphEvents) {
     if (event.kind === 'nodes-updated') {
       projectStore.dirty = true;
+      projectStore.syncContainers();
       projectStore.dispatcher.dispatch({ kind: 'changed' });
     }
   }

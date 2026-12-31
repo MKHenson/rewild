@@ -6,3 +6,4 @@ export * from './validateGraph';
 export * from './nodeImplementation';
 export * from './GraphRunner';
 export * from './flowNodes';
+export * from './editGraph';

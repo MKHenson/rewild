@@ -84,6 +84,16 @@ export class PropertyValue<T extends any> extends Component<Props<T>> {
               }}
             />
           );
+        case 'text':
+          return (
+            <textarea
+              class="input-val"
+              rows={4}
+              readOnly={this.props.readonly}
+              value={(value as string) || ''}
+              onblur={(e) => commit(e.currentTarget.value)}
+            />
+          );
         case 'float':
           return (
             <NumberInput
@@ -165,6 +175,12 @@ const StyledPropValue = cssStylesheet(css`
 
   .input-val {
     width: 100%;
+  }
+
+  textarea.input-val {
+    height: auto;
+    padding: 4px;
+    resize: vertical;
   }
 
   ${underlineField('.input-val', '.input-val:focus', '.input-val:disabled')}

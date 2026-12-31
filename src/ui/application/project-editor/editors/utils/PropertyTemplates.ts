@@ -2,10 +2,6 @@ import { IProperty, PropertyType } from 'models';
 import { WEATHER_STATE_IDS } from 'rewild-renderer';
 
 export const propertyTemplates: { [key in PropertyType]: IProperty } = {
-  active: {
-    label: 'Active on Startup',
-    valueType: 'boolean',
-  },
   cloudiness: {
     label: 'Cloudiness',
     valueType: 'float',

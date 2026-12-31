@@ -1,11 +1,16 @@
 import { Graph, validateGraph } from 'rewild-routing';
 import { emptySceneGraph } from '../../test-utils';
 import { nodeLibrary } from './gameNodes';
-import { createLevelGraph, getLevelGraph, syncLevelGraph } from './levelGraph';
+import {
+  addContainer,
+  createLevelGraph,
+  getLevelGraph,
+  removeContainer,
+} from './levelGraph';
 
-const a = { id: 'a', activeOnStartup: true };
-const b = { id: 'b', activeOnStartup: false };
-const c = { id: 'c', activeOnStartup: true };
+const a = { id: 'a' };
+const b = { id: 'b' };
+const c = { id: 'c' };
 
 const started = (graph: Graph) =>
   graph.links
@@ -13,7 +18,7 @@ const started = (graph: Graph) =>
     .map((link) => link.to.node);
 
 describe('createLevelGraph', () => {
-  it('gives every container a node and links those active on startup', () => {
+  it('gives every container a node, linked from the start', () => {
     const graph = createLevelGraph([a, b, c]);
     expect(graph.nodes.map((node) => node.id)).toEqual([
       'start',
@@ -21,7 +26,7 @@ describe('createLevelGraph', () => {
       'b',
       'c',
     ]);
-    expect(started(graph)).toEqual(['a', 'c']);
+    expect(started(graph)).toEqual(['a', 'b', 'c']);
     expect(validateGraph(graph, nodeLibrary)).toEqual([]);
   });
 
@@ -32,49 +37,33 @@ describe('createLevelGraph', () => {
   });
 });
 
-describe('syncLevelGraph', () => {
-  it('changes nothing when the containers are the same', () => {
-    const graph = createLevelGraph([a, b, c]);
-    expect(syncLevelGraph(graph, [a, b, c])).toEqual(graph);
+describe('addContainer', () => {
+  it('gives a container a free node id', () => {
+    const graph = createLevelGraph([a]);
+    graph.nodes[1].params.container = 'c';
+    const changed = addContainer(graph, 'a');
+    expect(changed.nodes.map((node) => node.id)).toEqual(['start', 'a', 'a-2']);
+    expect(changed.nodes[2].params.container).toBe('a');
+    expect(started(changed)).toEqual(['a', 'a-2']);
   });
 
-  it('follows a container that is switched on or off', () => {
-    const graph = createLevelGraph([a, b]);
-    const changed = syncLevelGraph(graph, [
-      { ...a, activeOnStartup: false },
-      { ...b, activeOnStartup: true },
-    ]);
-    expect(started(changed)).toEqual(['b']);
-    expect(started(graph)).toEqual(['a']);
+  it('gives the graph a start when it has none', () => {
+    const changed = addContainer({ nodes: [], links: [] }, 'a');
+    expect(started(changed)).toEqual(['a']);
   });
+});
 
-  it('drops the nodes and links of a deleted container', () => {
+describe('removeContainer', () => {
+  it('drops the nodes and links of the container only', () => {
     const graph = createLevelGraph([a, b, c]);
     graph.links.push({
       from: { node: 'a', pin: 'Exit' },
       to: { node: 'b', pin: 'Enter' },
     });
-    const changed = syncLevelGraph(graph, [b, c]);
+    const changed = removeContainer(graph, 'a');
     expect(changed.nodes.map((node) => node.id)).toEqual(['start', 'b', 'c']);
-    expect(changed.links).toHaveLength(1);
-  });
-
-  it('keeps links that are not from the level start', () => {
-    const graph = createLevelGraph([a, b]);
-    const link = {
-      from: { node: 'a', pin: 'Exit' },
-      to: { node: 'b', pin: 'Enter' },
-    };
-    graph.links.push(link);
-    expect(syncLevelGraph(graph, [a, b]).links).toContainEqual(link);
-  });
-
-  it('gives a new container a free node id', () => {
-    const graph = createLevelGraph([a]);
-    graph.nodes[1].params.container = 'c';
-    const changed = syncLevelGraph(graph, [a, c]);
-    expect(changed.nodes.map((node) => node.id)).toEqual(['start', 'a', 'a-2']);
-    expect(changed.nodes[2].params.container).toBe('a');
+    expect(started(changed)).toEqual(['b', 'c']);
+    expect(changed.links).toHaveLength(2);
   });
 });
 
@@ -90,7 +79,7 @@ describe('getLevelGraph', () => {
     expect(getLevelGraph({ sceneGraph, graph: null })).toEqual(expected);
   });
 
-  it('uses the saved graph over the startup flags', () => {
+  it('uses the saved graph when there is one', () => {
     const graph = createLevelGraph([]);
     expect(getLevelGraph({ sceneGraph, graph })).toEqual(graph);
   });

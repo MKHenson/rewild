@@ -1,6 +1,11 @@
 import { Container, Graph, StateMachine } from 'rewild-routing';
 import { Asset3D } from 'rewild-routing/lib/testUtils';
-import { assetActionId, TRAVEL, TRIGGER_VOLUME } from '../graph/gameNodes';
+import {
+  assetActionId,
+  MESSAGE_USER,
+  TRAVEL,
+  TRIGGER_VOLUME,
+} from '../graph/gameNodes';
 import { createLevelGraph } from '../graph/levelGraph';
 import { InGameLevel } from './InGameLevel';
 
@@ -16,16 +21,17 @@ function setup(graph: Graph, data: unknown = null) {
   return { level, machine, a, b };
 }
 
-const STARTUP = [
-  { id: 'a', activeOnStartup: true },
-  { id: 'b', activeOnStartup: false },
-];
+/** A graph with both containers, where the level starts only `a`. */
+function startA(): Graph {
+  const graph = createLevelGraph([{ id: 'a' }, { id: 'b' }]);
+  return { ...graph, links: graph.links.filter(({ to }) => to.node === 'a') };
+}
 
 describe('InGameLevel', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it('enters only the containers its graph starts', () => {
-    const { machine, a, b } = setup(createLevelGraph(STARTUP));
+    const { machine, a, b } = setup(startA());
     machine.OnLoop(0.1, 0);
     machine.OnLoop(0.1, 0);
     expect(a.mounted).toBe(true);
@@ -33,7 +39,7 @@ describe('InGameLevel', () => {
   });
 
   it('runs what follows a container exit, and stays active', () => {
-    const graph = createLevelGraph(STARTUP);
+    const graph = startA();
     graph.links.push({
       from: { node: 'a', pin: 'Exit' },
       to: { node: 'b', pin: 'Enter' },
@@ -51,7 +57,7 @@ describe('InGameLevel', () => {
   });
 
   it('starts its graph again when it is mounted again', () => {
-    const { machine, level, a } = setup(createLevelGraph(STARTUP));
+    const { machine, level, a } = setup(startA());
     machine.OnLoop(0.1, 0);
     machine.OnLoop(0.1, 0);
     level.onPinTriggered(level.getPin('Exit')!);
@@ -66,9 +72,7 @@ describe('InGameLevel', () => {
 
   it('warns about a container the level does not have', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation();
-    const { machine } = setup(
-      createLevelGraph([{ id: 'gone', activeOnStartup: true }])
-    );
+    const { machine } = setup(createLevelGraph([{ id: 'gone' }]));
     machine.OnLoop(0.1, 0);
     expect(warn).toHaveBeenCalledWith('Level Test has no container gone');
   });
@@ -107,6 +111,63 @@ describe('InGameLevel', () => {
     expect(travelTo).toHaveBeenCalledWith('next');
   });
 
+  function setupMessage(params: Record<string, string | boolean>) {
+    const graph = createLevelGraph([]);
+    graph.nodes.push(
+      { id: 'message', definitionId: MESSAGE_USER, version: 1, params },
+      {
+        id: 'travel',
+        definitionId: TRAVEL,
+        version: 1,
+        params: { level: 'next' },
+      }
+    );
+    graph.links.push(
+      {
+        from: { node: 'start', pin: 'start' },
+        to: { node: 'message', pin: 'start' },
+      },
+      {
+        from: { node: 'message', pin: 'exit' },
+        to: { node: 'travel', pin: 'start' },
+      }
+    );
+    const travelTo = jest.fn();
+    const showMessage = jest.fn();
+    const { machine } = setup(graph, {
+      gameManager: { travelTo, showMessage },
+    });
+    machine.OnLoop(0.1, 0);
+    return { machine, travelTo, showMessage };
+  }
+
+  it('shows a message, and carries on once its dialog closes', () => {
+    const { machine, travelTo, showMessage } = setupMessage({
+      title: 'Hello',
+      message: 'One\n\nTwo',
+    });
+    const [message, options] = showMessage.mock.calls[0];
+    expect(message).toEqual({ title: 'Hello', paragraphs: ['One', 'Two'] });
+    expect(options).toMatchObject({ openModal: true, addToAssistant: true });
+
+    machine.OnLoop(0.1, 0);
+    expect(travelTo).not.toHaveBeenCalled();
+    options.onClose();
+    machine.OnLoop(0.1, 0);
+    expect(travelTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('carries on at once from a message without a dialog', () => {
+    const { travelTo, showMessage } = setupMessage({
+      image: 'https://example.com/a.png',
+      openModal: false,
+    });
+    expect(showMessage.mock.calls[0][0].image).toBe(
+      'https://example.com/a.png'
+    );
+    expect(travelTo).toHaveBeenCalledTimes(1);
+  });
+
   it('tells an asset in a container to do an action', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation();
     const graph = createLevelGraph([]);
@@ -138,7 +199,7 @@ describe('InGameLevel', () => {
 
   it('leaves out an unknown node with a warning, and runs the rest', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation();
-    const graph = createLevelGraph(STARTUP);
+    const graph = startA();
     graph.nodes.push({
       id: 'old',
       definitionId: 'rewild.portal.gone',
@@ -159,7 +220,7 @@ describe('InGameLevel', () => {
   });
 
   it('rejects an invalid graph', () => {
-    const graph = createLevelGraph(STARTUP);
+    const graph = startA();
     graph.links[0].to.pin = 'gone';
     expect(() => setup(graph)).toThrow('Invalid graph');
   });

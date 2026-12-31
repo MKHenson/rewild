@@ -103,13 +103,32 @@ export class InGameLevel extends Level {
 
   private carryOut(commands: readonly GameCommand[]): void {
     for (let i = 0; i < commands.length; i++) {
-      const { type, data } = commands[i];
+      const { type, node, data } = commands[i];
       switch (type) {
         case 'enter-container':
           this.enterContainer(data.container);
           break;
         case 'travel':
           this.game?.gameManager.travelTo(data.level);
+          break;
+        case 'show-message':
+          this.game?.gameManager.showMessage(
+            {
+              title: data.title,
+              image: data.image || undefined,
+              paragraphs: data.message
+                .split('\n')
+                .filter((line) => line.trim()),
+            },
+            {
+              openModal: data.openModal,
+              addToAssistant: data.addToAssistant,
+              onClose: () => {
+                if (this.mounted)
+                  this.queueEvent({ type: 'message-closed', node });
+              },
+            }
+          );
           break;
         case 'asset-action':
           if (!doAssetAction(this, data.asset, data.action))

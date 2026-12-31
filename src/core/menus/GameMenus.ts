@@ -40,11 +40,14 @@ const HELD: readonly GameMenuState[] = ['gameOver', 'loading', 'loadError'];
  * The menus over the game: the in-game menu, settings, messages, game over and
  * the loading screen. It decides which one shows, and dims the world sound while
  * a menu is open. The game opens the menu with `openMenu`, shows a message with
- * `showMessage`, shows game over with `showGameOver`, covers a level load with
+ * `showMessage` or, after those before it, `queueMessage`, shows game over with `showGameOver`, covers a level load with
  * `showLoading` and returns to play with `play`.
  */
 export class GameMenus {
   private _state: GameMenuState = 'playing';
+  private readonly queue: { message: GameMessage; onClosed?: () => void }[] =
+    [];
+  private onMessageClosed?: () => void;
   private readonly menu: InGameMenu;
   private readonly settings: SettingsMenu;
   private readonly message: MessageDialog;
@@ -72,10 +75,10 @@ export class GameMenus {
     });
     this.message = new MessageDialog(ui, {
       onContinue: () => {
-        this.setState('playing');
+        this.closeMessage();
         options.onResume();
       },
-      onClose: () => this.setState('playing'),
+      onClose: () => this.closeMessage(),
     });
     this.gameOver = new GameOverScreen(ui, {
       onRestart: options.onRestart,
@@ -93,12 +96,33 @@ export class GameMenus {
     if (this._state === 'playing') this.setState('menu');
   }
 
-  /** Shows the message over play. False when something else shows. */
-  showMessage(message: GameMessage): boolean {
+  /**
+   * Shows the message over play. False when something else shows. `onClosed` is
+   * called when the player closes it, but not when game over or a load does.
+   */
+  showMessage(message: GameMessage, onClosed?: () => void): boolean {
     if (this._state !== 'playing') return false;
     this.message.show(message);
     this.setState('message');
+    this.onMessageClosed = onClosed;
     return true;
+  }
+
+  /** Keeps the message for `showNextMessage`, after those already waiting. */
+  queueMessage(message: GameMessage, onClosed?: () => void): void {
+    this.queue.push({ message, onClosed });
+  }
+
+  /** Shows the next waiting message. False when none waits, or something else shows. */
+  showNextMessage(): boolean {
+    if (!this.queue.length || this._state !== 'playing') return false;
+    const { message, onClosed } = this.queue.shift()!;
+    return this.showMessage(message, onClosed);
+  }
+
+  /** Forgets the messages that wait. */
+  clearMessages(): void {
+    this.queue.length = 0;
   }
 
   showGameOver(): void {
@@ -131,6 +155,12 @@ export class GameMenus {
     this.loading.dispose();
   }
 
+  private closeMessage(): void {
+    const onClosed = this.onMessageClosed;
+    this.setState('playing');
+    onClosed?.();
+  }
+
   private setState(state: GameMenuState): void {
     if (HELD.includes(this._state)) return;
     this.apply(state);
@@ -145,7 +175,10 @@ export class GameMenus {
     if (open !== wasOpen) audio.duckWorld(open);
     this.menu.isOpen = state === 'menu';
     this.settings.isOpen = state === 'settings';
-    if (from === 'message') this.message.hide();
+    if (from === 'message') {
+      this.message.hide();
+      this.onMessageClosed = undefined;
+    }
     if (state === 'gameOver') this.gameOver.show();
     else if (from === 'gameOver') this.gameOver.hide();
     if (state === 'loading') this.loading.show();
