@@ -1861,6 +1861,7 @@ export interface components {
             type: string;
             /** List<Actor> */
             actors: components["schemas"]["com.rewild.models.Actor"][];
+            graph?: null | components["schemas"]["kotlinx.serialization.json.JsonElement14"];
             pod: components["schemas"]["com.rewild.models.ContainerPod"];
         };
         /** JsonElement */
@@ -1880,6 +1881,10 @@ export interface components {
             /** String */
             type: string;
         };
+        /** JsonElement */
+        "kotlinx.serialization.json.JsonElement14": unknown[] | {
+            [key: string]: unknown;
+        } | components["schemas"]["kotlinx.serialization.json.JsonPrimitive"];
         /** ContainerPod */
         "com.rewild.models.ContainerPod": {
             /** List<Asset3D> */

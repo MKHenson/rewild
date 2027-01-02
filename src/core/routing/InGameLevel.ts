@@ -2,68 +2,102 @@ import {
   Container,
   Graph,
   GraphRunner,
+  IAsset,
   Level,
-  Link,
-  Pin,
+  MAIN_GRAPH,
   splitUnusableNodes,
+  SubgraphCommand,
 } from 'rewild-routing';
+import { findReach, GraphMap } from '../graph/containerTree';
 import {
   GameCommand,
   GameEvent,
   nodeImplementations,
-  nodeLibrary,
 } from '../graph/gameNodes';
+import { containerOf, LevelLibrary } from '../graph/LevelLibrary';
 import { doAssetAction } from './actions';
 import { Asset3D } from './Asset3D';
 import { StateMachineData } from './Types';
 
-/** A level that runs its graph, which decides when its containers are entered. */
+const NO_GRAPHS: GraphMap = new Map();
+
+/**
+ * A level that runs its graph and those of its containers, which decide when
+ * each container is entered.
+ */
 export class InGameLevel extends Level {
   private readonly graph: Graph;
   private runner: GraphRunner<GameCommand>;
   private readonly events: GameEvent[] = [];
+  /** True once the player has ground to stand on and the graphs were told. */
+  private ready = false;
+  private readonly containerGraphs: GraphMap;
+  private readonly library: LevelLibrary;
+  /** The containers whose assets each graph can use. */
+  private readonly reach: Map<string, Set<string>>;
   private readonly containers = new Map<string, Container>();
-  /** The pin each container's exit arrives at, to the container's id. */
-  private readonly exits = new Map<Pin, string>();
 
   /**
    * Nodes the library cannot run are left out with a warning. Throws when the
-   * rest of the graph is not valid.
+   * rest of a graph is not valid. `containerGraphs` has one for each container.
    */
   constructor(
     name: string,
     parentObject3D: Asset3D,
     graph: Graph,
+    containerGraphs: GraphMap = NO_GRAPHS,
     autoDispose = false
   ) {
     super(name, parentObject3D, autoDispose);
-    const { graph: usable, unusable } = splitUnusableNodes(graph, nodeLibrary);
-    for (const { id, definitionId, version } of unusable)
-      console.warn(
-        `Level ${name} left out graph node ${id}: ${definitionId} version ${version} is not available`
-      );
-    this.graph = usable;
+    const library = new LevelLibrary((id) => containerGraphs.get(id) ?? null);
+    const usableOf = (saved: Graph) => {
+      const { graph: usable, unusable } = splitUnusableNodes(saved, library);
+      for (const { id, definitionId, version } of unusable)
+        console.warn(
+          `Level ${name} left out graph node ${id}: ${definitionId} version ${version} is not available`
+        );
+      for (const node of usable.nodes) {
+        const container = containerOf(node);
+        if (container !== null && !containerGraphs.has(container))
+          console.warn(`Level ${name} has no container ${container}`);
+      }
+      return usable;
+    };
+    this.library = library;
+    this.graph = usableOf(graph);
+    this.containerGraphs = new Map(
+      Array.from(containerGraphs, ([id, saved]) => [id, usableOf(saved)])
+    );
+    this.reach = findReach(
+      new Map([[MAIN_GRAPH, this.graph], ...this.containerGraphs])
+    );
     this.runner = this.createRunner();
   }
 
-  /** Adds a container that the graph refers to by `id`. */
+  /** Adds a container that graphs refer to by `id`. */
   addContainer(id: string, container: Container): void {
     this.addChild(container);
     this.containers.set(id, container);
-
-    const exit = this.addPin(new Pin(`Exit ${id}`));
-    this.exits.set(exit, id);
-    new Link().connect(container.getPin('Exit')!, exit);
   }
 
-  /** Tells the graph of `event` on its next update. */
+  /**
+   * Tells the graphs of `event` on their next update. One about a volume goes to
+   * the graphs that can use the volume.
+   */
   queueEvent(event: GameEvent): void {
-    this.events.push(event);
+    if (event.type !== 'volume-enter' && event.type !== 'volume-exit') {
+      this.events.push(event);
+      return;
+    }
+    for (const graph of this.reach.keys())
+      if (this.findReachable(graph, event.data.volume))
+        this.events.push({ ...event, graph });
   }
 
   mount(): void {
     super.mount();
     if (this.runner.isStopped) this.runner = this.createRunner();
+    this.ready = false;
     this.queueEvent({ type: 'level-start' });
   }
 
@@ -83,14 +117,18 @@ export class InGameLevel extends Level {
     this.carryOut(commands);
     if (runner.error)
       console.error(
-        `The graph of level ${this.name} stopped: ${runner.error.message}`
+        `The graphs of level ${this.name} stopped: ${runner.error.message}`
       );
+    if (!this.ready && this.game?.player?.movement.ground.terrainLoaded)
+      this.becomeReady();
   }
 
-  onPinTriggered(pin: Pin): void {
-    const container = this.exits.get(pin);
-    if (container === undefined) super.onPinTriggered(pin);
-    else this.queueEvent({ type: 'container-exit', data: { container } });
+  /** Tells the running graphs. A container entered later is told as it enters. */
+  private becomeReady(): void {
+    this.ready = true;
+    this.queueEvent({ type: 'level-ready', graph: MAIN_GRAPH });
+    for (const [graph, container] of this.containers)
+      if (container.mounted) this.queueEvent({ type: 'level-ready', graph });
   }
 
   private get game(): StateMachineData | null {
@@ -98,16 +136,41 @@ export class InGameLevel extends Level {
   }
 
   private createRunner(): GraphRunner<GameCommand> {
-    return new GraphRunner(this.graph, nodeLibrary, nodeImplementations);
+    return new GraphRunner(
+      this.graph,
+      this.library,
+      nodeImplementations,
+      this.containerGraphs
+    );
   }
 
-  private carryOut(commands: readonly GameCommand[]): void {
+  /** The asset with this id, if the graph can use it. */
+  private findReachable(graph: string, id: string): IAsset | null {
+    const own = this.findObjectById(id);
+    if (own) return own;
+    for (const container of this.reach.get(graph) ?? []) {
+      const asset = this.containers.get(container)?.findObjectById(id);
+      if (asset) return asset;
+    }
+    return null;
+  }
+
+  private carryOut(commands: readonly (GameCommand | SubgraphCommand)[]): void {
     for (let i = 0; i < commands.length; i++) {
-      const { type, node, data } = commands[i];
+      const { type, graph, node, data } = commands[i];
       switch (type) {
-        case 'enter-container':
-          this.enterContainer(data.container);
+        case 'enter-subgraph': {
+          const container = this.containers.get(data.subgraph);
+          if (container) this.stateMachine?.mountNode(container);
+          if (this.ready)
+            this.queueEvent({ type: 'level-ready', graph: data.subgraph });
           break;
+        }
+        case 'exit-subgraph': {
+          const container = this.containers.get(data.subgraph);
+          if (container) this.stateMachine?.unmountNode(container);
+          break;
+        }
         case 'travel':
           this.game?.gameManager.travelTo(data.level);
           break;
@@ -125,24 +188,22 @@ export class InGameLevel extends Level {
               addToAssistant: data.addToAssistant,
               onClose: () => {
                 if (this.mounted)
-                  this.queueEvent({ type: 'message-closed', node });
+                  this.queueEvent({ type: 'message-closed', graph, node });
               },
             }
           );
           break;
-        case 'asset-action':
-          if (!doAssetAction(this, data.asset, data.action))
+        case 'asset-action': {
+          const asset = this.findReachable(graph, data.asset);
+          if (!asset || !doAssetAction(asset, data.action))
             console.warn(
-              `Level ${this.name} has no asset ${data.asset} that can ${data.action}`
+              `${
+                this.containers.get(graph)?.name ?? `Level ${this.name}`
+              } cannot reach an asset ${data.asset} that can ${data.action}`
             );
           break;
+        }
       }
     }
-  }
-
-  private enterContainer(id: string): void {
-    const container = this.containers.get(id);
-    if (container) this.stateMachine?.triggerPin(container.getPin('Enter')!);
-    else console.warn(`Level ${this.name} has no container ${id}`);
   }
 }

@@ -2288,6 +2288,16 @@
                         },
                         "title": "List<Actor>"
                     },
+                    "graph": {
+                        "oneOf": [
+                            {
+                                "type": "null"
+                            },
+                            {
+                                "$ref": "#/components/schemas/kotlinx.serialization.json.JsonElement14"
+                            }
+                        ]
+                    },
                     "pod": {
                         "$ref": "#/components/schemas/com.rewild.models.ContainerPod"
                     }
@@ -2358,6 +2368,24 @@
                     "type"
                 ],
                 "title": "Actor"
+            },
+            "kotlinx.serialization.json.JsonElement14": {
+                "anyOf": [
+                    {
+                        "type": "array",
+                        "items": {},
+                        "title": "JsonArray"
+                    },
+                    {
+                        "type": "object",
+                        "additionalProperties": {},
+                        "title": "JsonObject"
+                    },
+                    {
+                        "$ref": "#/components/schemas/kotlinx.serialization.json.JsonPrimitive"
+                    }
+                ],
+                "title": "JsonElement"
             },
             "com.rewild.models.ContainerPod": {
                 "type": "object",

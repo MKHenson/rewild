@@ -1,5 +1,6 @@
 export * from './types';
 export * from './values';
+export * from './signature';
 export * from './NodeLibrary';
 export * from './migrateGraph';
 export * from './validateGraph';

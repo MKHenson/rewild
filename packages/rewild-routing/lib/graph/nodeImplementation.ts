@@ -3,7 +3,9 @@ import { PinValue } from './types';
 /** Something that happened in the game, told to the graph by its host. */
 export interface GraphEvent {
   type: string;
-  /** Delivers the event to this node only. Without one, all listeners get it. */
+  /** Delivers the event to this graph only. */
+  graph?: string;
+  /** Delivers the event to nodes with this id only. */
   node?: string;
   data?: Record<string, PinValue>;
 }
@@ -11,9 +13,20 @@ export interface GraphEvent {
 /** Something a node asks the host to do. */
 export interface GraphCommand {
   type: string;
+  /** The graph of the node that asked: `MAIN_GRAPH` or a subgraph's id. */
+  graph: string;
   /** The node that asked. The host can address events back to it. */
   node: string;
   data: Record<string, PinValue>;
+}
+
+/**
+ * Tells the host that a subgraph starts or has stopped. What the subgraph asks
+ * for comes between the two. Neither is sent when the whole graph stops.
+ */
+export interface SubgraphCommand extends GraphCommand {
+  type: 'enter-subgraph' | 'exit-subgraph';
+  data: GraphCommand['data'] & { subgraph: string };
 }
 
 /** A command as a node emits it. The runner adds the node. */

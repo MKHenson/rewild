@@ -3,12 +3,19 @@ import {
   addLink,
   addNode,
   createGraphNode,
+  createSubgraph,
   Graph,
   GraphNode,
   migrateGraph,
   removeNode,
 } from 'rewild-routing';
-import { CONTAINER, LEVEL_START, nodeLibrary } from './gameNodes';
+import {
+  CONTAINER,
+  CONTAINER_PARAM,
+  LEVEL_START,
+  nodeLibrary,
+} from './gameNodes';
+import { containerOf } from './LevelLibrary';
 
 /** A level's graph, or one made from its containers when it has none saved. */
 export function getLevelGraph(
@@ -17,6 +24,20 @@ export function getLevelGraph(
   return level.graph
     ? migrateGraph(level.graph, nodeLibrary)
     : createLevelGraph(level.sceneGraph?.containers ?? []);
+}
+
+/** A container's graph, or an empty one when it has none saved. */
+export function getContainerGraph({ graph }: Pick<IContainer, 'graph'>): Graph {
+  return graph ? migrateGraph(graph, nodeLibrary) : createSubgraph();
+}
+
+/** The graph of every container of a level, by the container's id. */
+export function getContainerGraphs(
+  containers: Pick<IContainer, 'id' | 'graph'>[]
+): Map<string, Graph> {
+  return new Map(
+    containers.map((container) => [container.id, getContainerGraph(container)])
+  );
 }
 
 /** A graph that enters every container when the level starts. */
@@ -30,7 +51,7 @@ export function createLevelGraph(containers: Pick<IContainer, 'id'>[]): Graph {
 /** Adds a node for a container, linked from the level's start. */
 export function addContainer(graph: Graph, id: string): Graph {
   const node = createGraphNode(graph, nodeLibrary.get(CONTAINER)!, id, {
-    container: id,
+    [CONTAINER_PARAM]: id,
   });
   const started = withStart(addNode(graph, node));
   const start = started.nodes.find(isStart)!;
@@ -47,7 +68,7 @@ export function addContainer(graph: Graph, id: string): Graph {
 /** Removes every node of a container, with their links. */
 export function removeContainer(graph: Graph, id: string): Graph {
   return graph.nodes
-    .filter((node) => isNodeOf(node, id))
+    .filter((node) => containerOf(node) === id)
     .reduce((result, node) => removeNode(result, node.id), graph);
 }
 
@@ -59,8 +80,4 @@ function withStart(graph: Graph): Graph {
 
 function isStart(node: GraphNode): boolean {
   return node.definitionId === LEVEL_START;
-}
-
-function isNodeOf(node: GraphNode, container: string): boolean {
-  return node.definitionId === CONTAINER && node.params.container === container;
 }

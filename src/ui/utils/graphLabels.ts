@@ -8,7 +8,8 @@ import {
   PinValue,
 } from 'rewild-routing';
 import { traverseTree } from 'rewild-ui';
-import { CONTAINER } from 'src/core/graph/gameNodes';
+import { containerOf } from 'src/core/graph/LevelLibrary';
+import { graphStore } from '../stores/GraphStore';
 import { levelsStore } from '../stores/LevelsStore';
 import { sceneGraphStore } from '../stores/SceneGraphStore';
 
@@ -43,19 +44,22 @@ export function pinLabel(labels: Map<string, string>, pin: PinRef): string {
   return `${labels.get(pin.node) ?? pin.node} ▸ ${pin.pin}`;
 }
 
-/** The assets or containers a param can name, or null for any other type. */
+/** The assets or containers a param of the open graph can name, or null for any other type. */
 export function referenceOptions(param: ParamDefinition): IOption[] | null {
   if (param.type !== 'asset' && param.type !== 'container') return null;
 
+  const { reach } = graphStore;
   const options: IOption[] = [];
   traverseTree(sceneGraphStore.nodes, (node, parent) => {
     const resource = node.resource as IResource | undefined;
     if (!resource) return false;
     const { id, name, type } = resource;
     if (param.type === 'container') {
-      if (type === 'container') options.push({ value: id, label: name });
+      if (type === 'container' && graphStore.canHold(id))
+        options.push({ value: id, label: name });
     } else if (
       parent?.resource &&
+      reach.has(parent.resource.id) &&
       (!param.assetType || param.assetType === type)
     )
       options.push({ value: id, label: `${name} (${parent.resource.name})` });
@@ -77,7 +81,6 @@ export function valueLabel(value: PinValue, param: ParamDefinition): string {
 }
 
 function containerName(node: GraphNode): string | null {
-  const id = node.definitionId === CONTAINER && node.params.container;
-  if (!id) return null;
-  return sceneGraphStore.findNodeById(id as string)?.resource?.name ?? null;
+  const id = containerOf(node);
+  return id && (sceneGraphStore.findNodeById(id)?.resource?.name ?? null);
 }

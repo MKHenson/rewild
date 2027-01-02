@@ -87,12 +87,38 @@ export class StateMachine<T = any> {
     node.stateMachine = null;
   }
 
+  /**
+   * Activates a node and mounts it at once, rather than on the next loop. Does
+   * nothing to a node that is active and mounted.
+   */
+  mountNode(node: Node): void {
+    if (this.inactiveNodes.indexOf(node) != -1) this.unmountNode(node);
+    if (this.activeNodes.indexOf(node) == -1) this.activeNodes.push(node);
+    this.ensureMounted(node);
+  }
+
+  /** Deactivates a node and unmounts it at once, rather than on the next loop. */
+  unmountNode(node: Node): void {
+    this.dropFromLoop(node);
+    if (node.mounted) node.unMount();
+  }
+
+  private ensureMounted(node: Node): void {
+    if (!node.initialized) node.init();
+    if (node.mounted) return;
+    if (node.isDisposed) throw new Error(`Node ${node.name} is disposed`);
+    node.mount();
+  }
+
   private takeOut(node: Node): void {
     const nodeIndex = this.nodes.indexOf(node);
+    if (nodeIndex != -1) this.nodes.splice(nodeIndex, 1);
+    this.unmountNode(node);
+  }
+
+  private dropFromLoop(node: Node): void {
     const activeNodeIndex = this.activeNodes.indexOf(node);
     const inactiveNodeIndex = this.inactiveNodes.indexOf(node);
-
-    if (nodeIndex != -1) this.nodes.splice(nodeIndex, 1);
 
     if (activeNodeIndex != -1) {
       this.activeNodes.splice(activeNodeIndex, 1);
@@ -101,8 +127,6 @@ export class StateMachine<T = any> {
     if (inactiveNodeIndex != -1) {
       this.inactiveNodes.splice(inactiveNodeIndex, 1);
     }
-
-    if (node.mounted) node.unMount();
   }
 
   OnLoop(delta: f32, total: u32): void {
@@ -121,17 +145,13 @@ export class StateMachine<T = any> {
 
     // Initialize and mount nodes
     for (let i: i32 = 0, l: i32 = activeNodes.length; i < l; i++) {
-      const node = activeNodes[i];
-
-      if (!node.initialized) node.init();
-      if (!node.mounted) {
-        if (node.isDisposed) throw new Error(`Node ${node.name} is disposed`);
-        node.mount();
-      }
+      this.ensureMounted(activeNodes[i]);
     }
 
-    for (let i: i32 = 0, l: i32 = activeNodes.length; i < l; i++) {
-      activeNodes[i].onUpdate(delta, total);
+    // An update can take nodes out of the list, or add some that wait a loop.
+    const count: i32 = activeNodes.length;
+    for (let i: i32 = 0; i < count && i < activeNodes.length; i++) {
+      if (activeNodes[i].mounted) activeNodes[i].onUpdate(delta, total);
     }
   }
 

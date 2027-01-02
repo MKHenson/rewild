@@ -164,6 +164,7 @@ describe('GraphRunner', () => {
     expect(runner.update(0, BEGIN)).toEqual([
       {
         type: 'log',
+        graph: '',
         node: 'a',
         data: { text: 'none', amount: 0, target: 'door' },
       },
@@ -244,7 +245,7 @@ describe('GraphRunner', () => {
     );
     runner.update(0, BEGIN);
     expect(runner.stop()).toEqual([
-      { type: 'cleanup', node: 'wait', data: {} },
+      { type: 'cleanup', graph: '', node: 'wait', data: {} },
     ]);
     expect(runner.stop()).toEqual([]);
   });

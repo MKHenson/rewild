@@ -1,6 +1,6 @@
 import 'rewild-ui/compiler/jsx';
 import { createLevelGraph } from 'src/core/graph/levelGraph';
-import { PinEnd } from 'rewild-routing';
+import { createSubgraph, PinEnd } from 'rewild-routing';
 import { graphStore } from './GraphStore';
 import { projectStore } from './ProjectStore';
 import { sceneGraphStore } from './SceneGraphStore';
@@ -22,11 +22,12 @@ describe('GraphStore', () => {
   beforeEach(() => {
     projectStore.level = { graph: createLevelGraph([]) } as never;
     projectStore.dirty = false;
-    graphStore.select(null);
+    graphStore.open([]);
   });
 
   afterEach(() => {
     projectStore.level = null;
+    projectStore.containerGraphs.clear();
   });
 
   it('adds a node, selects it and marks the level unsaved', () => {
@@ -125,6 +126,141 @@ describe('GraphStore', () => {
     graphStore.select('start');
     expect(sceneGraphStore.selectedResource).toBeNull();
     expect(graphStore.selectedNodeId).toBe('start');
+  });
+
+  describe('containers', () => {
+    beforeEach(() => {
+      projectStore.level!.graph = createLevelGraph([{ id: 'a' }]);
+      for (const id of ['a', 'b'])
+        projectStore.containerGraphs.set(id, createSubgraph());
+      graphStore.open(['a']);
+    });
+
+    const levelNode = () =>
+      projectStore.level!.graph!.nodes.find((node) => node.id === 'a')!;
+
+    it('edits the graph of the open container', () => {
+      graphStore.addNode('rewild.delay', graphStore.insertPoint);
+      expect(graphStore.graph!.nodes.map((node) => node.id)).toEqual([
+        'start',
+        'end',
+        'delay',
+      ]);
+      expect(projectStore.level!.graph!.nodes).toHaveLength(2);
+      expect(projectStore.dirty).toBe(true);
+    });
+
+    it('goes back to the last container that is still there', () => {
+      graphStore.open(['a', 'b']);
+      projectStore.containerGraphs.delete('b');
+      expect(graphStore.graphId).toBe('a');
+      projectStore.containerGraphs.delete('a');
+      expect(graphStore.graph).toBe(projectStore.level!.graph);
+    });
+
+    it('keeps the start and end, and adds no others', () => {
+      graphStore.removeNode('start');
+      graphStore.addNode('rewild.end');
+      graphStore.addNode('rewild.level-start');
+      expect(graphStore.graph!.nodes.map((node) => node.id)).toEqual([
+        'start',
+        'end',
+      ]);
+    });
+
+    it('refuses a container inside itself, directly or through others', () => {
+      const nest = (id: string) => {
+        graphStore.addNode('rewild.container');
+        graphStore.setParam('container', 'container', id);
+        return graphStore.findNode('container')!.params.container ?? null;
+      };
+      expect(nest('a')).toBeNull();
+      graphStore.setParam('container', 'container', 'b');
+      graphStore.open(['a', 'b']);
+      expect(nest('a')).toBeNull();
+    });
+
+    it('shows a new pin on the nodes of the container', () => {
+      expect(graphStore.addPin('params')).toBe('param');
+      expect(graphStore.addPin('inputs')).toBe('input');
+      expect(graphStore.addPin('inputs')).toBe('input-2');
+      expect(
+        graphStore.definitionOf(graphStore.findNode('start')!)
+      ).toMatchObject({
+        outputs: ['Enter', 'input', 'input-2'],
+        results: { param: { type: 'number' } },
+      });
+      graphStore.open([]);
+      expect(graphStore.definitionOf(levelNode())).toMatchObject({
+        inputs: ['Enter', 'input', 'input-2'],
+        params: { param: { type: 'number' } },
+      });
+    });
+
+    it('takes links and values along when a pin is renamed', () => {
+      graphStore.addPin('inputs');
+      graphStore.addPin('params');
+      graphStore.addNode('rewild.delay');
+      graphStore.pressPin(from('start', 'input'));
+      graphStore.pressPin(to('delay', 'start'));
+      graphStore.pressPin(from('start', 'param'));
+      graphStore.pressPin(to('delay', 'seconds'));
+      graphStore.open([]);
+      graphStore.pressPin(from('start', 'start'));
+      graphStore.pressPin(to('a', 'input'));
+      graphStore.setParam('a', 'param', 4);
+
+      graphStore.open(['a']);
+      expect(graphStore.renamePin('inputs', 'input', ' poke ')).toBe(true);
+      expect(graphStore.renamePin('params', 'param', 'wait')).toBe(true);
+      expect(links()).toEqual([
+        'start.poke>delay.start',
+        'start.wait>delay.seconds',
+      ]);
+      graphStore.open([]);
+      expect(links()).toEqual(['start.start>a.Enter', 'start.start>a.poke']);
+      expect(levelNode().params).toEqual({ container: 'a', wait: 4 });
+      expect(graphStore.issues).toEqual([]);
+    });
+
+    it('refuses names that are taken, and changes to Enter and Exit', () => {
+      graphStore.addPin('inputs');
+      graphStore.addPin('params');
+      const rename = (name: string) =>
+        graphStore.renamePin('params', 'param', name);
+      expect(rename('input')).toBe(false);
+      expect(rename('container')).toBe(false);
+      expect(rename(' ')).toBe(false);
+      expect(graphStore.renamePin('inputs', 'Enter', 'go')).toBe(false);
+      graphStore.removePin('outputs', 'Exit');
+      expect(graphStore.graph!.signature!.outputs).toEqual(['Exit']);
+    });
+
+    it('drops links and values that no longer fit a pin', () => {
+      graphStore.addPin('params');
+      graphStore.addNode('rewild.delay');
+      graphStore.pressPin(from('start', 'param'));
+      graphStore.pressPin(to('delay', 'seconds'));
+      graphStore.open([]);
+      graphStore.setParam('a', 'param', 4);
+
+      graphStore.open(['a']);
+      graphStore.setPinType('params', 'param', 'vec3');
+      expect(links()).toEqual([]);
+      expect(levelNode().params).toEqual({ container: 'a' });
+
+      graphStore.removePin('params', 'param');
+      expect(graphStore.graph!.signature!.params).toEqual({});
+    });
+
+    it('drops links when a node comes to stand for another container', () => {
+      graphStore.addPin('inputs');
+      graphStore.open([]);
+      graphStore.pressPin(from('start', 'start'));
+      graphStore.pressPin(to('a', 'input'));
+      graphStore.setParam('a', 'container', 'b');
+      expect(links()).toEqual(['start.start>a.Enter']);
+    });
   });
 
   it('leaves the level saved when an edit changes nothing', () => {

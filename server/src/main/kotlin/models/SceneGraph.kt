@@ -68,7 +68,9 @@ data class Container(
     override val properties: List<JsonElement>? = null,
     override val templateId: String? = null,
     val pod: ContainerPod,
-    val actors: List<Actor>
+    val actors: List<Actor>,
+    // The container's script. The server stores it as is. Null on older records.
+    val graph: JsonElement? = null
 ) : Resource
 
 @Serializable

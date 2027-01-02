@@ -1,4 +1,3 @@
-import { Container, Level } from 'rewild-routing';
 import { Asset3D } from 'rewild-routing/lib/testUtils';
 import { PortalAsset } from './PortalAsset';
 import { PORTAL_ACTIONS, actionsOf, doAssetAction } from './actions';
@@ -15,14 +14,6 @@ function target(id: string, type: string) {
   const done: string[] = [];
   (asset as any).doAction = (action: string) => done.push(action);
   return { asset, done };
-}
-
-function levelWith(...assets: Asset3D[]): Level {
-  const level = new Level('Test', new Asset3D('Root', 'root'));
-  const container = new Container('Inactive', new Asset3D('C', 'c'));
-  for (const asset of assets) container.addAsset(asset);
-  level.addChild(container);
-  return level;
 }
 
 describe('PortalAsset.doAction', () => {
@@ -50,29 +41,25 @@ describe('actionsOf', () => {
 });
 
 describe('doAssetAction', () => {
-  it('tells a target in an inactive container to act', () => {
+  it('tells a target to act', () => {
     const { asset, done } = target('portal-id', 'portal');
-    const level = levelWith(asset);
 
-    expect(doAssetAction(level, 'portal-id', 'unlock')).toBe(true);
+    expect(doAssetAction(asset, 'unlock')).toBe(true);
     expect(done).toEqual(['unlock']);
   });
 
   it('refuses an action the type does not declare', () => {
     const { asset, done } = target('portal-id', 'portal');
-    const level = levelWith(asset);
 
-    expect(doAssetAction(level, 'portal-id', 'explode')).toBe(false);
-    expect(doAssetAction(level, 'portal-id', 'toString')).toBe(false);
+    expect(doAssetAction(asset, 'explode')).toBe(false);
+    expect(doAssetAction(asset, 'toString')).toBe(false);
     expect(done).toEqual([]);
   });
 
-  it('refuses a missing target and a type with no actions', () => {
+  it('refuses a type with no actions', () => {
     const { asset, done } = target('actor-id', 'actor');
-    const level = levelWith(asset);
 
-    expect(doAssetAction(level, 'missing', 'unlock')).toBe(false);
-    expect(doAssetAction(level, 'actor-id', 'unlock')).toBe(false);
+    expect(doAssetAction(asset, 'unlock')).toBe(false);
     expect(done).toEqual([]);
   });
 });

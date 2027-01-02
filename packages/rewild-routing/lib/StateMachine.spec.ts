@@ -159,3 +159,34 @@ describe('StateMachine', () => {
     expect(node3.mounted).toBe(true);
   });
 });
+
+describe('StateMachine mountNode', () => {
+  it('mounts and unmounts at once, from inside an update', () => {
+    const machine = new StateMachine();
+    const calls: string[] = [];
+    class Child extends Node {
+      onUpdate() {
+        calls.push(this.name);
+      }
+    }
+    const a = new Child('a', false);
+    const b = new Child('b', false);
+    class Host extends Node {
+      onUpdate() {
+        if (!a.mounted) machine.mountNode(a);
+        else {
+          machine.unmountNode(a);
+          machine.mountNode(b);
+        }
+      }
+    }
+    machine.addNode(new Host('host', false), true);
+    machine.OnLoop(0, 0);
+    expect(a.mounted).toBe(true);
+    expect(calls).toEqual([]);
+    machine.OnLoop(0, 0);
+    expect(a.mounted).toBe(false);
+    expect(b.mounted).toBe(true);
+    expect(calls).not.toContain('a');
+  });
+});

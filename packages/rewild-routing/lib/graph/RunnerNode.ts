@@ -24,7 +24,24 @@ interface RunnerResult {
 interface RunnerParam {
   definition: ParamDefinition;
   value: PinValue;
-  source: { node: RunnerNode; result: RunnerResult } | null;
+  source: { node: RunnerNode; name: string } | null;
+}
+
+/** One graph of a `GraphRunner`: its main graph or a subgraph. */
+export class RunnerGraph {
+  readonly nodes: RunnerNode[] = [];
+  active = false;
+  /** Counts up each time the graph starts. */
+  runs = 0;
+  /** The boundary nodes, which show the graph's signature inside it. */
+  start: RunnerNode | null = null;
+  end: RunnerNode | null = null;
+  /** The nodes of other graphs that stand for this one. */
+  readonly users: RunnerNode[] = [];
+  /** The user that last triggered it. The graph reads its params there. */
+  caller: RunnerNode | null = null;
+
+  constructor(readonly id: string) {}
 }
 
 /** One node of a running graph. Used only by `GraphRunner`. */
@@ -37,13 +54,17 @@ export class RunnerNode implements NodeContext {
   readonly outputs = new Map<string, { node: RunnerNode; input: string }[]>();
   readonly params = new Map<string, RunnerParam>();
   readonly results = new Map<string, RunnerResult>();
+  /** The graph this node stands for. */
+  subgraph: RunnerGraph | null = null;
   running = false;
   startFrame = 0;
 
   private runner: GraphRunner;
+  private reading = false;
 
   constructor(
     runner: GraphRunner,
+    readonly graph: RunnerGraph,
     node: GraphNode,
     definition: NodeDefinition,
     implementation: NodeImplementation
@@ -72,12 +93,36 @@ export class RunnerNode implements NodeContext {
     if (!param) throw this.unknownPin('param', name);
     if (!param.source) return param.value;
 
-    const { node, result } = param.source;
-    if (node.isPure) node.implementation.evaluate?.(node);
+    const { node, name: resultName } = param.source;
+    const { type } = node.results.get(resultName)!.definition;
     return clampValue(
-      convertValue(result.value, result.definition.type, param.definition.type),
+      convertValue(node.readResult(resultName), type, param.definition.type),
       param.definition
     );
+  }
+
+  /** A result as it stands now. Results that pass between graphs are not stored. */
+  readResult(name: string): PinValue {
+    const { definition, value } = this.results.get(name)!;
+    if (this.isPure) {
+      this.implementation.evaluate?.(this);
+      return this.results.get(name)!.value;
+    }
+    const { subgraph, graph } = this;
+    if (!subgraph && this !== graph.start) return value;
+    const source = !subgraph
+      ? graph.caller
+      : subgraph.active
+      ? subgraph.end
+      : null;
+    // A result that leads back to itself has no value of its own.
+    if (!source || this.reading) return defaultValue(definition);
+    this.reading = true;
+    try {
+      return source.param(name);
+    } finally {
+      this.reading = false;
+    }
   }
 
   setResult(name: string, value: PinValue): void {
@@ -89,22 +134,38 @@ export class RunnerNode implements NodeContext {
   fire(output: string): void {
     const targets = this.outputs.get(output);
     if (!targets) throw this.unknownPin('output', output);
-    for (let i = 0; i < targets.length; i++)
+    const { graph } = this;
+    const run = graph.runs;
+    // A trigger can stop this graph, and even start it again.
+    for (let i = 0; i < targets.length && graph.runs === run; i++)
       this.runner.dispatch(targets[i].node, targets[i].input);
   }
 
   emit({ type, data }: EmittedCommand<GraphCommand>): void {
-    this.runner.addCommand({ type, node: this.nodeId, data });
+    this.runner.addCommand({
+      type,
+      graph: this.graph.id,
+      node: this.nodeId,
+      data,
+    });
   }
 
   run(): void {
-    if (this.runner.isStopped) return;
+    if (this.runner.isStopped || !this.graph.active) return;
     this.running = true;
     this.startFrame = this.runner.currentFrame;
   }
 
   stop(): void {
     this.running = false;
+  }
+
+  /** Puts the node back to how it was before its graph first ran. */
+  reset(): void {
+    this.running = false;
+    this.state = this.implementation.createState?.() ?? {};
+    for (const result of this.results.values())
+      result.value = defaultValue(result.definition);
   }
 
   serialize(): SavedNode {

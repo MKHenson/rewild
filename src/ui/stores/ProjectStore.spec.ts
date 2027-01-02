@@ -4,6 +4,7 @@ import { db } from '../../database/database';
 import { installOPFSMock } from '../../database/opfs-mock';
 import { clearDatabase } from '../../database/local-db';
 import { emptySceneGraph } from '../../test-utils';
+import { addContainer } from 'src/core/graph/levelGraph';
 import { ProjectStore } from './ProjectStore';
 import { sceneGraphStore } from './SceneGraphStore';
 
@@ -97,6 +98,35 @@ describe('ProjectStore', () => {
       const level = await saved();
       expect(level.graph!.nodes.map((node) => node.id)).toEqual(['start', b]);
       expect(level.graph!.links).toEqual([]);
+    });
+
+    it('saves the graph of each container, and loads it again', async () => {
+      const [a] = addContainers(1);
+      const graph = store.containerGraphs.get(a)!;
+      expect(graph.nodes.map((node) => node.id)).toEqual(['start', 'end']);
+      const link = {
+        from: { node: 'start', pin: 'Enter' },
+        to: { node: 'end', pin: 'Exit' },
+      };
+      store.setGraph(a, { ...graph, links: [link] });
+      const level = await saved();
+      expect(level.sceneGraph.containers[0].graph!.links).toEqual([link]);
+
+      await store.loadLevel(secondId);
+      expect(store.containerGraphs.size).toBe(0);
+      await store.loadLevel(firstId);
+      expect(store.containerGraphs.get(a)!.links).toEqual([link]);
+    });
+
+    it('drops a deleted container from the graphs of the others', () => {
+      const [a, b] = addContainers(2);
+      store.setGraph(a, addContainer(store.containerGraphs.get(a)!, b));
+      sceneGraphStore.removeNode(sceneGraphStore.findNodeById(b)!);
+      store.syncContainers();
+      expect(Array.from(store.containerGraphs.keys())).toEqual([a]);
+      expect(
+        store.containerGraphs.get(a)!.nodes.some((node) => node.id === b)
+      ).toBe(false);
     });
 
     it('drops the node of a deleted container', async () => {

@@ -7,13 +7,13 @@ import {
   NodeDefinition,
   PinEnd,
   PinRef,
-  validateGraph,
 } from 'rewild-routing';
 import { Card, Component, Icon, register, theme } from 'rewild-ui';
-import { nodeLibrary } from 'src/core/graph/gameNodes';
+import { containerOf } from 'src/core/graph/LevelLibrary';
 import { graphStore } from 'src/ui/stores/GraphStore';
 import { levelsStore } from 'src/ui/stores/LevelsStore';
 import { projectStore } from 'src/ui/stores/ProjectStore';
+import { sceneGraphStore } from 'src/ui/stores/SceneGraphStore';
 import {
   isEvent,
   nodeLabels,
@@ -31,7 +31,8 @@ interface Props {}
 const PLUS_SIZE = 32;
 
 /**
- * The graph of the open level, laid out from left to right. Shift+A adds a node
+ * A graph of the open level, laid out from left to right. A container's node
+ * opens its graph, and the path at the top leads back. Shift+A adds a node
  * after the selected one, and the plus at each end of the graph adds one there.
  * Dragging from one pin to another links them, as does pressing one and then
  * the other. The Properties panel edits the selected node.
@@ -131,7 +132,29 @@ export class GraphPanel extends Component<Props> {
       );
     };
 
+    const crumbs = (<div class="crumbs" />) as HTMLElement;
     const status = (<div class="status" />) as HTMLElement;
+
+    const showPath = () => {
+      const { path } = graphStore;
+      const nameOf = (id: string) =>
+        sceneGraphStore.findNodeById(id)?.resource?.name ?? id;
+      const crumb = (name: string, depth: number) => (
+        <button
+          class="crumb"
+          disabled={depth === path.length}
+          {...press(() => graphStore.open(path.slice(0, depth)))}>
+          {name}
+        </button>
+      );
+      crumbs.replaceChildren(
+        crumb('Level', 0),
+        ...path.flatMap((id, i) => [
+          <Icon icon="chevron-right" size="xs" />,
+          crumb(nameOf(id), i + 1),
+        ])
+      );
+    };
     const wires = (<svg class="wires" />) as unknown as SVGElement;
     const pendingWire = (
       <path class="wire pending-wire" />
@@ -189,8 +212,9 @@ export class GraphPanel extends Component<Props> {
         pluses.push({ element, pin });
       };
 
-      for (const { id, definitionId } of graph.nodes) {
-        const output = nodeLibrary.get(definitionId)?.outputs[0];
+      for (const node of graph.nodes) {
+        const { id } = node;
+        const output = graphStore.definitionOf(node)?.outputs[0];
         const isEnd = !graph.links.some(({ from }) => from.node === id);
         if (
           output &&
@@ -206,6 +230,7 @@ export class GraphPanel extends Component<Props> {
     /** The node last selected or linked from, which stays put on the screen. */
     let anchorId: string | null = null;
     let lastSelectedId: string | null = null;
+    let shownGraphId = graphStore.graphId;
     const fit = () => view.fit(layout.width, layout.height);
 
     /** How far down its node a pin is, or the title when the node lacks it. */
@@ -417,7 +442,10 @@ export class GraphPanel extends Component<Props> {
           if (!pickerSlot.firstChild) panel.focus({ preventScroll: true });
         }}>
         {viewport}
-        {status}
+        <div class="info">
+          {crumbs}
+          {status}
+        </div>
         <div class="tools">
           <button
             title="Add a node after the selected one (Shift+A)"
@@ -439,7 +467,14 @@ export class GraphPanel extends Component<Props> {
     );
 
     return () => {
-      const { graph, pendingPin, selectedNodeId } = graphStore;
+      const { graph, graphId, pendingPin, selectedNodeId } = graphStore;
+      if (graphId !== shownGraphId) {
+        shownGraphId = graphId;
+        layout = layoutGraph([], []);
+        anchorId = lastSelectedId = null;
+        fitSoon();
+      }
+      showPath();
       cards.clear();
       pinElements.clear();
       status.textContent = '';
@@ -450,10 +485,11 @@ export class GraphPanel extends Component<Props> {
         wires.replaceChildren();
       } else {
         const labels = nodeLabels(graph);
-        const issues = validateGraph(graph, nodeLibrary);
+        const { issues } = graphStore;
 
         for (const node of graph.nodes) {
-          const definition = nodeLibrary.get(node.definitionId);
+          const definition = graphStore.definitionOf(node);
+          const container = containerOf(node);
           const isEventNode = !!definition && isEvent(definition);
           const isUsable = definition?.version === node.version;
           const messages = issues
@@ -467,15 +503,28 @@ export class GraphPanel extends Component<Props> {
                   node.id === selectedNodeId ? 'selected' : ''
                 }`}
                 {...press(() => graphStore.select(node.id))}>
-                <button class="title" title={definition?.description ?? ''}>
-                  {isEventNode && <Icon icon="zap" size="xs" />}
-                  <span class="label">{labels.get(node.id)}</span>
-                  {messages.length > 0 && (
-                    <span class="issue" title={messages.join('\n')}>
-                      <Icon icon="triangle-alert" size="xs" />
-                    </span>
-                  )}
-                </button>
+                <div class="header">
+                  <button class="title" title={definition?.description ?? ''}>
+                    {isEventNode && <Icon icon="zap" size="xs" />}
+                    <span class="label">{labels.get(node.id)}</span>
+                    {messages.length > 0 && (
+                      <span class="issue" title={messages.join('\n')}>
+                        <Icon icon="triangle-alert" size="xs" />
+                      </span>
+                    )}
+                  </button>
+                  {container !== null &&
+                    projectStore.containerGraphs.has(container) && (
+                      <button
+                        class="open"
+                        title="Open this container's graph"
+                        {...press(() =>
+                          graphStore.open([...graphStore.path, container])
+                        )}>
+                        <Icon icon="folder-open" size="xs" />
+                      </button>
+                    )}
+                </div>
                 {isUsable && pinsOf(graph, node, definition!)}
               </div>
             ) as HTMLElement
@@ -628,22 +677,38 @@ const StyledGraphPanel = cssStylesheet(css`
     pointer-events: none;
   }
 
-  .status,
+  .info,
   .tools {
     position: absolute;
     top: ${theme.space.s};
   }
 
+  .info {
+    left: ${theme.space.s};
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: ${theme.space.xs};
+    pointer-events: none;
+  }
+
+  .crumbs {
+    display: flex;
+    align-items: center;
+    pointer-events: auto;
+  }
+
+  .crumb:disabled {
+    font-weight: 600;
+    cursor: default;
+  }
+
   .status,
+  .crumbs,
   .tools button {
     padding: ${theme.space.xs} ${theme.space.s};
     border-radius: ${theme.sizes.radius};
     background: ${theme.colors.subtle400};
-  }
-
-  .status {
-    left: ${theme.space.s};
-    pointer-events: none;
   }
 
   .status:empty {
@@ -711,15 +776,28 @@ const StyledGraphPanel = cssStylesheet(css`
     box-shadow: 0 0 0 1px ${theme.colors.primary400};
   }
 
+  .header {
+    display: flex;
+    background: ${theme.colors.subtle400};
+  }
+
   .title {
     display: flex;
+    flex: 1;
     align-items: center;
     gap: ${theme.space.s};
-    width: 100%;
-    box-sizing: border-box;
     padding: ${theme.space.xs} ${theme.space.s};
     font-weight: 600;
-    background: ${theme.colors.subtle400};
+  }
+
+  .open {
+    display: flex;
+    align-items: center;
+    padding: 0 ${theme.space.s};
+  }
+
+  .open:hover {
+    background: ${theme.colors.subtle500};
   }
 
   .label {
@@ -730,7 +808,7 @@ const StyledGraphPanel = cssStylesheet(css`
     color: ${theme.colors.error400};
   }
 
-  .event .title {
+  .event .header {
     border-radius: 13px 13px 0 0;
     color: white;
     background: ${theme.colors.success500};

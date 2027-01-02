@@ -1,5 +1,8 @@
+import { END, signatureOf, START } from './signature';
 import {
   DataPinDefinition,
+  Graph,
+  GraphNode,
   NodeDefinition,
   NodeState,
   PinSignature,
@@ -22,8 +25,18 @@ interface LibraryEntry {
   migrations: NodeMigration[];
 }
 
+/** Finds the node types that a graph can use. */
+export interface NodeLookup {
+  get(id: string): NodeDefinition | null;
+  getMigrations(id: string): readonly NodeMigration[];
+  /** The definition of a node, with the pins it has in `graph`. */
+  definitionOf(node: GraphNode, graph: Graph): NodeDefinition | null;
+  /** The id of the graph that a node stands for, or null for any other node. */
+  subgraphOf(node: GraphNode): string | null;
+}
+
 /** The node types that graphs can use. */
-export class NodeLibrary {
+export class NodeLibrary implements NodeLookup {
   private entries = new Map<string, LibraryEntry>();
 
   /**
@@ -51,6 +64,21 @@ export class NodeLibrary {
 
   get(id: string): NodeDefinition | null {
     return this.entries.get(id)?.definition ?? null;
+  }
+
+  definitionOf(node: GraphNode, graph: Graph): NodeDefinition | null {
+    const definition = this.get(node.definitionId);
+    if (!definition) return null;
+    const { inputs, outputs, params, results } = signatureOf(graph);
+    if (definition.id === START)
+      return { ...definition, outputs: inputs, results: params };
+    if (definition.id === END)
+      return { ...definition, inputs: outputs, params: results };
+    return definition;
+  }
+
+  subgraphOf(_node: GraphNode): string | null {
+    return null;
   }
 
   getMigrations(id: string): readonly NodeMigration[] {

@@ -229,6 +229,8 @@ declare module 'models' {
     type: 'container';
     pod: IContainerPod;
     actors: IActor[];
+    /** The container's script. Older containers have none. */
+    graph?: Graph | null;
   }
 
   export interface IActorTemplates {

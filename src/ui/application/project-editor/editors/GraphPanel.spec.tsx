@@ -1,6 +1,9 @@
 import 'rewild-ui/compiler/jsx';
 import { Input } from 'rewild-ui';
-import { createLevelGraph } from 'src/core/graph/levelGraph';
+import {
+  createLevelGraph,
+  getContainerGraphs,
+} from 'src/core/graph/levelGraph';
 import { graphStore } from 'src/ui/stores/GraphStore';
 import { projectStore } from 'src/ui/stores/ProjectStore';
 import { sceneGraphStore } from 'src/ui/stores/SceneGraphStore';
@@ -66,11 +69,12 @@ describe('the graph editor', () => {
       sceneGraph: emptySceneGraph(),
     } as never;
     (projectStore as any).syncedContainers = new Set(['c1']);
+    projectStore.containerGraphs = getContainerGraphs(CONTAINERS);
     sceneGraphStore.buildTreeFromSceneGraph({
       ...emptySceneGraph(),
       containers: CONTAINERS as never,
     });
-    graphStore.select(null);
+    graphStore.open([]);
     panel = (<GraphPanel />) as GraphPanel;
     properties = (<Properties />) as Properties;
     document.body.append(panel, properties);
@@ -79,6 +83,7 @@ describe('the graph editor', () => {
   afterEach(() => {
     document.body.replaceChildren();
     projectStore.level = null;
+    projectStore.containerGraphs.clear();
     sceneGraphStore.nodes = [];
   });
 
@@ -246,7 +251,85 @@ describe('the graph editor', () => {
     expect(graphStore.selectedNode!.params.message).toBe('One\nTwo');
   });
 
+  it('opens a container, and goes back along the path', () => {
+    const crumbs = () => all(panel, '.crumb').map((e) => e.textContent);
+    expect(crumbs()).toEqual(['Level']);
+    fire(card('Cave').querySelector<HTMLElement>('.open')!, 'mousedown');
+    expect(crumbs()).toEqual(['Level', 'Cave']);
+    expect(card('Start')).toBeTruthy();
+    expect(card('End')).toBeTruthy();
+    fire(all(panel, '.crumb')[0], 'mousedown');
+    expect(card('Level start')).toBeTruthy();
+  });
+
+  it('opens the graph of a container picked in the scene graph', () => {
+    sceneGraphStore.setSelectedNode(sceneGraphStore.findNodeById('c1'));
+    const button = properties.shadow!.querySelector('x-button') as any;
+    button.props.onClick();
+    expect(graphStore.path).toEqual(['c1']);
+  });
+
+  it('edits the pins of a container at its start', () => {
+    graphStore.open(['c1']);
+    graphStore.select('start');
+    const add = () =>
+      details().shadowRoot!.querySelector<HTMLElement>('[title="Add param"]')!;
+    const pins = () =>
+      Array.from(details().shadowRoot!.querySelectorAll('.pin'));
+    expect(pins()[0].textContent).toContain('Enter');
+    expect(pins()[0].querySelector('x-property-value')).toBeNull();
+    fire(add(), 'mousedown');
+    expect(pins()).toHaveLength(2);
+    const name = () =>
+      pins()[1].querySelector('x-property-value') as PropertyValue<any>;
+    name().props.onChange!('door');
+    expect(pin('Start', 'door')).toBeTruthy();
+    name().props.onChange!('Enter');
+    expect(name().props.value).toBe('door');
+    fire(
+      details().shadowRoot!.querySelector<HTMLElement>('[title="Remove pin"]')!,
+      'mousedown'
+    );
+    expect(pin('Start', 'door')).toBeUndefined();
+  });
+
+  it('lists what an input sets off under it, and nowhere else', () => {
+    graphStore.open(['c1']);
+    graphStore.addPin('inputs');
+    graphStore.select('start');
+    graphStore.addNode('rewild.delay', graphStore.insertPoint);
+    graphStore.select('start');
+    const text = Array.from(
+      details().shadowRoot!.querySelectorAll('.pin.fixed, .indented')
+    ).map((e) => e.textContent);
+    expect(text).toHaveLength(3);
+    expect(text[1]).toBe('1. Delay ▸ start');
+    expect(text[2]).toBe('No links');
+  });
+
+  it('gives a result its value under its pin', () => {
+    graphStore.open(['c1']);
+    graphStore.addPin('results');
+    graphStore.select('end');
+    const value = details().shadowRoot!.querySelector(
+      '.indented x-property-value'
+    ) as PropertyValue<any>;
+    value.props.onChange!(7);
+    expect(graphStore.selectedNode!.params).toEqual({ result: 7 });
+  });
+
+  it('marks a node that names an asset out of its reach', () => {
+    graphStore.addNode('rewild.portal.unlock');
+    expect(field().props.options).toEqual([{ value: '', label: 'None' }]);
+    graphStore.setParam('portal-unlock', 'portal', 'p1');
+    expect(card('Portal unlock').querySelector('.issue')!.textContent).toBe('');
+    expect(graphStore.issues[0].message).toBe(
+      'Door is in Cave, whose assets this graph cannot use'
+    );
+  });
+
   it('offers only assets of the type the param is for', () => {
+    graphStore.open(['c1']);
     graphStore.addNode('rewild.portal.unlock');
     expect(field().props.options).toEqual([
       { value: '', label: 'None' },

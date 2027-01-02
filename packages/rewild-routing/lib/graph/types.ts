@@ -31,6 +31,8 @@ export interface ParamDefinition extends DataPinDefinition {
   assetType?: string;
   /** True for a `string` that may have several lines. */
   multiline?: boolean;
+  /** True for a param that is only set by the author, never by a link. */
+  unlinkable?: boolean;
 }
 
 /**
@@ -86,10 +88,20 @@ export interface SavedNode {
   results: Record<string, PinValue>;
 }
 
+/** A graph inside a running graph, as saved. */
+export interface SavedSubgraph {
+  id: string;
+  running: boolean;
+  /** The node that last triggered it, and the graph that node is in. */
+  caller: { graph: string; node: string } | null;
+  nodes: SavedNode[];
+}
+
 /** A running graph as plain JSON. Pure nodes are left out. */
 export interface GraphState {
   stopped: boolean;
   nodes: SavedNode[];
+  subgraphs?: SavedSubgraph[];
 }
 
 export interface PinRef {

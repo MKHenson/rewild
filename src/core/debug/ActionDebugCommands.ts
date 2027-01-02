@@ -46,11 +46,11 @@ export function registerActionDebugCommands() {
       );
       return;
     }
-    const byName = running
-      .stateMachine!.getAllAssets(running)
-      .find((asset) => asset.name === target);
-    const id = running.findAssetById(target) ? target : byName?.id;
-    if (!id || !doAssetAction(running, id, action)) {
+    const assets = running.stateMachine!.getAllAssets(running);
+    const asset =
+      assets.find(({ id }) => id === target) ??
+      assets.find(({ name }) => name === target);
+    if (!asset || !doAssetAction(asset, action)) {
       console.log(
         `doAction('${target}', '${action}') — no target with that id or ` +
           'name, or its type does not declare that action.'

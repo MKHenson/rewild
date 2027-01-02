@@ -1,6 +1,7 @@
 import { NodeDefinition } from 'rewild-routing';
 import { Component, Icon, Input, Popup, register, theme } from 'rewild-ui';
 import { nodeLibrary } from 'src/core/graph/gameNodes';
+import { graphStore } from 'src/ui/stores/GraphStore';
 import { definitionLabel, isEvent } from 'src/ui/utils/graphLabels';
 
 interface Props {
@@ -31,6 +32,7 @@ export class NodePicker extends Component<Props> {
       const words = text.trim().toLowerCase();
       const matches = nodeLibrary
         .getAll()
+        .filter(({ id }) => graphStore.canAdd(id))
         .filter(({ id, category, description }) =>
           `${definitionLabel(id)} ${category} ${description}`
             .toLowerCase()

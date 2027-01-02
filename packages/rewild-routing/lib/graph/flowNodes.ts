@@ -1,4 +1,5 @@
 import { NodeImplementation } from './nodeImplementation';
+import { endNode, startNode } from './signature';
 import { NodeDefinition } from './types';
 
 /** A node's definition with its code, ready to register. */
@@ -110,6 +111,8 @@ export const nextFrameNode: NodeType = {
 
 /** Nodes that direct a graph and need nothing from its host. */
 export const flowNodes: readonly NodeType[] = [
+  { definition: startNode, implementation: {} },
+  { definition: endNode, implementation: {} },
   branchNode,
   sequenceNode,
   delayNode,

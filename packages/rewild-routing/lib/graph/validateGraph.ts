@@ -1,10 +1,10 @@
-import { NodeLibrary } from './NodeLibrary';
+import { NodeLookup } from './NodeLibrary';
 import {
-  DataPinDefinition,
   Graph,
   GraphLink,
   GraphNode,
   NodeDefinition,
+  ParamDefinition,
   PinRef,
 } from './types';
 import { canLinkData, isValidValue } from './values';
@@ -20,6 +20,8 @@ export type GraphIssueReason =
   | 'type-mismatch'
   | 'duplicate-link'
   | 'param-already-linked'
+  | 'unlinkable-param'
+  | 'out-of-reach'
   | 'data-loop';
 
 export interface GraphIssue {
@@ -33,7 +35,7 @@ export interface GraphIssue {
 
 /** A pin found in a definition. `data` is null for a trigger. */
 interface FoundPin {
-  data: DataPinDefinition | null;
+  data: ParamDefinition | null;
 }
 
 /** True for a node without triggers, whose results are worked out when read. */
@@ -42,10 +44,7 @@ export function isPureNode(definition: NodeDefinition): boolean {
 }
 
 /** Everything wrong with a graph, or an empty list. Migrate the graph first. */
-export function validateGraph(
-  graph: Graph,
-  library: NodeLibrary
-): GraphIssue[] {
+export function validateGraph(graph: Graph, library: NodeLookup): GraphIssue[] {
   const issues: GraphIssue[] = [];
   const definitions = new Map<string, NodeDefinition | null>();
 
@@ -59,7 +58,7 @@ export function validateGraph(
       continue;
     }
 
-    const definition = library.get(node.definitionId);
+    const definition = library.definitionOf(node, graph);
     const usable = definition?.version === node.version ? definition : null;
     definitions.set(node.id, usable);
 
@@ -131,6 +130,10 @@ export function validateGraph(
 
     if (!source.data || !target.data) return;
 
+    if (target.data.unlinkable) {
+      report('unlinkable-param', `${to.pin} cannot be set by a link`);
+      return;
+    }
     if (linkedParams.has(targetKey)) {
       report('param-already-linked', `${to.pin} already has a link`);
       return;
@@ -157,7 +160,7 @@ export function validateGraph(
  */
 export function splitUnusableNodes(
   graph: Graph,
-  library: NodeLibrary
+  library: NodeLookup
 ): { graph: Graph; unusable: GraphNode[] } {
   const isUsable = ({ definitionId, version }: GraphNode) =>
     library.get(definitionId)?.version === version;

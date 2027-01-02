@@ -1,43 +1,51 @@
 import {
+  EMPTY_SIGNATURE,
   flowNodes,
+  GraphCommand,
   NodeDefinition,
   NodeImplementation,
   NodeLibrary,
 } from 'rewild-routing';
 import { assetActions } from '../routing/actions';
 
-/** What a level's graph can ask the game to do. */
-export type GameCommand =
-  | { type: 'enter-container'; node: string; data: { container: string } }
-  | { type: 'travel'; node: string; data: { level: string } }
-  | {
-      type: 'show-message';
-      node: string;
-      data: {
-        title: string;
-        message: string;
-        image: string;
-        /** Shows it in a dialog. The host sends `message-closed` once it closes. */
-        openModal: boolean;
-        /** Keeps it in the personal assistant. */
-        addToAssistant: boolean;
-      };
-    }
-  | {
-      type: 'asset-action';
-      node: string;
-      data: { asset: string; action: string };
-    };
+/** What a graph can ask the game to do. */
+export type GameCommand = Pick<GraphCommand, 'graph' | 'node'> &
+  (
+    | { type: 'travel'; data: { level: string } }
+    | {
+        type: 'show-message';
+        data: {
+          title: string;
+          message: string;
+          image: string;
+          /** Shows it in a dialog. The host sends `message-closed` once it closes. */
+          openModal: boolean;
+          /** Keeps it in the personal assistant. */
+          addToAssistant: boolean;
+        };
+      }
+    | {
+        type: 'asset-action';
+        data: { asset: string; action: string };
+      }
+  );
 
-/** What the game tells a level's graph. */
+/** What the game tells the graphs of a level. */
 export type GameEvent =
   | { type: 'level-start' }
-  | { type: 'container-exit'; data: { container: string } }
-  | { type: 'message-closed'; node: string }
-  | { type: 'volume-enter' | 'volume-exit'; data: { volume: string } };
+  | { type: 'level-ready'; graph: string }
+  | { type: 'message-closed'; graph: string; node: string }
+  | {
+      type: 'volume-enter' | 'volume-exit';
+      graph?: string;
+      data: { volume: string };
+    };
 
 export const LEVEL_START = 'rewild.level-start';
+export const LEVEL_READY = 'rewild.level-ready';
 export const CONTAINER = 'rewild.container';
+/** The param of a `CONTAINER` node that holds the container's id. */
+export const CONTAINER_PARAM = 'container';
 export const TRIGGER_VOLUME = 'rewild.trigger-volume';
 export const TRAVEL = 'rewild.travel';
 export const MESSAGE_USER = 'rewild.message-user';
@@ -47,7 +55,7 @@ export function assetActionId(type: string, action: string): string {
   return `rewild.${type}.${action}`;
 }
 
-/** The nodes a level's graph can use. */
+/** The nodes that graphs can use. Use a `LevelLibrary` to read a level's graphs. */
 export const nodeLibrary = new NodeLibrary();
 
 /** The code of each node in `nodeLibrary`, by definition id. */
@@ -72,7 +80,8 @@ register(
     id: LEVEL_START,
     version: 1,
     category: 'Events',
-    description: 'Fires once, when the level starts.',
+    description:
+      'Fires once, when the level starts. The terrain may still be loading.',
     inputs: [],
     outputs: ['start'],
     params: {},
@@ -86,27 +95,35 @@ register(
 
 register(
   {
-    id: CONTAINER,
+    id: LEVEL_READY,
     version: 1,
-    category: 'Containers',
-    description: 'Enters a container of the level, and fires when it exits.',
-    inputs: ['Enter'],
-    outputs: ['Exit'],
-    params: { container: { type: 'container' } },
+    category: 'Events',
+    description:
+      'Fires once the ground under the player has loaded and they can move. In a container entered later, fires just after it is entered.',
+    inputs: [],
+    outputs: ['ready'],
+    params: {},
     results: {},
   },
   {
-    onEnter(context) {
-      const container = context.param('container') as string | null;
-      if (container !== null)
-        context.emit({ type: 'enter-container', data: { container } });
-    },
-    events: ['container-exit'],
-    onEvent(context, event) {
-      if (event.data?.container === context.param('container'))
-        context.fire('Exit');
-    },
+    events: ['level-ready'],
+    onEvent: (context) => context.fire('ready'),
   }
+);
+
+register(
+  {
+    id: CONTAINER,
+    version: 1,
+    category: 'Containers',
+    description:
+      'Stands for a container. Enter places its assets and starts its graph, and Exit fires once it is gone.',
+    inputs: EMPTY_SIGNATURE.inputs,
+    outputs: EMPTY_SIGNATURE.outputs,
+    params: { [CONTAINER_PARAM]: { type: 'container', unlinkable: true } },
+    results: {},
+  },
+  {}
 );
 
 register(

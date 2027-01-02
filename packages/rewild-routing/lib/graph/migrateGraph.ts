@@ -1,4 +1,4 @@
-import { NodeLibrary, NodeMigration } from './NodeLibrary';
+import { NodeLookup, NodeMigration } from './NodeLibrary';
 import { Graph, GraphNode, PinRef, SavedNode } from './types';
 
 /**
@@ -6,7 +6,7 @@ import { Graph, GraphNode, PinRef, SavedNode } from './types';
  * is not changed. Nodes with an unknown definition or a newer version are left
  * as they are, for `validateGraph` to report.
  */
-export function migrateGraph(graph: Graph, library: NodeLibrary): Graph {
+export function migrateGraph(graph: Graph, library: NodeLookup): Graph {
   const pending = new Map<string, readonly NodeMigration[]>();
 
   const nodes = graph.nodes.map((node) => {
@@ -35,7 +35,7 @@ export function migrateGraph(graph: Graph, library: NodeLibrary): Graph {
  */
 export function migrateSavedNode(
   saved: SavedNode,
-  library: NodeLibrary
+  library: NodeLookup
 ): SavedNode | null {
   const definition = library.get(saved.definitionId);
   if (!definition || definition.version < saved.version) return null;

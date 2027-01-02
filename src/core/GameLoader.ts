@@ -10,7 +10,11 @@ import { StateMachineData } from './routing/Types';
 import { GameManager } from './GameManager';
 import { setTerrainProviders } from './TerrainProviders';
 import { GameSource } from './GameSource';
-import { createLevelGraph, getLevelGraph } from './graph/levelGraph';
+import {
+  createLevelGraph,
+  getContainerGraphs,
+  getLevelGraph,
+} from './graph/levelGraph';
 import { applyAtmosphere, AtmosphereProps } from './AtmosphereSync';
 
 /**
@@ -53,7 +57,8 @@ export async function loadLevel(
   const levelRouter = new InGameLevel(
     level?.name ?? 'Untitled Level',
     new Asset3D(renderer.scene),
-    level ? getLevelGraph(level) : createLevelGraph([])
+    level ? getLevelGraph(level) : createLevelGraph([]),
+    getContainerGraphs(level?.sceneGraph?.containers ?? [])
   );
   const stateMachine = new StateMachine<StateMachineData>({
     renderer,

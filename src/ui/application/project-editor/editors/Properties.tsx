@@ -1,4 +1,11 @@
-import { Component, register, Typography, Card, theme } from 'rewild-ui';
+import {
+  Button,
+  Component,
+  register,
+  Typography,
+  Card,
+  theme,
+} from 'rewild-ui';
 import { PropertyValue } from './PropertyValue';
 import { projectStore } from '../../../stores/ProjectStore';
 import { propertyTemplates } from './utils/PropertyTemplates';
@@ -97,6 +104,16 @@ export class Properties extends Component<Props> {
                   }}
                 />
               </div>
+              {selectedResource.type === 'container' && [
+                <Typography variant="label">Graph</Typography>,
+                <div class="value">
+                  <Button
+                    size="s"
+                    onClick={() => graphStore.open([selectedResource.id])}>
+                    Open
+                  </Button>
+                </div>,
+              ]}
             </div>
           )}
         </Card>

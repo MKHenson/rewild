@@ -17,9 +17,13 @@ import { sceneGraphStore } from './SceneGraphStore';
 import { createExporterObj } from '../utils/exportHelper';
 import { Dispatcher } from 'rewild-common';
 import { db } from 'src/database/database';
+import { Graph, MAIN_GRAPH } from 'rewild-routing';
+import { GraphMap } from 'src/core/graph/containerTree';
 import {
   addContainer,
   createLevelGraph,
+  getContainerGraph,
+  getContainerGraphs,
   getLevelGraph,
   removeContainer,
 } from 'src/core/graph/levelGraph';
@@ -45,6 +49,8 @@ export class ProjectStore {
 
   readonly dispatcher = new Dispatcher<ProjectStoreEvents>();
   containerPods: { [id: string]: IContainerPod };
+  /** The graph of each container of the open level, by the container's id. */
+  containerGraphs = new Map<string, Graph>();
   /** The containers `syncContainers` has already matched to the graph. */
   private syncedContainers = new Set<string>();
 
@@ -93,6 +99,21 @@ export class ProjectStore {
       sceneGraph: ProjectStore.createSceneGraph(),
       graph: createLevelGraph([]),
     };
+  }
+
+  /** Every graph of the open level. */
+  get graphs(): GraphMap {
+    const graph = this.level?.graph;
+    return new Map([
+      ...(graph ? [[MAIN_GRAPH, graph] as const] : []),
+      ...this.containerGraphs,
+    ]);
+  }
+
+  /** Replaces a graph of the open level, by its id in `graphs`. */
+  setGraph(id: string, graph: Graph) {
+    if (id !== MAIN_GRAPH) this.containerGraphs.set(id, graph);
+    else if (this.level) this.level.graph = graph;
   }
 
   /** The files of the level open in the editor. */
@@ -184,6 +205,7 @@ export class ProjectStore {
               ...child.resource,
             })),
             pod: this.containerPods[id],
+            graph: this.containerGraphs.get(id),
           } as IContainer;
         }) || [],
       atmosphere: {
@@ -203,8 +225,9 @@ export class ProjectStore {
   }
 
   /**
-   * Gives each container added to the scene graph a node in the level's graph,
-   * linked from the level's start, and removes the nodes of deleted ones.
+   * Gives each container added to the scene graph a graph, and a node in the
+   * level's graph, linked from the level's start. Removes the graphs of deleted
+   * containers, and their nodes from every other graph.
    */
   syncContainers() {
     const level = this.level;
@@ -214,15 +237,19 @@ export class ProjectStore {
     const ids = new Set(
       containersNode.children?.map((node) => node.resource!.id)
     );
-    let graph = getLevelGraph(level);
-    for (const id of this.syncedContainers)
-      if (!ids.has(id)) graph = removeContainer(graph, id);
-    for (const id of ids)
-      if (!this.syncedContainers.has(id))
-        graph = addContainer(graph, id);
-
+    level.graph = getLevelGraph(level);
+    for (const id of this.syncedContainers) {
+      if (ids.has(id)) continue;
+      this.containerGraphs.delete(id);
+      for (const [graphId, graph] of this.graphs)
+        this.setGraph(graphId, removeContainer(graph, id));
+    }
+    for (const id of ids) {
+      if (this.syncedContainers.has(id)) continue;
+      this.containerGraphs.set(id, getContainerGraph({}));
+      level.graph = addContainer(level.graph, id);
+    }
     this.syncedContainers = ids;
-    level.graph = graph;
   }
 
   private findContainersNode() {
@@ -252,6 +279,7 @@ export class ProjectStore {
       this.syncedContainers = new Set(
         level.sceneGraph.containers.map((container) => container.id)
       );
+      this.containerGraphs = getContainerGraphs(level.sceneGraph.containers);
       level.sceneGraph.containers.forEach((container) => {
         this.containerPods[container.id] = container.pod || {
           asset3D: [],

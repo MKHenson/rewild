@@ -1,4 +1,4 @@
-import { NodeLibrary } from './NodeLibrary';
+import { NodeLookup } from './NodeLibrary';
 import {
   Graph,
   GraphLink,
@@ -57,10 +57,10 @@ export function insertNode(
   graph: Graph,
   node: GraphNode,
   at: InsertPoint | null,
-  library: NodeLibrary
+  library: NodeLookup
 ): { graph: Graph; isLinked: boolean } {
   const added = addNode(graph, node);
-  const definition = library.get(node.definitionId);
+  const definition = library.definitionOf(node, added);
   if (!at || !definition) return { graph: added, isLinked: false };
 
   const { inputs, outputs, params, results } = definition;
@@ -119,16 +119,19 @@ export function getParam(
     : defaultValue(definition.params[name]);
 }
 
-/** Sets a param, within its limits. */
+/**
+ * Sets a param, within its limits. A node that comes to stand for another graph
+ * loses what does not fit its new pins.
+ */
 export function setParam(
   graph: Graph,
   nodeId: string,
   name: string,
   value: PinValue,
-  library: NodeLibrary
+  library: NodeLookup
 ): Graph {
   const node = graph.nodes.find(({ id }) => id === nodeId);
-  const definition = node && library.get(node.definitionId);
+  const definition = node && library.definitionOf(node, graph);
   const param = definition?.params[name];
   if (!node || !definition || !param) return graph;
 
@@ -140,9 +143,67 @@ export function setParam(
     return graph;
 
   const changed = { ...node, params: { ...node.params, [name]: clamped } };
+  const next = replaceNode(graph, changed);
+  return library.subgraphOf(node) === library.subgraphOf(changed)
+    ? next
+    : repairNode(next, nodeId, library);
+}
+
+/** Removes the param values and links of a node that do not fit its pins. */
+export function repairNode(
+  graph: Graph,
+  nodeId: string,
+  library: NodeLookup
+): Graph {
+  const node = graph.nodes.find(({ id }) => id === nodeId);
+  const definition = node && library.definitionOf(node, graph);
+  if (!node || !definition) return graph;
+
+  const values = Object.entries(node.params);
+  const kept = values.filter(
+    ([name, value]) =>
+      Object.prototype.hasOwnProperty.call(definition.params, name) &&
+      isValidValue(value, definition.params[name])
+  );
+  const next =
+    kept.length < values.length
+      ? replaceNode(graph, { ...node, params: Object.fromEntries(kept) })
+      : graph;
+
+  const broken = new Set(
+    validateGraph(next, library).map((issue) => issue.link)
+  );
+  const links = next.links.filter(
+    ({ from, to }, i) =>
+      !broken.has(i) || (from.node !== nodeId && to.node !== nodeId)
+  );
+  return links.length < next.links.length ? { ...next, links } : next;
+}
+
+/** Gives a node's pin a new name, in its links and its param values. */
+export function renamePin(
+  graph: Graph,
+  { node: nodeId, pin, end }: PinEnd,
+  name: string
+): Graph {
+  const rename = (ref: PinRef) =>
+    ref.node === nodeId && ref.pin === pin ? { ...ref, pin: name } : ref;
+  const node = graph.nodes.find(({ id }) => id === nodeId);
+  const next =
+    end === 'to' && node && pin in node.params
+      ? replaceNode(graph, {
+          ...node,
+          params: Object.fromEntries(
+            Object.entries(node.params).map(([key, value]) => [
+              key === pin ? name : key,
+              value,
+            ])
+          ),
+        })
+      : graph;
   return {
-    ...graph,
-    nodes: graph.nodes.map((other) => (other === node ? changed : other)),
+    ...next,
+    links: next.links.map((link) => ({ ...link, [end]: rename(link[end]) })),
   };
 }
 
@@ -150,7 +211,7 @@ export function setParam(
 export function checkLink(
   graph: Graph,
   link: GraphLink,
-  library: NodeLibrary
+  library: NodeLookup
 ): GraphIssue | null {
   const next = withLink(graph, link, library);
   const added = next.links.length - 1;
@@ -171,7 +232,7 @@ export function checkLink(
 export function addLink(
   graph: Graph,
   link: GraphLink,
-  library: NodeLibrary
+  library: NodeLookup
 ): Graph {
   return checkLink(graph, link, library)
     ? graph
@@ -216,11 +277,18 @@ export function isSamePin(a: PinRef, b: PinRef): boolean {
   return a.node === b.node && a.pin === b.pin;
 }
 
-function withLink(graph: Graph, link: GraphLink, library: NodeLibrary): Graph {
+function replaceNode(graph: Graph, node: GraphNode): Graph {
+  return {
+    ...graph,
+    nodes: graph.nodes.map((other) => (other.id === node.id ? node : other)),
+  };
+}
+
+function withLink(graph: Graph, link: GraphLink, library: NodeLookup): Graph {
   const { to } = link;
   const target = graph.nodes.find((node) => node.id === to.node);
   const isParam =
-    !!target && !!library.get(target.definitionId)?.params[to.pin];
+    !!target && !!library.definitionOf(target, graph)?.params[to.pin];
   const isReplaced = (other: GraphLink) =>
     isParam && isSamePin(other.to, to) && !isSamePin(other.from, link.from);
   return {

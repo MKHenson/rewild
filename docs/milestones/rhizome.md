@@ -25,7 +25,7 @@ proposal. Decisions are marked **Decided** as we make them; everything else is o
   choreography.
 - **Containers are simple.** A container holds assets at world positions, loads and places them on
   `Enter`, and cleans them up when removed. It has a graph, holds other containers, and declares the
-  inputs, outputs and params shown on its node. Each container exists once; every node for it in a
+  inputs, outputs, params and results shown on its node. Each container exists once; every node for it in a
   graph points at that one container.
 - **The graph lays itself out.** Authors connect nodes; the editor decides where they go.
 - **Time lives in a timeline node.** A cinematic is a node that holds tracks and markers.
@@ -65,7 +65,7 @@ proposal. Decisions are marked **Decided** as we make them; everything else is o
 | Node / Pin    | `rewild-routing/lib/Node.ts`, `Pin.ts`    | Named trigger pins and an init / mount / update / unmount life    |
 | Link          | `rewild-routing/lib/Link.ts`              | A connection from a source pin to a destination pin               |
 | StateMachine  | `rewild-routing/lib/StateMachine.ts`      | Active nodes, `sendSignal`, the per-frame loop                    |
-| Level         | `src/core/routing/InGameLevel.ts`         | Hosts the level's graph, and enters the containers it asks for    |
+| Level         | `src/core/routing/InGameLevel.ts`         | Hosts the graphs of the level and its containers, and places and removes containers as they ask |
 | Behaviours    | `src/core/routing/BehaviourManager.ts`    | A registry of named factories, with `serialize` / `restore`       |
 | Trigger volume | `src/core/routing/TriggerVolumeAsset.ts` | A sphere placed in a container that tells the graph when the player enters or leaves |
 | Asset actions | `src/core/routing/actions.ts`             | Asset types declare actions (`unlock`, `lock`, `toggle`)          |
@@ -193,8 +193,13 @@ monitor and a 90 or 120 Hz headset. _Next Frame_ is the one frame-based node, an
 
 - A container has a graph. Its graph can hold other containers, which appear as nodes.
 - A container declares its own inputs, outputs, params and results. They appear as pins on its node
-  wherever it is placed. Inside its own graph, they appear as boundary nodes: each input is a start
-  point, each output an end point. `Enter` and `Exit` become the default input and output.
+  wherever it is placed. Inside its own graph, they appear on two boundary nodes: _Start_ shows its
+  inputs and params, _End_ its outputs and results. A graph has one of each, and they cannot be
+  removed. `Enter` and `Exit` are the default input and output, and every container has them.
+- **Triggers and data cross at once.** A trigger goes into a container and out of it in the same
+  step. A param or result is read through the container as it stands at that moment. When several
+  nodes stand for one container, its params are read from the node that triggered it last, and its
+  outputs fire on all of them.
 - **Assets.** Every asset in a container is available to the scripts inside it.
 - A container cannot contain itself, directly or through others. The editor refuses such a link.
 
@@ -210,7 +215,9 @@ is the top container of that level.
   `Container.mount`. Entering it again while it is running does not load or place them again,
   but the trigger still reaches its graph's `Enter`. A container can be entered on purpose to
   replay its logic (a cinematic from the start), and its graph decides what a repeat means. After
-  it exits and is removed, the next `Enter` is a first one again.
+  it exits and is removed, the next `Enter` is a first one again, and its graph starts fresh.
+- **Its other inputs** do nothing until it has been entered.
+- **Its assets are in the world before its graph runs**, so the graph can act on them at once.
 - **When it exits** it stops everything still running inside it, child containers included, and
   cleans up its assets as `Container.unMount` and `dispose` do today.
 - **An asset added to a second container is a copy**, with its own id. Assets are never shared
@@ -254,8 +261,14 @@ outlive it:
 Because a container stops everything inside it when it exits, nothing can be left holding one of
 its assets after cleanup. There is no need to track who else is using an asset.
 
-This replaces reaching any asset in the level by id, which `Level.findAssetById` and
-`doAssetAction` do today. That lookup cannot tell whether the asset's container is still loaded.
+A container's ancestors are found from the graphs that hold a node for it. If several do, it reaches
+only the containers that all of them are sure of (`src/core/graph/containerTree.ts`). So a container
+nested in another reaches its parent's assets once the level's graph no longer holds it too.
+
+The level holds no assets of its own, so its graph starts containers and joins them together. A
+trigger volume or an asset action belongs in the graph of the container that holds the asset. The
+editor offers only assets in reach, and marks a node that names one out of reach. In the game, an
+action out of reach does nothing and warns.
 
 ---
 
@@ -488,18 +501,23 @@ The library is what makes the system usable on day one. Built-in nodes, by categ
 
 | Category  | Nodes                                                                                                                                    |
 | --------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Events    | Level start, container enter / exit, trigger volume enter / exit, player near, interact, key press, item picked up, creature died, timer |
+| Events    | Level start, level ready, container enter / exit, trigger volume enter / exit, player near, interact, key press, item picked up, creature died, timer |
 | Flow      | Sequence, branch, switch, gate, once, do N times, random, all-of (join), any-of, delay, next frame                                       |
 | Actions   | Asset actions, travel to level, play sound, spawn creature, play animation, move to, show message, give item                             |
 | World     | Set weather, set time of day, set atmosphere knob, set lighting                                                                          |
 | Cinematic | Timeline, camera cut, fade, letterbox, subtitle, lock player input                                                                       |
 | Data      | Maths, compare, vectors, distance, get player, get asset, variables (graph / level / project)                                            |
 
-Built so far: level start, container, trigger volume, branch, sequence, delay, next frame, travel to
+Built so far: level start, level ready, container, trigger volume, branch, sequence, delay, next frame, travel to
 level, message user and the asset actions.
 
 - The flow nodes touch nothing in the game, so they are part of the core
   (`rewild-routing/lib/graph/flowNodes.ts`). The rest are in `src/core/graph/gameNodes.ts`.
+- _Level start_ fires on the first frame, while the terrain is still loading. Containers are entered
+  then, since the player start is in one and decides which terrain loads. A container's `Enter` is
+  that early too.
+- _Level ready_ fires once the ground under the player has loaded and they can move. It works in any
+  graph. In a container entered after that, it fires just after the container is entered.
 - One _Trigger volume_ node covers both events: outputs `entered` and `exited`, and an `inside` result
   that a _Branch_ can read.
 - A node's outputs are fixed by its definition, so a _Sequence_ has four. Chain them for more.
@@ -524,16 +542,26 @@ work.
 | Container | The container is mounted | Logic for the content in it; unloads with it                                                                               |
 | Asset     | The asset is mounted     | Stays a behaviour. Graph behaviours come later, if at all, since a graph per creature times a thousand creatures is costly |
 
-Graphs are stored in the level record as `graph`, next to `sceneGraph`, so they sync with the level.
+The level's graph is stored in the level record as `graph`, next to `sceneGraph`. A container's is
+stored on the container, as its `graph`. Both sync with the level. A graph's pins are its `signature`.
 
 Adding a container in the editor adds its node to the level's graph, linked from the level's start.
-Deleting the container removes its nodes. Every other change to the graph is the author's.
+Deleting the container removes its nodes from every graph. Every other change is the author's: to
+nest a container, add a _Container_ node to the outer one's graph and remove its node from the
+level's.
 
 ---
 
 ## The graph panel
 
-The _Graph_ panel sits under the viewport and edits the open level's graph.
+The _Graph_ panel sits under the viewport and edits the graphs of the open level.
+
+- **Open a container.** The folder button on a container's node opens its graph. So does _Open_ in
+  the Properties panel, for a container selected in the scene graph. The path at the top left leads
+  back.
+- **Declare pins.** Select _Start_ or _End_ in a container's graph to add, rename and remove its pins
+  in the Properties panel. Links and values follow a renamed pin in every graph. Those that no longer
+  fit a removed or retyped pin are dropped.
 
 - **Look around.** Drag the background, or anything with the middle button, to pan. The wheel zooms at
   the mouse. _Fit_, or the F key, shows the whole graph.
@@ -573,7 +601,8 @@ work reaches each one. Candidates:
 | Small behaviours such as `Spin`                 | Nodes, where they are triggered rather than always on    |
 
 `Level.addChild` links nothing. A link from the level's start to a container's `Enter` is what starts
-it with the level. A level without a graph gets one on load that starts all its containers.
+it with the level. A level without a graph gets one on load that starts all its containers. A container without one gets
+an empty graph, so it stays in the world once entered.
 
 ---
 
@@ -612,7 +641,8 @@ later:
 - [x] 4. A small library: level start, trigger volume, branch, sequence, delay, asset actions, travel.
 - [x] 5. The graph editor panel with computed layout: add, link, edit params.
 - [ ] 6. Live view and the trace, then breakpoints.
-- [ ] 7. Container signatures and nesting, then scripts (graphs with a signature and no assets).
-- [ ] 8. The timeline.
-- [ ] 9. User nodes: uploaded WASM files, checked, metered and run on the host functions.
-- [ ] 10. Claude, later.
+- [x] 7. Container signatures and nesting.
+- [ ] 8. Scripts (graphs with a signature and no assets).
+- [ ] 9. The timeline.
+- [ ] 10. User nodes: uploaded WASM files, checked, metered and run on the host functions.
+- [ ] 11. Claude, later.
