@@ -1,3 +1,4 @@
+import { LinkActivity, NodeActivity } from './GraphActivity';
 import { GraphRunner } from './GraphRunner';
 import {
   EmittedCommand,
@@ -24,7 +25,15 @@ interface RunnerResult {
 interface RunnerParam {
   definition: ParamDefinition;
   value: PinValue;
+  /** The value last read, or undefined when none has been. */
+  lastRead?: PinValue;
   source: { node: RunnerNode; name: string } | null;
+}
+
+/** A link from an output, with where it leads. */
+export interface RunnerLink extends LinkActivity {
+  node: RunnerNode;
+  input: string;
 }
 
 /** One graph of a `GraphRunner`: its main graph or a subgraph. */
@@ -51,7 +60,7 @@ export class RunnerNode implements NodeContext {
   readonly definition: NodeDefinition;
   readonly isPure: boolean;
   state: any;
-  readonly outputs = new Map<string, { node: RunnerNode; input: string }[]>();
+  readonly outputs = new Map<string, RunnerLink[]>();
   readonly params = new Map<string, RunnerParam>();
   readonly results = new Map<string, RunnerResult>();
   /** The graph this node stands for. */
@@ -91,13 +100,16 @@ export class RunnerNode implements NodeContext {
   param(name: string): PinValue {
     const param = this.params.get(name);
     if (!param) throw this.unknownPin('param', name);
-    if (!param.source) return param.value;
+    return (param.lastRead = this.readParam(param));
+  }
 
-    const { node, name: resultName } = param.source;
-    const { type } = node.results.get(resultName)!.definition;
+  private readParam({ definition, value, source }: RunnerParam): PinValue {
+    if (!source) return value;
+    const { node, name } = source;
+    const { type } = node.results.get(name)!.definition;
     return clampValue(
-      convertValue(node.readResult(resultName), type, param.definition.type),
-      param.definition
+      convertValue(node.readResult(name), type, definition.type),
+      definition
     );
   }
 
@@ -138,7 +150,7 @@ export class RunnerNode implements NodeContext {
     const run = graph.runs;
     // A trigger can stop this graph, and even start it again.
     for (let i = 0; i < targets.length && graph.runs === run; i++)
-      this.runner.dispatch(targets[i].node, targets[i].input);
+      this.runner.dispatch(targets[i]);
   }
 
   emit({ type, data }: EmittedCommand<GraphCommand>): void {
@@ -166,6 +178,21 @@ export class RunnerNode implements NodeContext {
     this.state = this.implementation.createState?.() ?? {};
     for (const result of this.results.values())
       result.value = defaultValue(result.definition);
+  }
+
+  inspect(): NodeActivity {
+    const { subgraph, implementation, state } = this;
+    const running =
+      !this.runner.isStopped && (subgraph ? subgraph.active : this.running);
+    const params: Record<string, PinValue> = {};
+    for (const [name, { lastRead }] of this.params)
+      if (lastRead !== undefined) params[name] = lastRead;
+    return {
+      id: this.nodeId,
+      running,
+      progress: (running && implementation.progress?.(state)) || null,
+      params,
+    };
   }
 
   serialize(): SavedNode {

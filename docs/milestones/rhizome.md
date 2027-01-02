@@ -355,6 +355,10 @@ All triggers go through the core's `GraphRunner.dispatch`, so one hook instrumen
 
 - **Live view.** A link flashes when a trigger crosses it. A running node glows and shows its
   progress, so a _Delay_ shows its countdown. Hovering a param shows the value it last read.
+  The runner counts the triggers that cross each link and keeps what each param last read.
+  `GraphRunner.inspect` gives that for one graph as plain JSON, and `src/ui/stores/LiveGraphStore.ts`
+  asks for the open graph ten times a second while the level runs in the editor. A node type shows
+  progress by giving its elapsed and total seconds (`progress` in `NodeImplementation`).
 - **Breakpoints** on a node (before `onEnter`) or on a link (when a trigger crosses). Breaking
   pauses the game clock and the state machine loop, not the JavaScript debugger, so the world
   freezes and stays inspectable.
@@ -523,7 +527,8 @@ level, message user and the asset actions.
 - A node's outputs are fixed by its definition, so a _Sequence_ has four. Chain them for more.
 - _Message User_ shows a title, text and picture in a dialog (`openModal`), keeps them in the personal
   assistant (`addToAssistant`), or both. `exit` fires when the dialog closes, or at once without one.
-  Dialogs show one at a time, each waiting for other messages and menus to close.
+  Dialogs show one at a time, each waiting for other messages and menus to close. The node runs until
+  all its dialogs have closed.
 - _Next Frame_ and _Delay_ hold one wait at a time. Starting one again while it waits does nothing.
 
 **Asset actions become nodes automatically.** The `assetActions` table in `actions.ts` lists what
@@ -640,7 +645,7 @@ later:
 - [x] 3. Level graphs, with existing levels migrated so they behave the same.
 - [x] 4. A small library: level start, trigger volume, branch, sequence, delay, asset actions, travel.
 - [x] 5. The graph editor panel with computed layout: add, link, edit params.
-- [ ] 6. Live view and the trace, then breakpoints.
+- [ ] 6. Live view and the trace, then breakpoints. The live view is built.
 - [x] 7. Container signatures and nesting.
 - [ ] 8. Scripts (graphs with a signature and no assets).
 - [ ] 9. The timeline.

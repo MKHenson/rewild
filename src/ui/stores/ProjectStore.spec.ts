@@ -88,6 +88,15 @@ describe('ProjectStore', () => {
       expect(graph!.links.map((link) => link.to.node)).toEqual([a, b]);
     });
 
+    it('saves a container that holds nothing with empty lists', async () => {
+      addContainers(1);
+      const { sceneGraph } = await saved();
+      expect(sceneGraph.containers[0]).toMatchObject({
+        actors: [],
+        pod: { asset3D: [] },
+      });
+    });
+
     it('keeps the links and nodes the author removed out', async () => {
       const [a, b] = addContainers(2);
       const graph = store.level!.graph!;

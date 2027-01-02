@@ -1,3 +1,4 @@
+import { GraphActivity, LinkActivity } from './GraphActivity';
 import {
   GraphCommand,
   GraphEvent,
@@ -6,7 +7,7 @@ import {
 } from './nodeImplementation';
 import { migrateSavedNode } from './migrateGraph';
 import { NodeLookup } from './NodeLibrary';
-import { RunnerGraph, RunnerNode } from './RunnerNode';
+import { RunnerGraph, RunnerLink, RunnerNode } from './RunnerNode';
 import { END, ENTER, EXIT, START } from './signature';
 import { Graph, GraphState, SavedNode } from './types';
 import { validateGraph } from './validateGraph';
@@ -19,6 +20,8 @@ export const MAIN_GRAPH = '';
 
 const NO_EVENTS: readonly GraphEvent[] = [];
 const NO_SUBGRAPHS: ReadonlyMap<string, Graph> = new Map();
+
+let runners = 0;
 
 export interface GraphRunError {
   reason: 'trigger-limit';
@@ -41,6 +44,7 @@ export class GraphRunner<C extends GraphCommand = GraphCommand> {
   /** Why the graph stopped itself, or null. */
   error: GraphRunError | null = null;
 
+  private readonly run = ++runners;
   private library: NodeLookup;
   private main: RunnerGraph;
   /** The main graph, then the subgraphs. */
@@ -119,11 +123,13 @@ export class GraphRunner<C extends GraphCommand = GraphCommand> {
       }
     }
 
-    for (const { from, to } of graph.links) {
+    for (const link of graph.links) {
+      const { from, to } = link;
       const source = byId.get(from.node)!;
       const target = byId.get(to.node)!;
       const targets = source.outputs.get(from.pin);
-      if (targets) targets.push({ node: target, input: to.pin });
+      if (targets)
+        targets.push({ node: target, input: to.pin, link, crossings: 0 });
       else
         target.params.get(to.pin)!.source = {
           node: source,
@@ -183,6 +189,26 @@ export class GraphRunner<C extends GraphCommand = GraphCommand> {
     this.commands.length = 0;
     if (!this.stopped) this.stopNodes();
     return this.commands;
+  }
+
+  /**
+   * What a graph has done so far, for an editor to show, or null when there is
+   * no such graph. Call it between updates.
+   */
+  inspect(graph: string): GraphActivity | null {
+    const found = this.graphs.get(graph);
+    if (!found) return null;
+    const links: LinkActivity[] = [];
+    for (const { outputs } of found.nodes)
+      for (const targets of outputs.values())
+        for (const { link, crossings } of targets)
+          if (crossings) links.push({ link, crossings });
+    return {
+      graph,
+      run: this.run,
+      links,
+      nodes: found.nodes.map((node) => node.inspect()),
+    };
   }
 
   /** The graph as it stands, as plain JSON. Call it between updates. */
@@ -259,7 +285,8 @@ export class GraphRunner<C extends GraphCommand = GraphCommand> {
   }
 
   /** @internal Every trigger in every graph passes through here. */
-  dispatch(target: RunnerNode, input: string): void {
+  dispatch(link: RunnerLink): void {
+    const { node: target, input } = link;
     const { graph, subgraph } = target;
     if (this.stopped || this.error || !graph.active) return;
     if (++this.triggers > MAX_TRIGGERS) {
@@ -271,6 +298,7 @@ export class GraphRunner<C extends GraphCommand = GraphCommand> {
       };
       return;
     }
+    link.crossings++;
     if (subgraph) this.enterSubgraph(subgraph, target, input);
     else if (target === graph.end) this.leaveSubgraph(graph, input);
     else target.implementation.onEnter?.(target, input, target.state);

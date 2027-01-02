@@ -47,7 +47,7 @@ export const sequenceNode: NodeType = {
   },
 };
 
-export const delayNode: NodeType<{ remaining: number }> = {
+export const delayNode: NodeType<{ remaining: number; total: number }> = {
   definition: {
     id: 'rewild.delay',
     version: 1,
@@ -62,7 +62,7 @@ export const delayNode: NodeType<{ remaining: number }> = {
     },
   },
   implementation: {
-    createState: () => ({ remaining: 0 }),
+    createState: () => ({ remaining: 0, total: 0 }),
     onEnter(context, input, state) {
       if (input === 'cancel') {
         if (!context.running) return;
@@ -72,7 +72,7 @@ export const delayNode: NodeType<{ remaining: number }> = {
         return;
       }
       if (input === 'start' && context.running) return;
-      state.remaining = context.param('seconds') as number;
+      state.total = state.remaining = context.param('seconds') as number;
       context.setResult('remaining', state.remaining);
       context.run();
     },
@@ -83,6 +83,10 @@ export const delayNode: NodeType<{ remaining: number }> = {
       context.stop();
       context.fire('finished');
     },
+    progress: ({ remaining, total }) => ({
+      elapsed: Math.max(0, total - remaining),
+      total,
+    }),
   },
 };
 

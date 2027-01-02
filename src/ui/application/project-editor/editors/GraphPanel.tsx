@@ -5,17 +5,20 @@ import {
   InsertPoint,
   isSamePin,
   NodeDefinition,
+  ParamDefinition,
   PinEnd,
   PinRef,
 } from 'rewild-routing';
 import { Card, Component, Icon, register, theme } from 'rewild-ui';
 import { containerOf } from 'src/core/graph/LevelLibrary';
 import { graphStore } from 'src/ui/stores/GraphStore';
+import { linkKey, liveGraphStore } from 'src/ui/stores/LiveGraphStore';
 import { levelsStore } from 'src/ui/stores/LevelsStore';
 import { projectStore } from 'src/ui/stores/ProjectStore';
 import { sceneGraphStore } from 'src/ui/stores/SceneGraphStore';
 import {
   isEvent,
+  lastReadLabel,
   nodeLabels,
   pinLabel,
   valueLabel,
@@ -35,7 +38,8 @@ const PLUS_SIZE = 32;
  * opens its graph, and the path at the top leads back. Shift+A adds a node
  * after the selected one, and the plus at each end of the graph adds one there.
  * Dragging from one pin to another links them, as does pressing one and then
- * the other. The Properties panel edits the selected node.
+ * the other. The Properties panel edits the selected node. While the level runs,
+ * links flash as triggers cross them and running nodes glow.
  */
 @register('x-graph-panel')
 export class GraphPanel extends Component<Props> {
@@ -43,9 +47,14 @@ export class GraphPanel extends Component<Props> {
     this.on(projectStore.dispatcher, () => this.render());
     this.on(graphStore.dispatcher, () => this.render());
     this.on(levelsStore.dispatcher, () => this.render());
+    this.on(liveGraphStore.dispatcher, ({ crossed }) => {
+      showActivity();
+      for (const link of crossed) flash(wireElements.get(linkKey(link)));
+    });
 
     const cards = new Map<string, HTMLElement>();
     const pinElements = new Map<string, HTMLElement>();
+    const wireElements = new Map<string, SVGElement>();
     const pinKey = ({ node, pin }: PinRef, end: PinEnd['end']) =>
       JSON.stringify([node, end, pin]);
 
@@ -102,11 +111,7 @@ export class GraphPanel extends Component<Props> {
               );
               return (
                 <div class="pin-row">
-                  {pinButton(
-                    end(name, 'to'),
-                    true,
-                    `Param, ${param.type}. ${param.description ?? ''}`
-                  )}
+                  {pinButton(end(name, 'to'), true, paramTitle(param))}
                   {!isLinked && (
                     <span class="param-value">
                       {valueLabel(graphStore.getParam(node.id, name), param)}
@@ -130,6 +135,57 @@ export class GraphPanel extends Component<Props> {
           </div>
         </div>
       );
+    };
+
+    /** Shows which nodes run, how far they are, and what params last read. */
+    const showActivity = () => {
+      const { graph, graphId } = graphStore;
+      const { activity } = liveGraphStore;
+      const live = new Map(
+        activity?.graph === graphId
+          ? activity.nodes.map((node) => [node.id, node])
+          : []
+      );
+      for (const node of graph?.nodes ?? []) {
+        const card = cards.get(node.id);
+        if (!card) continue;
+        const now = live.get(node.id);
+        const progress = now?.progress;
+        card.classList.toggle('running', !!now?.running);
+        card.classList.toggle('timed', !!progress);
+        if (progress) {
+          const { elapsed, total } = progress;
+          const share = total > 0 ? elapsed / total : 1;
+          card.querySelector('.remaining')!.textContent = `${Math.max(
+            0,
+            total - elapsed
+          ).toFixed(1)} s`;
+          card.querySelector<HTMLElement>('.bar')!.style.width = `${
+            share * 100
+          }%`;
+        }
+        const params = graphStore.definitionOf(node)?.params ?? {};
+        for (const [name, param] of Object.entries(params)) {
+          const pin = pinElements.get(
+            pinKey({ node: node.id, pin: name }, 'to')
+          );
+          if (!pin) continue;
+          const value = now?.params[name];
+          const title = paramTitle(param);
+          pin.title =
+            !now || param.unlinkable
+              ? title
+              : `${title}\n${lastReadLabel(value, param)}`;
+        }
+      }
+    };
+
+    const flash = (element: SVGElement | undefined) => {
+      if (!element) return;
+      element.classList.remove('flash');
+      // Reading the layout lets the animation start over.
+      element.getBoundingClientRect();
+      element.classList.add('flash');
     };
 
     const crumbs = (<div class="crumbs" />) as HTMLElement;
@@ -285,11 +341,14 @@ export class GraphPanel extends Component<Props> {
 
     const showWires = (links: GraphLink[]) => {
       const elements: SVGElement[] = [];
+      wireElements.clear();
       links.forEach((link, i) => {
         const isData = !!pinElements
           .get(pinKey(link.to, 'to'))
           ?.classList.contains('data');
-        elements.push(wire(link, layout.routes[i], isData));
+        const element = wire(link, layout.routes[i], isData);
+        elements.push(element);
+        wireElements.set(linkKey(link), element);
 
         const siblings = links.filter(({ from }) => isSamePin(from, link.from));
         if (isData || siblings.length < 2) return;
@@ -526,6 +585,10 @@ export class GraphPanel extends Component<Props> {
                     )}
                 </div>
                 {isUsable && pinsOf(graph, node, definition!)}
+                <div class="progress">
+                  <span class="remaining" />
+                  <div class="bar" />
+                </div>
               </div>
             ) as HTMLElement
           );
@@ -543,6 +606,7 @@ export class GraphPanel extends Component<Props> {
           ...pluses.map(({ element }) => element)
         );
         place(graph);
+        showActivity();
       }
 
       return html;
@@ -552,6 +616,10 @@ export class GraphPanel extends Component<Props> {
   getStyle() {
     return StyledGraphPanel;
   }
+}
+
+function paramTitle({ type, description }: ParamDefinition): string {
+  return `Param, ${type}. ${description ?? ''}`;
 }
 
 const CardCss = css`
@@ -660,6 +728,17 @@ const StyledGraphPanel = cssStylesheet(css`
   .pending-wire {
     stroke: ${theme.colors.primary400};
     stroke-width: 3;
+  }
+
+  .link.flash .wire {
+    animation: flash 0.6s ease-out;
+  }
+
+  @keyframes flash {
+    from {
+      stroke: ${theme.colors.warning400};
+      stroke-width: 7;
+    }
   }
 
   .order {
@@ -774,6 +853,42 @@ const StyledGraphPanel = cssStylesheet(css`
   .node.selected {
     border-color: ${theme.colors.primary400};
     box-shadow: 0 0 0 1px ${theme.colors.primary400};
+  }
+
+  .node.running {
+    border-color: ${theme.colors.warning400};
+    box-shadow: 0 0 14px 3px ${theme.colors.warning400};
+  }
+
+  .node.selected.running {
+    border-color: ${theme.colors.primary400};
+    box-shadow: 0 0 0 1px ${theme.colors.primary400},
+      0 0 14px 4px ${theme.colors.warning400};
+  }
+
+  /* Above the card, so it covers no pins and does not change the layout. */
+  .progress {
+    display: none;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    padding-bottom: 3px;
+    font-size: 11px;
+    line-height: 16px;
+    text-align: right;
+    pointer-events: none;
+  }
+
+  .node.timed .progress {
+    display: block;
+  }
+
+  .bar {
+    height: 3px;
+    border-radius: 2px;
+    background: ${theme.colors.warning400};
+    transition: width 0.1s linear;
   }
 
   .header {

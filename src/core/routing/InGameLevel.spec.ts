@@ -195,11 +195,13 @@ describe('InGameLevel', () => {
     );
     const travelTo = jest.fn();
     const showMessage = jest.fn();
-    const { machine } = setup(graph, {
+    const { machine, level } = setup(graph, {
       gameManager: { travelTo, showMessage },
     });
     machine.OnLoop(0.1, 0);
-    return { machine, travelTo, showMessage };
+    const isRunning = () =>
+      level.inspectGraph('')!.nodes.find(({ id }) => id === 'message')!.running;
+    return { machine, level, travelTo, showMessage, isRunning };
   }
 
   it('shows a message, and carries on once its dialog closes', () => {
@@ -218,8 +220,24 @@ describe('InGameLevel', () => {
     expect(travelTo).toHaveBeenCalledTimes(1);
   });
 
+  it('runs a message until all its dialogs have closed', () => {
+    const { machine, level, showMessage, isRunning } = setupMessage({});
+    level.queueEvent({ type: 'level-start' });
+    machine.OnLoop(0.1, 0);
+    expect(showMessage).toHaveBeenCalledTimes(2);
+    const close = (call: number) => {
+      showMessage.mock.calls[call][1].onClose();
+      machine.OnLoop(0.1, 0);
+    };
+    expect(isRunning()).toBe(true);
+    close(0);
+    expect(isRunning()).toBe(true);
+    close(1);
+    expect(isRunning()).toBe(false);
+  });
+
   it('carries on at once from a message without a dialog', () => {
-    const { travelTo, showMessage } = setupMessage({
+    const { travelTo, showMessage, isRunning } = setupMessage({
       image: 'https://example.com/a.png',
       openModal: false,
     });
@@ -227,6 +245,7 @@ describe('InGameLevel', () => {
       'https://example.com/a.png'
     );
     expect(travelTo).toHaveBeenCalledTimes(1);
+    expect(isRunning()).toBe(false);
   });
 
   it('mounts a container before its graph acts on its assets', () => {

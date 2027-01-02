@@ -1,10 +1,12 @@
 import 'rewild-ui/compiler/jsx';
+import { GraphActivity } from 'rewild-routing';
 import { Input } from 'rewild-ui';
 import {
   createLevelGraph,
   getContainerGraphs,
 } from 'src/core/graph/levelGraph';
 import { graphStore } from 'src/ui/stores/GraphStore';
+import { liveGraphStore, SAMPLE_INTERVAL } from 'src/ui/stores/LiveGraphStore';
 import { projectStore } from 'src/ui/stores/ProjectStore';
 import { sceneGraphStore } from 'src/ui/stores/SceneGraphStore';
 import { emptySceneGraph } from 'src/test-utils';
@@ -380,6 +382,94 @@ describe('the graph editor', () => {
     projectStore.dispatcher.dispatch({ kind: 'changed' });
     expect(all(panel, '.node')).toHaveLength(2);
     expect(all(panel, '.link')).toHaveLength(1);
+  });
+
+  describe('while the level runs', () => {
+    let activity: GraphActivity | null;
+    const sample = () => jest.advanceTimersByTime(SAMPLE_INTERVAL);
+    const flashing = () => all(panel, '.link.flash');
+    const cross = (crossings: number) => ({
+      ...activity!,
+      links: [{ link: graphStore.graph!.links[0], crossings }],
+    });
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      projectStore.level!.id = 'level';
+      activity = { graph: '', run: 1, links: [], nodes: [] };
+      liveGraphStore.attach((levelId, graph) =>
+        levelId === 'level' && activity ? { ...activity, graph } : null
+      );
+    });
+
+    afterEach(() => {
+      liveGraphStore.detach();
+      jest.useRealTimers();
+    });
+
+    it('flashes a link each time a trigger crosses it', () => {
+      sample();
+      expect(flashing()).toHaveLength(0);
+      activity = cross(1);
+      sample();
+      expect(flashing()).toHaveLength(1);
+
+      flashing()[0].classList.remove('flash');
+      sample();
+      expect(flashing()).toHaveLength(0);
+      activity = cross(2);
+      sample();
+      expect(flashing()).toHaveLength(1);
+    });
+
+    it('flashes again when the level restarts', () => {
+      activity = cross(1);
+      sample();
+      flashing()[0].classList.remove('flash');
+      activity = { ...cross(1), run: 2 };
+      sample();
+      expect(flashing()).toHaveLength(1);
+    });
+
+    it('does not flash what a graph did before it was opened', () => {
+      sample();
+      graphStore.open(['c1']);
+      graphStore.addNode('rewild.delay');
+      sample();
+      graphStore.open([]);
+      activity = cross(3);
+      sample();
+      expect(flashing()).toHaveLength(0);
+    });
+
+    it('shows running nodes, their progress and what params last read', () => {
+      graphStore.addNode('rewild.delay');
+      const before = pin('Delay', 'seconds').title;
+      activity!.nodes = [
+        {
+          id: 'delay',
+          running: true,
+          progress: { elapsed: 1, total: 4 },
+          params: { seconds: 4.00001 },
+        },
+      ];
+      sample();
+      const shows = () => {
+        expect(card('Delay').classList).toContain('running');
+        expect(card('Delay').querySelector('.remaining')!.textContent).toBe(
+          '3.0 s'
+        );
+        expect(pin('Delay', 'seconds').title).toBe(`${before}\nLast read: 4`);
+      };
+      shows();
+      projectStore.dispatcher.dispatch({ kind: 'changed' });
+      shows();
+
+      liveGraphStore.detach();
+      expect(card('Delay').classList).not.toContain('running');
+      expect(card('Delay').classList).not.toContain('timed');
+      expect(pin('Delay', 'seconds').title).toBe(before);
+    });
   });
 
   it('marks a node the game does not have', () => {

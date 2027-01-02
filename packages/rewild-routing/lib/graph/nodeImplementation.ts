@@ -34,6 +34,12 @@ export type EmittedCommand<C extends GraphCommand> = C extends unknown
   ? { type: C['type']; data: C['data'] }
   : never;
 
+/** How far a running node has got, in seconds. */
+export interface NodeProgress {
+  elapsed: number;
+  total: number;
+}
+
 /**
  * What a node can do while its code runs. Treat values that are read as
  * read-only, since they may be shared.
@@ -75,6 +81,8 @@ export interface NodeImplementation<
   /** The event types `onEvent` receives, whether or not the node runs. */
   events?: readonly string[];
   onEvent?(context: NodeContext<C>, event: GraphEvent, state: S): void;
+  /** How far a running node has got, to show in an editor. */
+  progress?(state: S): NodeProgress;
   /** Called on a running node when its graph stops. Outputs no longer fire. */
   onGraphStop?(context: NodeContext<C>, state: S): void;
   /** Sets the results of a pure node. Called each time one is read. */

@@ -203,7 +203,9 @@ register(
     results: {},
   },
   {
-    onEnter(context) {
+    /** `open` counts the dialogs that have yet to close. */
+    createState: () => ({ open: 0 }),
+    onEnter(context, _input, state) {
       const openModal = context.param('openModal') as boolean;
       context.emit({
         type: 'show-message',
@@ -215,10 +217,19 @@ register(
           addToAssistant: context.param('addToAssistant') as boolean,
         },
       });
-      if (!openModal) context.fire('exit');
+      if (!openModal) {
+        context.fire('exit');
+        return;
+      }
+      state.open++;
+      context.run();
     },
     events: ['message-closed'],
-    onEvent: (context) => context.fire('exit'),
+    onEvent(context, _event, state) {
+      state.open = Math.max(0, state.open - 1);
+      if (!state.open) context.stop();
+      context.fire('exit');
+    },
   }
 );
 

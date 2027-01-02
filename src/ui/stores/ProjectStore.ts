@@ -201,10 +201,10 @@ export class ProjectStore {
             type,
             properties,
             templateId,
-            actors: containerNode.children?.map((child) => ({
+            actors: (containerNode.children ?? []).map((child) => ({
               ...child.resource,
             })),
-            pod: this.containerPods[id],
+            pod: this.containerPods[id] ?? { asset3D: [] },
             graph: this.containerGraphs.get(id),
           } as IContainer;
         }) || [],

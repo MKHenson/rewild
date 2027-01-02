@@ -5,6 +5,7 @@ export * from './NodeLibrary';
 export * from './migrateGraph';
 export * from './validateGraph';
 export * from './nodeImplementation';
+export * from './GraphActivity';
 export * from './GraphRunner';
 export * from './flowNodes';
 export * from './editGraph';

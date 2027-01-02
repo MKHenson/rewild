@@ -1,6 +1,7 @@
 import {
   Container,
   Graph,
+  GraphActivity,
   GraphRunner,
   IAsset,
   Level,
@@ -92,6 +93,11 @@ export class InGameLevel extends Level {
     for (const graph of this.reach.keys())
       if (this.findReachable(graph, event.data.volume))
         this.events.push({ ...event, graph });
+  }
+
+  /** What a graph has done so far, or null when the level has no such graph. */
+  inspectGraph(graph: string): GraphActivity | null {
+    return this.runner.inspect(graph);
   }
 
   mount(): void {

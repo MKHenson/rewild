@@ -77,7 +77,8 @@ export async function loadLevel(
       );
       levelRouter.addContainer(container.id, containerRouter);
 
-      for (const actor of container.actors) {
+      // Some saved containers that hold nothing have no list.
+      for (const actor of container.actors ?? []) {
         const object = (await templateLoader.createResource(
           actor,
           renderer,

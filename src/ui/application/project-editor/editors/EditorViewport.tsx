@@ -63,6 +63,7 @@ import { ScatterPaintToolbar } from './ScatterPaintToolbar';
 import { PositionReadout } from './PositionReadout';
 import { TerrainScatterPaintController } from './utils/TerrainScatterPaintController';
 import { waterPinStore } from 'src/ui/stores/WaterPinStore';
+import { liveGraphStore } from 'src/ui/stores/LiveGraphStore';
 import { playStore } from 'src/ui/stores/PlayStore';
 import { ViewportStateMachine } from '../../ViewportStateMachine';
 import { registerDebugCommands } from 'src/core/debug';
@@ -508,6 +509,10 @@ export class EditorViewport extends Component<Props> {
       ) as ViewportStateMachine;
       game.classList.add('game');
       container.appendChild(game);
+      const { gameManager } = game;
+      liveGraphStore.attach((levelId, graphId) =>
+        gameManager.inspectGraph(levelId, graphId)
+      );
       this.toggleAttribute('playing', true);
     };
 
@@ -515,6 +520,7 @@ export class EditorViewport extends Component<Props> {
       const ended = game;
       if (!ended) return;
       game = null;
+      liveGraphStore.detach();
       ended.remove();
       this.toggleAttribute('playing', false);
       try {

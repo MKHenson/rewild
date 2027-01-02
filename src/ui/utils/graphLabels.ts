@@ -80,6 +80,21 @@ export function valueLabel(value: PinValue, param: ParamDefinition): string {
   return Array.isArray(value) ? value.join(', ') : String(value);
 }
 
+/** What a param last read in the running game, as short text. */
+export function lastReadLabel(
+  value: PinValue | undefined,
+  param: ParamDefinition
+): string {
+  return value === undefined
+    ? 'Not read yet'
+    : `Last read: ${valueLabel(rounded(value), param)}`;
+}
+
+function rounded(value: PinValue): PinValue {
+  if (Array.isArray(value)) return value.map(rounded);
+  return typeof value === 'number' ? Number(value.toFixed(3)) : value;
+}
+
 function containerName(node: GraphNode): string | null {
   const id = containerOf(node);
   return id && (sceneGraphStore.findNodeById(id)?.resource?.name ?? null);

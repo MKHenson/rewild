@@ -1,4 +1,4 @@
-import { StateMachine } from 'rewild-routing';
+import { GraphActivity, StateMachine } from 'rewild-routing';
 import { Renderer } from 'rewild-renderer';
 import { Pane3D } from 'rewild-ui';
 import { Player } from './routing/player/Player';
@@ -11,6 +11,7 @@ import {
 import { GameSource, loadGameSource } from './GameSource';
 import { TemplateLoader } from './TemplateLoader';
 import { AtmosphereProps, readAtmosphere } from './AtmosphereSync';
+import { StateMachineData } from './routing/Types';
 import { registerDebugCommands } from './debug';
 import { RigidBody, World } from '@dimforge/rapier3d-compat';
 import { TerrainEvent } from 'rewild-renderer/lib/renderers/terrain/TerrainRenderer';
@@ -178,6 +179,13 @@ export class GameManager {
     this.player.input.release();
     if (document.pointerLockElement) document.exitPointerLock();
     return true;
+  }
+
+  /** What a graph of a level has done so far, or null while that level is not running. */
+  inspectGraph(levelId: string, graphId: string): GraphActivity | null {
+    if (this.source?.level?.id !== levelId) return null;
+    const data = this.stateMachine.data as StateMachineData | null;
+    return data?.level.inspectGraph(graphId) ?? null;
   }
 
   /**

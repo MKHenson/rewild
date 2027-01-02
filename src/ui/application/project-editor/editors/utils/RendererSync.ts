@@ -31,7 +31,7 @@ export function SyncRendererFromLevel(
   registerDebugCommands(renderer, project);
 
   containers.forEach((container) => {
-    container.actors.forEach((actor) => {
+    container.actors?.forEach((actor) => {
       if (actor.type === 'actor') {
         const sceneObject = renderer.scene.findObjectById(actor.id);
         if (sceneObject && sceneObject.component instanceof PointLight) {
